@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  服务 B（主动 RPA）：智慧东大「一键巡检」无障碍服务配置。
+  - `android:packageNames="com.sunyt.testdemo"` 精确收窄到智慧东大单包，避免日常刷视频、输入法弹窗唤醒服务耗电。
+  - `canPerformGestures="true"` 支持节点不可点时的归一化手势回退；`canRequestFilterKeyEvents` 仅用于识别返回键。
+  - `flagIncludeNotImportantViews` 必需：智慧东大 v3.1.8 为 Flutter + flutter_inappwebview，校园卡页节点在 WebView 内。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="100"
+    android:packageNames="com.sunyt.testdemo" />

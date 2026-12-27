@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- API 29+ 才有 android:forceDarkAllowed；开启时同时带上 API 27 的浅色导航栏。 -->
+    <style name="Theme.QuietLedger" parent="Theme.QuietLedger.Base">
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+</resources>

@@ -1,0 +1,97 @@
+package com.quietledger.app.feature.capture
+
+import com.quietledger.app.core.database.AppDatabase
+import com.quietledger.app.core.database.entity.RawCaptureEventEntity
+import com.quietledger.app.core.database.entity.SyncReviewEntity
+import com.quietledger.app.core.database.entity.TransactionEntity
+import com.quietledger.app.core.model.DedupHash
+import com.quietledger.app.core.model.ReviewStatus
+import com.quietledger.app.core.model.TxType
+import com.quietledger.app.feature.capture.CmbCaptureCoordinator.Outcome
+
+/** 只在统一入账事务中使用。通知身份能证明重放，短时间同额只能证明值得核对。 */
+object CmbNotificationGuard {
+    const val WINDOW_MS = 5_000L
+    private const val PREFIX = "cmb-notice:"
+    data class Trace(val id: Long? = null, val identity: String? = null)
+
+    fun isNotice(review: SyncReviewEntity) = review.dedupHash.startsWith(PREFIX)
+    fun isRepayment(review: SyncReviewEntity) = review.dedupHash.startsWith("${PREFIX}repay:")
+    fun transactionHash(review: SyncReviewEntity) = review.dedupHash.substringAfterLast(':')
+
+    internal fun onCard(tx: TransactionEntity, card: Long, credit: Boolean): Boolean =
+        tx.refundOfTxId == null && when (tx.type) {
+            TxType.TRANSFER -> (if (credit) tx.targetAccountId else tx.accountId) == card
+            else -> tx.accountId == card && tx.type == (if (credit) TxType.INCOME else TxType.EXPENSE)
+        }
+
+    // 跨来源合并会保留另一来源的流水时间，也要回查通知时间和已关联的流水。
+    private suspend fun recent(db: AppDatabase, review: SyncReviewEntity): List<RawCaptureEventEntity> {
+        val at = review.occurredAt
+        val kind = if (review.isCredit) LedgerCaptureBridge.EVENT_CMB_CREDIT else LedgerCaptureBridge.EVENT_CMB_DEBIT
+        return db.rawCaptureEventDao().recentNotifications(at - WINDOW_MS, at + WINDOW_MS, review.amountCents, kind)
+            .filter { it.linkedTransactionId != null && "decision=held" !in it.rawTextSanitized }
+    }
+
+    suspend fun matches(db: AppDatabase, review: SyncReviewEntity) = matches(db, review, recent(db, review))
+
+    private suspend fun matches(
+        db: AppDatabase, review: SyncReviewEntity, events: List<RawCaptureEventEntity>,
+    ): List<TransactionEntity> {
+        val at = review.occurredAt
+        val dao = db.transactionDao()
+        val ids = events.mapNotNull { it.linkedTransactionId }.distinct()
+        val rows = dao.findByAmountWithin(review.amountCents, at - WINDOW_MS, at + WINDOW_MS)
+        return (rows + if (ids.isEmpty()) emptyList() else dao.findByIds(ids)).distinctBy { it.id }
+            .filter { it.amountCents == review.amountCents && it.reviewStatus != ReviewStatus.IGNORED &&
+                onCard(it, review.accountId, review.isCredit) }
+    }
+
+    internal suspend fun recordInTx(
+        db: AppDatabase, card: Long, cents: Long, at: Long, merchant: String, credit: Boolean,
+        repayment: Boolean, trace: Trace, write: suspend (String) -> Outcome,
+    ): Outcome {
+        val dao = db.transactionDao()
+        val audit = db.rawCaptureEventDao()
+        val kind = when {
+            credit -> "credit"
+            repayment -> "repay"
+            else -> "debit"
+        }
+        // 无可靠系统身份时仅对完全相同的事件幂等。卡、方向、折叠行均隔离。
+        val token = DedupHash.sha256Hex("cmb", card.toString(), kind, cents.toString(), merchant,
+            trace.identity ?: at.toString())
+        val key = "$PREFIX$kind:$token"
+        suspend fun finish(result: Outcome, action: String, linked: Long? = result.transactionId): Outcome {
+            trace.id?.let { audit.finishNotification(it, linked, " notice=$token decision=$action") }
+            return result
+        }
+        val oldTitle = when {
+            credit -> "$merchant#入账"
+            repayment -> merchant.ifBlank { "花呗还款" } + "#还款"
+            else -> merchant
+        }
+        val exact = dao.findByDedupHash(token)
+            ?: dao.findByDedupHash(DedupHash.txHash(at, cents, oldTitle))?.takeIf { onCard(it, card, credit) }
+        if (exact != null) return finish(Outcome(exact.id, deduplicated = true), "replay")
+        val held = dao.review(key)
+        if (held != null) return finish(Outcome(skippedReason = "已核对或待核对"), "held-replay",
+            held.originTxId.takeIf { it > 0 })
+        val review = SyncReviewEntity(key, card, cents, at, merchant, credit, false, 0L)
+        val events = recent(db, review)
+        val nearby = matches(db, review, events).associateBy { it.id }
+        for (entry in events) {
+            val id = entry.linkedTransactionId ?: continue
+            if (id in nearby && "notice=$token " in entry.rawTextSanitized) {
+                return finish(Outcome(id, deduplicated = true), "replay")
+            }
+        }
+        if (nearby.isNotEmpty()) {
+            val origin = nearby.keys.singleOrNull()
+            dao.addReview(review.copy(originTxId = origin ?: 0L))
+            return finish(Outcome(skippedReason = "疑似重复，待核对"), "held", origin)
+        }
+        val result = write(token)
+        return finish(result, if (result.inserted) "insert" else "merge")
+    }
+}

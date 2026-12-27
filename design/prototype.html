@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pebble · 收件箱样式参考</title>
+<style>
+:root{--tint-orange:#fbf0df;--orange:#995d21;--sep:#d5ddd9;--label2:#536660;--fill:#f2f4ef}
+body{font:15px/1.5 system-ui,sans-serif;color:#203932;margin:32px auto;padding:0 20px;max-width:360px}
+span,button{border:0;border-radius:16px;padding:6px 14px;font:inherit}
+button{background:#e3efeb;color:#205348}p{margin:10px 0}
+.chip-pending{background:var(--tint-orange);color:var(--orange)}
+.chip-outline{background:transparent;box-shadow:inset 0 0 0 1px var(--sep);color:var(--label2)}
+.cat-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 4px}
+.hint-line{font-size:12px;line-height:1.6;color:var(--label2);margin-top:10px;padding:9px 10px;border-radius:8px;background:var(--fill)}
+.sheet-actions{display:flex;gap:8px;margin-top:16px}
+</style>
+<main>
+<h1>账单分类</h1>
+<p>纸鸢文具铺 · 5 月 8 日 · ¥16.40</p>
+<span class="chip-pending">待核对</span> <span class="chip-outline" id="category">未分类</span>
+<div class="cat-grid"><button>日用</button><button>学习</button><button>餐饮</button><button>其他</button></div>
+<div class="hint-line">这是虚构账单，用于核对收件箱标签和分类间距。</div>
+<div class="sheet-actions"><button id="reset">重置</button></div>
+</main>
+<script>
+const current = document.querySelector('#category');
+for (const b of document.querySelectorAll('.cat-grid button')) {
+  b.onclick = () => { current.textContent = b.textContent };
+}
+document.querySelector('#reset').onclick = () => { current.textContent = '未分类' };
+</script>
+</html>

@@ -1,0 +1,777 @@
+package com.quietledger.app.feature.ledger.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.quietledger.app.core.engine.manual.ManualEntry
+import com.quietledger.app.core.model.LedgerZone
+import com.quietledger.app.core.model.Money
+import com.quietledger.app.core.model.TxType
+import com.quietledger.app.core.ui.theme.Dimens
+import com.quietledger.app.core.ui.theme.QuietLedgerText
+import com.quietledger.app.core.ui.theme.QuietLedgerTheme
+import com.quietledger.app.core.ui.theme.TypeTokens
+import com.quietledger.app.core.ui.theme.tabularNumbers
+import com.quietledger.app.feature.ledger.common.GlyphKind
+import com.quietledger.app.feature.ledger.common.LedgerGlyph
+import com.quietledger.app.feature.ledger.common.LedgerVisuals
+import com.quietledger.app.feature.ledger.common.QuietCloseHitArea
+import com.quietledger.app.feature.ledger.ledger.SheetSpec
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.Locale
+
+/**
+ * 「记一笔」的表单状态与纯校验——不含任何 Android UI 类型，可被纯 JVM 单测直接驱动。
+ *
+ * 与 [ManualEntry] 的分工：[ManualEntry] 是落库前的最终校验与翻译；本对象只管
+ * 「表单当前值 + 时间格合法性 + 能不能点保存 + 点下去要提交什么」。
+ */
+object ManualEntryForm {
+
+    /** 时间快捷胶囊：重置全部为「现在」，或仅将年月日切回「今天」（保留时分）。 */
+    enum class TimeShortcut { NOW, TODAY }
+
+    data class TimeDraft(
+        val year: String,
+        val month: String,
+        val day: String,
+        val hour: String,
+        val minute: String,
+    )
+
+    data class State(
+        val amountDraft: String = "",
+        val type: TxType = TxType.EXPENSE,
+        val accountId: Long? = null,
+        val categoryId: String = "",
+        val merchant: String = "",
+        val timeDraft: TimeDraft = timeDraftFromMillis(System.currentTimeMillis()),
+    )
+
+    /** 金额草稿 → 分。空串、非数字、0 与负数一律 null（0 元没有意义）。 */
+    fun parseAmount(draft: String): Long? {
+        val trimmed = draft.trim()
+        if (trimmed.isEmpty()) return null
+        val cents = Money.fromYuan(trimmed) ?: return null
+        return cents.takeIf { it > 0L }
+    }
+
+    /** 是不是「正在输入小数」的合法中间态（`9.` / `9.9`）。中间态只置灰按钮，不闪红。 */
+    fun isTypingDecimal(draft: String): Boolean {
+        val t = draft.trim()
+        if (t.isEmpty()) return false
+        return t.matches(Regex("^\\d+(\\.\\d{0,2})?$"))
+    }
+
+    /** 金额填错（而非还在输入）才标红。 */
+    fun amountInvalid(draft: String): Boolean =
+        draft.isNotEmpty() && parseAmount(draft) == null && !isTypingDecimal(draft)
+
+    fun timeDraftFromMillis(
+        millis: Long,
+        zone: ZoneId = LedgerZone.current,
+    ): TimeDraft {
+        val dt = Instant.ofEpochMilli(millis).atZone(zone).toLocalDateTime()
+        return TimeDraft(
+            year = String.format(Locale.US, "%04d", dt.year),
+            month = String.format(Locale.US, "%02d", dt.monthValue),
+            day = String.format(Locale.US, "%02d", dt.dayOfMonth),
+            hour = String.format(Locale.US, "%02d", dt.hour),
+            minute = String.format(Locale.US, "%02d", dt.minute),
+        )
+    }
+
+    /** 「今天」快捷胶囊：仅将年/月/日切回今天，保留用户当前填写的时/分。 */
+    fun todayPreservingTime(
+        current: TimeDraft,
+        nowMillis: Long,
+        zone: ZoneId = LedgerZone.current,
+    ): TimeDraft {
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        return current.copy(
+            year = String.format(Locale.US, "%04d", today.year),
+            month = String.format(Locale.US, "%02d", today.monthValue),
+            day = String.format(Locale.US, "%02d", today.dayOfMonth),
+        )
+    }
+
+    /** 使用 [LocalDateTime.of] 严格校验年/月/日/时/分并按 [LedgerZone] 转为毫秒；非法返回 null。 */
+    fun parseOccurredAt(
+        draft: TimeDraft,
+        zone: ZoneId = LedgerZone.current,
+    ): Long? {
+        val y = draft.year.trim().toIntOrNull() ?: return null
+        val m = draft.month.trim().toIntOrNull() ?: return null
+        val d = draft.day.trim().toIntOrNull() ?: return null
+        val h = draft.hour.trim().toIntOrNull() ?: return null
+        val min = draft.minute.trim().toIntOrNull() ?: return null
+        if (y !in 1970..2100) return null
+        return runCatching {
+            LocalDateTime.of(y, m, d, h, min).atZone(zone).toInstant().toEpochMilli()
+        }.getOrNull()
+    }
+
+    fun timeInvalid(draft: TimeDraft, zone: ZoneId = LedgerZone.current): Boolean =
+        parseOccurredAt(draft, zone) == null
+
+    fun canSave(
+        state: State,
+        accountExists: Boolean,
+        zone: ZoneId = LedgerZone.current,
+    ): Boolean =
+        parseAmount(state.amountDraft) != null &&
+            state.accountId != null &&
+            accountExists &&
+            state.categoryId.isNotBlank() &&
+            parseOccurredAt(state.timeDraft, zone) != null
+
+    /** 表单 → 待落库草稿。调用方必须先确认 [canSave] 为真。 */
+    fun toDraft(
+        state: State,
+        zone: ZoneId = LedgerZone.current,
+    ): ManualEntry.Draft? {
+        val cents = parseAmount(state.amountDraft) ?: return null
+        val accountId = state.accountId ?: return null
+        val occurredAt = parseOccurredAt(state.timeDraft, zone) ?: return null
+        return ManualEntry.Draft(
+            amountCents = cents,
+            type = state.type,
+            accountId = accountId,
+            categoryId = state.categoryId,
+            merchant = state.merchant,
+            occurredAt = occurredAt,
+        )
+    }
+
+    /** 文案：每类校验失败都说人话，不写「操作失败」。 */
+    fun rejectionText(reason: ManualEntry.Rejection): String = when (reason) {
+        ManualEntry.Rejection.AMOUNT_NOT_POSITIVE -> "金额必须大于 0"
+        ManualEntry.Rejection.TYPE_NOT_ALLOWED -> "只能记支出或收入"
+        ManualEntry.Rejection.ACCOUNT_MISSING -> "选中的钱包不存在或已停用"
+        ManualEntry.Rejection.CATEGORY_BLANK -> "请先选一个分类"
+        ManualEntry.Rejection.TIME_INVALID -> "时间不能是未来"
+    }
+}
+
+/**
+ * 「记一笔」一屏紧凑弹层（宣纸墨松配色）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ManualEntrySheet(
+    accounts: List<WalletCardModel>,
+    categories: List<Pair<String, String>>,
+    onDismiss: () -> Unit,
+    onSubmit: (ManualEntry.Draft) -> Unit,
+    nowMillis: Long = System.currentTimeMillis(),
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = QuietLedgerTheme.isDark
+    val canvasBg = if (isDark) QuietLedgerTheme.colors.bgGrouped else Color(0xFFF6F4EE)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = Dimens.radiusSheet, topEnd = Dimens.radiusSheet),
+        containerColor = canvasBg,
+        scrimColor = QuietLedgerTheme.colors.scrim,
+        tonalElevation = 0.dp,
+        dragHandle = null,
+    ) {
+        ManualEntryContent(accounts, categories, onDismiss, onSubmit, nowMillis)
+    }
+}
+
+/** 弹层内容独立成 Composable：不依赖 Dialog 窗口，可被单测直接测量与点击。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManualEntryContent(
+    accounts: List<WalletCardModel>,
+    categories: List<Pair<String, String>>,
+    onDismiss: () -> Unit,
+    onSubmit: (ManualEntry.Draft) -> Unit,
+    nowMillis: Long = System.currentTimeMillis(),
+    zone: ZoneId = LedgerZone.current,
+) {
+    val colors = QuietLedgerTheme.colors
+    val isDark = QuietLedgerTheme.isDark
+    val embedBg = if (isDark) colors.fill else Color(0xFFF4F2EB)
+    val cardBg = if (isDark) colors.bgSecondary else Color.White
+    val pinePrimary = if (isDark) colors.green else Color(0xFF194336)
+    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
+    val incomeGreen = if (isDark) colors.green else Color(0xFF1E7A56)
+    val errorRed = if (isDark) colors.red else Color(0xFFD1433A)
+
+    val pickable = accounts.filter { it.isEnabled && !it.isLiability }
+    val defaultAccount = remember(pickable) { pickable.firstOrNull()?.accountId }
+    var form by remember(defaultAccount, categories, nowMillis) {
+        mutableStateOf(
+            ManualEntryForm.State(
+                accountId = defaultAccount,
+                categoryId = categories.firstOrNull()?.first.orEmpty(),
+                timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis, zone),
+            ),
+        )
+    }
+    var timeShortcut by remember(nowMillis) {
+        mutableStateOf<ManualEntryForm.TimeShortcut?>(ManualEntryForm.TimeShortcut.NOW)
+    }
+
+    val cents = ManualEntryForm.parseAmount(form.amountDraft)
+    val amountBad = ManualEntryForm.amountInvalid(form.amountDraft)
+    val timeBad = ManualEntryForm.timeInvalid(form.timeDraft, zone)
+    val saveEnabled = ManualEntryForm.canSave(form, pickable.any { it.accountId == form.accountId }, zone)
+    val amountInk = if (form.type == TxType.INCOME) incomeGreen else colors.label
+
+    Column(
+        Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(
+                start = Dimens.sheetPaddingX,
+                end = Dimens.sheetPaddingX,
+                top = 8.dp,
+                bottom = Dimens.sheetPaddingBottom,
+            ),
+    ) {
+        Box(
+            Modifier.padding(top = 4.dp, bottom = 10.dp)
+                .width(SheetSpec.GRABBER_WIDTH)
+                .height(SheetSpec.GRABBER_HEIGHT)
+                .clip(RoundedCornerShape(SheetSpec.GRABBER_RADIUS))
+                .background(colors.separator)
+                .align(Alignment.CenterHorizontally),
+        )
+
+        // 1. 顶栏合并：「记一笔」 + 紧邻紧凑「支出 / 收入」切换 + 最右圆形 ×
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuietLedgerText("记一笔", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
+            Spacer(Modifier.width(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TypeCapsuleButton(
+                    label = "支出",
+                    active = form.type == TxType.EXPENSE,
+                    activeBg = pinePrimary,
+                    inactiveBg = embedBg,
+                    onClick = { form = form.copy(type = TxType.EXPENSE) },
+                )
+                TypeCapsuleButton(
+                    label = "收入",
+                    active = form.type == TxType.INCOME,
+                    activeBg = incomeGreen,
+                    inactiveBg = embedBg,
+                    onClick = { form = form.copy(type = TxType.INCOME) },
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            SheetCloseButton(onDismiss)
+        }
+
+        // 2. 金额 + 说明二合一内嵌卡
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(embedBg)
+                .border(
+                    1.dp,
+                    if (amountBad) errorRed.copy(alpha = 0.45f) else colors.separatorSoft,
+                    RoundedCornerShape(16.dp),
+                ),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                QuietLedgerText(
+                    "¥",
+                    token = TypeTokens.amount.copy(sizeSp = 28, weight = 700),
+                    color = if (form.type == TxType.INCOME) incomeGreen else colors.labelTertiary,
+                    tabular = false,
+                )
+                BasicTextField(
+                    value = form.amountDraft,
+                    onValueChange = { form = form.copy(amountDraft = it) },
+                    singleLine = true,
+                    textStyle = TypeTokens.amount.style.tabularNumbers().copy(
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = amountInk,
+                    ),
+                    cursorBrush = SolidColor(if (amountBad) errorRed else pinePrimary),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "金额" },
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            if (form.amountDraft.isEmpty()) {
+                                QuietLedgerText(
+                                    "0.00",
+                                    token = TypeTokens.amount.copy(sizeSp = 28, weight = 700),
+                                    color = colors.labelTertiary,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+            Box(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.8.dp).background(colors.separatorSoft),
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                QuietLedgerText(
+                    "说明",
+                    token = TypeTokens.caption2.copy(weight = 650),
+                    color = colors.labelSecondary,
+                    tabular = false,
+                )
+                BasicTextField(
+                    value = form.merchant,
+                    onValueChange = { form = form.copy(merchant = it) },
+                    singleLine = true,
+                    textStyle = TypeTokens.footnote.style.copy(color = colors.label),
+                    cursorBrush = SolidColor(pinePrimary),
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "商户或说明" },
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            if (form.merchant.isEmpty()) {
+                                QuietLedgerText(
+                                    "商户或备注（选填，例：二食堂）",
+                                    token = TypeTokens.footnote,
+                                    color = colors.labelTertiary,
+                                    tabular = false,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+        }
+        if (amountBad) {
+            QuietLedgerText(
+                "金额须大于 0 元，最多两位小数",
+                token = TypeTokens.caption2,
+                color = errorRed,
+                tabular = false,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 3. 钱包自适应紧凑胶囊（FlowRow）
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuietLedgerText("钱包", token = TypeTokens.caption2.copy(weight = 650), color = colors.labelSecondary, tabular = false)
+            Spacer(Modifier.weight(1f))
+            QuietLedgerText(
+                "直接计入「已确认」并扣减余额",
+                token = TypeTokens.caption2,
+                color = colors.labelTertiary,
+                tabular = false,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            pickable.forEach { card ->
+                val active = card.accountId == form.accountId
+                Box(
+                    Modifier.heightIn(min = Dimens.touchTargetMin)
+                        .widthIn(min = Dimens.touchTargetMin)
+                        .clickable(role = Role.RadioButton) { form = form.copy(accountId = card.accountId) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.height(32.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (active) pinePrimary else cardBg)
+                            .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QuietLedgerText(
+                            card.name,
+                            token = TypeTokens.caption2.copy(weight = if (active) 650 else 500),
+                            color = if (active) Color.White else colors.label,
+                            tabular = false,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 4. 分类 5×2 对称图标网格
+        QuietLedgerText(
+            "分类",
+            token = TypeTokens.caption2.copy(weight = 650),
+            color = colors.labelSecondary,
+            tabular = false,
+            modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            categories.chunked(5).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (id, name) ->
+                        val active = id == form.categoryId
+                        val style = LedgerVisuals.ofCategory(id)
+                        val shortName = if (name == "水电/通讯") "水电" else name
+                        Column(
+                            Modifier.weight(1f)
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) pineSoft else cardBg)
+                                .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(12.dp))
+                                .clickable(role = Role.RadioButton) { form = form.copy(categoryId = id) }
+                                .padding(vertical = 6.dp, horizontal = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            LedgerGlyph(
+                                style.kind,
+                                if (active) pinePrimary else colors.labelSecondary,
+                                Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            QuietLedgerText(
+                                shortName,
+                                token = TypeTokens.caption2.copy(weight = if (active) 650 else 500),
+                                color = if (active) pinePrimary else colors.label,
+                                tabular = false,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 5. 时间区：「现在」 / 「今天」双快捷胶囊 + 5 个白圆角数字小格
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuietLedgerText("时间", token = TypeTokens.caption2.copy(weight = 650), color = colors.labelSecondary, tabular = false)
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TimeShortcutCapsule(
+                    label = "现在",
+                    active = timeShortcut == ManualEntryForm.TimeShortcut.NOW,
+                    pinePrimary = pinePrimary,
+                    inactiveBg = cardBg,
+                    onClick = {
+                        timeShortcut = ManualEntryForm.TimeShortcut.NOW
+                        form = form.copy(timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis, zone))
+                    },
+                )
+                TimeShortcutCapsule(
+                    label = "今天",
+                    active = timeShortcut == ManualEntryForm.TimeShortcut.TODAY,
+                    pinePrimary = pinePrimary,
+                    inactiveBg = cardBg,
+                    onClick = {
+                        timeShortcut = ManualEntryForm.TimeShortcut.TODAY
+                        form = form.copy(
+                            timeDraft = ManualEntryForm.todayPreservingTime(form.timeDraft, nowMillis, zone),
+                        )
+                    },
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(embedBg)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TimeNumberBox(
+                value = form.timeDraft.year,
+                unit = "年",
+                maxLen = 4,
+                invalid = timeBad,
+                boxBg = cardBg,
+                cursorColor = pinePrimary,
+                errorBorderColor = errorRed,
+                modifier = Modifier.weight(1.45f),
+                onValueChange = { digits ->
+                    timeShortcut = null
+                    form = form.copy(timeDraft = form.timeDraft.copy(year = digits))
+                },
+            )
+            TimeNumberBox(
+                value = form.timeDraft.month,
+                unit = "月",
+                maxLen = 2,
+                invalid = timeBad,
+                boxBg = cardBg,
+                cursorColor = pinePrimary,
+                errorBorderColor = errorRed,
+                modifier = Modifier.weight(1f),
+                onValueChange = { digits ->
+                    timeShortcut = null
+                    form = form.copy(timeDraft = form.timeDraft.copy(month = digits))
+                },
+            )
+            TimeNumberBox(
+                value = form.timeDraft.day,
+                unit = "日",
+                maxLen = 2,
+                invalid = timeBad,
+                boxBg = cardBg,
+                cursorColor = pinePrimary,
+                errorBorderColor = errorRed,
+                modifier = Modifier.weight(1f),
+                onValueChange = { digits ->
+                    timeShortcut = null
+                    form = form.copy(timeDraft = form.timeDraft.copy(day = digits))
+                },
+            )
+            TimeNumberBox(
+                value = form.timeDraft.hour,
+                unit = "时",
+                maxLen = 2,
+                invalid = timeBad,
+                boxBg = cardBg,
+                cursorColor = pinePrimary,
+                errorBorderColor = errorRed,
+                modifier = Modifier.weight(1f),
+                onValueChange = { digits ->
+                    timeShortcut = null
+                    form = form.copy(timeDraft = form.timeDraft.copy(hour = digits))
+                },
+            )
+            TimeNumberBox(
+                value = form.timeDraft.minute,
+                unit = "分",
+                maxLen = 2,
+                invalid = timeBad,
+                boxBg = cardBg,
+                cursorColor = pinePrimary,
+                errorBorderColor = errorRed,
+                modifier = Modifier.weight(1f),
+                onValueChange = { digits ->
+                    timeShortcut = null
+                    form = form.copy(timeDraft = form.timeDraft.copy(minute = digits))
+                },
+            )
+        }
+        if (timeBad) {
+            QuietLedgerText(
+                "日期或时间不合法，请检查后重试",
+                token = TypeTokens.caption2,
+                color = errorRed,
+                tabular = false,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // 6. 底部满宽深松墨主按钮「记下」
+        Box(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (saveEnabled) pinePrimary else colors.fillStrong)
+                .clickable(role = Role.Button, enabled = saveEnabled) {
+                    val draft = ManualEntryForm.toDraft(form, zone) ?: return@clickable
+                    onSubmit(draft)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            QuietLedgerText(
+                if (cents != null) "记下 ${Money.formatSigned(cents, form.type)}" else "记下",
+                token = TypeTokens.buttonLarge,
+                color = if (saveEnabled) Color.White else colors.labelTertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetCloseButton(onClose: () -> Unit) = QuietCloseHitArea(onClose = onClose, innerSize = 32.dp)
+
+@Composable
+private fun TypeCapsuleButton(
+    label: String,
+    active: Boolean,
+    activeBg: Color,
+    inactiveBg: Color,
+    onClick: () -> Unit,
+) {
+    val colors = QuietLedgerTheme.colors
+    Box(
+        Modifier.heightIn(min = Dimens.touchTargetMin)
+            .widthIn(min = Dimens.touchTargetMin)
+            .clickable(role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.height(30.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (active) activeBg else inactiveBg)
+                .border(1.dp, if (active) activeBg else colors.separatorSoft, RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            QuietLedgerText(
+                label,
+                token = TypeTokens.caption2.copy(weight = 650),
+                color = if (active) Color.White else colors.labelSecondary,
+                tabular = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimeShortcutCapsule(
+    label: String,
+    active: Boolean,
+    pinePrimary: Color,
+    inactiveBg: Color,
+    onClick: () -> Unit,
+) {
+    val colors = QuietLedgerTheme.colors
+    Box(
+        Modifier.heightIn(min = Dimens.touchTargetMin)
+            .widthIn(min = Dimens.touchTargetMin)
+            .clickable(role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.height(28.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (active) pinePrimary else inactiveBg)
+                .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(999.dp))
+                .padding(horizontal = 11.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            QuietLedgerText(
+                label,
+                token = TypeTokens.caption2.copy(weight = if (active) 650 else 500),
+                color = if (active) Color.White else colors.labelSecondary,
+                tabular = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimeNumberBox(
+    value: String,
+    unit: String,
+    maxLen: Int,
+    invalid: Boolean,
+    boxBg: Color,
+    cursorColor: Color,
+    errorBorderColor: Color,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit,
+) {
+    val colors = QuietLedgerTheme.colors
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(boxBg)
+            .border(
+                1.dp,
+                if (invalid) errorBorderColor.copy(alpha = 0.55f) else colors.separatorSoft,
+                RoundedCornerShape(10.dp),
+            )
+            .padding(vertical = 6.dp, horizontal = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = { raw -> onValueChange(raw.filter { it.isDigit() }.take(maxLen)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            textStyle = TypeTokens.footnote.style.tabularNumbers().copy(
+                color = colors.label,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            ),
+            cursorBrush = SolidColor(cursorColor),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = unit },
+        )
+        Spacer(Modifier.height(2.dp))
+        QuietLedgerText(
+            unit,
+            token = TypeTokens.caption2.copy(sizeSp = 10, weight = 500),
+            color = colors.labelTertiary,
+            tabular = false,
+        )
+    }
+}

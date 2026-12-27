@@ -1,0 +1,479 @@
+{
+  "meta": {
+    "name": "QuietLedger Design Tokens",
+    "nameZh": "静账 · 设计令牌",
+    "version": "1.0.0",
+    "platform": "Android · Jetpack Compose（Phase 3 实现依据）",
+    "sourceSpec": "SPEC v3.8 §7.A UI 设计规范（2026-11-22 定稿）",
+    "prototype": "design/prototype.html",
+    "reference": "Apple Human Interface Guidelines — Layout / Typography / Color",
+    "unit": "dp / sp（1dp = 1px，原型按 390×844 基准）",
+    "updatedAt": "2026-11-22",
+    "themeModes": ["light", "dark"],
+    "hardRules": [
+      "任何非空文本不得小于 11sp。",
+      "所有可点元素热区不小于 48×48dp（minimumInteractiveComponentSize 兜底）。",
+      "禁止任何渐变：linear-gradient / Brush.linearGradient 一律不得出现在钱包卡、总览、收件箱、列表容器与 Tab 栏。",
+      "禁止只靠颜色传递信息：支出/收入同时带 -/+ 符号，待核对同时带文字标签，超支同时改数值与颜色。",
+      "所有金额必须使用等宽数字 fontFeatureSettings = \"tnum\"。",
+      "禁止 Ultralight / Thin / Light 字重。",
+      "Tab 栏不做实时模糊，以 94% 不透明底色 + 0.5dp 顶部分隔线替代。",
+      "每个自定义色必须同时提供浅色与深色两套值。"
+    ]
+  },
+
+  "colors": {
+    "description": "语义色系统：按用途命名，不按外观。蓝色只用于可交互元素，不作为静态装饰。",
+    "modes": {
+      "light": {
+        "bgGrouped": "0xFFF2F2F7",
+        "bgSecondary": "0xFFFFFFFF",
+        "label": "0xFF000000",
+        "labelSecondary": "0x993C3C43",
+        "labelTertiary": "0x4D3C3C43",
+        "separator": "0x4A3C3C43",
+        "separatorSoft": "0x1F3C3C43",
+        "fill": "0x1F787880",
+        "fillStrong": "0x33787880",
+        "blue": "0xFF007AFF",
+        "green": "0xFF34C759",
+        "red": "0xFFFF3B30",
+        "orange": "0xFFFF9500",
+        "purple": "0xFFAF52DE",
+        "teal": "0xFF30B0C7",
+        "white": "0xFFFFFFFF",
+        "scrim": "0x61000000"
+      },
+      "dark": {
+        "bgGrouped": "0xFF000000",
+        "bgSecondary": "0xFF1C1C1E",
+        "label": "0xFFFFFFFF",
+        "labelSecondary": "0x99EBEBF5",
+        "labelTertiary": "0x4DEBEBF5",
+        "separator": "0xA6545458",
+        "separatorSoft": "0x1AEBEBF5",
+        "fill": "0x3D787880",
+        "fillStrong": "0x57787880",
+        "blue": "0xFF0A84FF",
+        "green": "0xFF30D158",
+        "red": "0xFFFF453A",
+        "orange": "0xFFFF9F0A",
+        "purple": "0xFFBF5AF2",
+        "teal": "0xFF40C8E0",
+        "white": "0xFFFFFFFF",
+        "scrim": "0x8C000000"
+      },
+      "cssFallback": {
+        "description": "原型 index 中直接使用的 rgba 写法，便于与 ui_tokens 对照",
+        "light": {
+          "labelSecondary": "rgba(60,60,67,.60)",
+          "labelTertiary": "rgba(60,60,67,.30)",
+          "separator": "rgba(60,60,67,.29)",
+          "separatorSoft": "rgba(60,60,67,.12)"
+        },
+        "dark": {
+          "labelSecondary": "rgba(235,235,245,.60)",
+          "labelTertiary": "rgba(235,235,245,.30)",
+          "separator": "rgba(84,84,88,.65)",
+          "separatorSoft": "rgba(235,235,245,.10)"
+        }
+      }
+    },
+    "roles": {
+      "bgGrouped": { "usage": "页面底色（systemGroupedBackground）", "contrast": "与 bgSecondary 形成分组层次，不使用阴影堆叠" },
+      "bgSecondary": { "usage": "卡片 / 分组容器 / Tab 栏底色（secondarySystemGroupedBackground）" },
+      "label": { "usage": "主文字、金额、标题；Tab 栏选中态在浅色下为 blue" },
+      "labelSecondary": { "usage": "次级说明、卡片名称、正文辅助信息" },
+      "labelTertiary": { "usage": "占位与最弱信息（小节计数、空状态图标），不得承载关键数据" },
+      "separator": { "usage": "Tab 栏顶部分隔线、sheet 顶边；一律 0.5dp" },
+      "separatorSoft": { "usage": "列表行之间的 0.5dp 内部分隔线" },
+      "blue": { "usage": "唯一可交互色：按钮、链接、同步中、选中态；禁止用于静态装饰" },
+      "green": { "usage": "收入金额、已完成/已开启、AA 回款结算完成" },
+      "red": { "usage": "超支、错误、忽略操作文字；仅在实际负向结果时出现" },
+      "orange": { "usage": "待核对：横幅、数字角标、待核对 chip、校园卡同步按钮" },
+      "purple": { "usage": "AA 垫付与待收回、互斥提示条" },
+      "teal": { "usage": "支付宝账户图标底色来源" }
+    },
+    "accountTints": {
+      "description": "卡片本体统一 bgSecondary，仅图标底色不同；禁止用渐变区分账户。",
+      "BANK_CARD": { "light": "0x1F007AFF", "dark": "0x330A84FF", "foreground": "blue" },
+      "WECHAT_BALANCE": { "light": "0x2434C759", "dark": "0x3330D158", "foreground": "green" },
+      "ALIPAY_BALANCE": { "light": "0x2430B0C7", "dark": "0x3340C8E0", "foreground": "teal" },
+      "CAMPUS_CARD": { "light": "0x24FF9500", "dark": "0x33FF9F0A", "foreground": "orange" },
+      "ALIPAY_HUABEI": { "light": "0x1FFF3B30", "dark": "0x33FF453A", "foreground": "red", "phase": "Phase 4 启用，标签显示「待还」" }
+    },
+    "chipTints": {
+      "auto": { "bg": "fill", "fg": "labelSecondary" },
+      "pending": { "bg": "orange @ 14%", "fg": "orange" },
+      "done": { "bg": "green @ 14%", "fg": "green" },
+      "transfer": { "bg": "blue @ 12%", "fg": "blue" },
+      "aa": { "bg": "purple @ 12%", "fg": "purple" },
+      "ignored": { "bg": "fill", "fg": "labelTertiary" },
+      "outline": { "bg": "transparent", "fg": "labelSecondary", "border": "1px separator" }
+    }
+  },
+
+  "typography": {
+    "fontFamily": {
+      "ui": "系统字体栈：-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
+      "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace（仅去重指纹等机器串）",
+      "compose": "FontFamily.Default（Android 系统字体），不打包第三方字体，保证离线与体积"
+    },
+    "scale": [
+      { "token": "largeTitle", "size": 34, "weight": 700, "lineHeight": 38, "letterSpacing": -0.9, "usage": "页面大标题（首页/账单/收件箱/我的）", "hig": "Large Title", "compose": "headlineLarge" },
+      { "token": "overviewValue", "size": 30, "weight": 700, "lineHeight": 33, "letterSpacing": -1.1, "usage": "今日可花主数值", "hig": "Title 1", "numeric": "tnum" },
+      { "token": "walletBalance", "size": 27, "weight": 700, "lineHeight": 30, "letterSpacing": -0.9, "usage": "钱包卡余额、月度净支出", "hig": "Title 2", "numeric": "tnum" },
+      { "token": "sheetTitle", "size": 20, "weight": 700, "lineHeight": 26, "letterSpacing": -0.5, "usage": "弹层标题", "hig": "Title 3" },
+      { "token": "netWorth", "size": 19, "weight": 650, "lineHeight": 24, "letterSpacing": -0.4, "usage": "总净资产（总览右侧次要位）", "numeric": "tnum" },
+      { "token": "amount", "size": 17, "weight": 650, "lineHeight": 22, "letterSpacing": -0.3, "usage": "流水行金额", "numeric": "tnum" },
+      { "token": "body", "size": 17, "weight": 400, "lineHeight": 24, "letterSpacing": -0.2, "usage": "正文、设置项标题（iOS 默认 Body）", "hig": "Body" },
+      { "token": "subheadline", "size": 15, "weight": 550, "lineHeight": 20, "letterSpacing": -0.15, "usage": "列表行主标题、收件箱商户名", "hig": "Subheadline" },
+      { "token": "button", "size": 14, "weight": 650, "lineHeight": 18, "letterSpacing": -0.1, "usage": "常规按钮文字" },
+      { "token": "buttonLarge", "size": 16, "weight": 650, "lineHeight": 20, "letterSpacing": -0.1, "usage": "主行动按钮（空状态、钱包详情）" },
+      { "token": "footnote", "size": 13, "weight": 400, "lineHeight": 20, "letterSpacing": -0.1, "usage": "次级说明、卡片副标题、筛选块" },
+      { "token": "captionStrong", "size": 13, "weight": 700, "lineHeight": 18, "letterSpacing": 0.4, "usage": "小节标题（大写/全角强调）", "hig": "Caption" },
+      { "token": "labelSmall", "size": 12, "weight": 600, "lineHeight": 17, "letterSpacing": 0.2, "usage": "页头眉标、预算脚注、提示条" },
+      { "token": "caption2", "size": 11, "weight": 650, "lineHeight": 15, "letterSpacing": 0.1, "usage": "标签、角标、最小字号（HIG 下限，不得再小）", "hig": "Caption 2" },
+      { "token": "mono", "size": 12, "weight": 400, "lineHeight": 16, "letterSpacing": 0, "usage": "dedupHash 指纹、包名列表" }
+    ],
+    "rules": [
+      "最小字号 11sp 为硬下限，任何非空文本不得更小；角标数字同样使用 11sp。",
+      "金额、日期、计数一律 tabular-nums（tnum），小数点与千分位必须垂直对齐。",
+      "字重仅使用 400 / 550 / 600 / 650 / 700，禁止 200–300 的 Light 字重。",
+      "大标题字距收紧至 -0.9px，正文保持 -0.1 ~ -0.2px，避免中文出现松散感。",
+      "同一页面最多出现两级大标题（34px 与 27px），避免层级竞争。"
+    ]
+  },
+
+  "spacing": {
+    "base": 4,
+    "scale": {
+      "2": 2,
+      "4": 4,
+      "6": 6,
+      "8": 8,
+      "10": 10,
+      "12": 12,
+      "14": 14,
+      "16": 16,
+      "20": 20,
+      "22": 22,
+      "24": 24,
+      "28": 28,
+      "32": 32,
+      "36": 36,
+      "44": 44
+    },
+    "semantic": {
+      "screenPaddingX": 16,
+      "screenPaddingBottom": 28,
+      "pageHeadTop": 8,
+      "pageHeadGap": 14,
+      "sectionGapTop": 22,
+      "sectionGapBottom": 10,
+      "cardGap": 12,
+      "walletCardPaddingX": 15,
+      "walletCardPaddingTop": 14,
+      "walletCardPaddingBottom": 15,
+      "listRowPaddingV": 9,
+      "listRowGap": 11,
+      "listCardPaddingX": 14,
+      "inboxCardPadding": 14,
+      "inboxActionGap": 6,
+      "sheetPaddingX": 16,
+      "sheetPaddingBottom": 26,
+      "tabBarHeight": 84,
+      "tabBarTopLine": 0.5,
+      "touchTargetMin": 48
+    },
+    "rules": [
+      "以 4dp 为基准网格，所有间距取 2 的倍数；卡片之间固定 12dp，不因内容多少而拉伸。",
+      "页面左右留白恒为 16dp，卡片内部左右 15dp（比页边距少 1dp，视觉上与标题对齐）。",
+      "分组之间用留白表达，不用色块或卡片嵌套来分隔。"
+    ]
+  },
+
+  "radii": {
+    "none": 0,
+    "xs": 5,
+    "sm": 6,
+    "md": 7,
+    "lg": 10,
+    "xl": 11,
+    "card": 12,
+    "iconButton": 14,
+    "profileMark": 15,
+    "sheet": 18,
+    "deviceFrame": 40,
+    "pill": 999,
+    "usage": {
+      "xs": "chip 标签（11sp 文字）",
+      "sm": "标签容器（高度 18dp）",
+      "md": "钱包卡内 26dp 图标",
+      "lg": "列表 icon 容器（36dp）与常规按钮",
+      "xl": "筛选块、分段容器",
+      "card": "钱包卡 / 总览卡 / 收件箱卡 / 分组卡 / 弹层按钮（统一 12dp）",
+      "iconButton": "页头图标按钮热区",
+      "sheet": "底部弹层顶部圆角",
+      "pill": "开关、头像、圆形角标"
+    }
+  },
+
+  "shadows": {
+    "description": "浅色用极低透明度双层阴影表达浮起；深色不投影，改用 0.5dp 白色 8% 内描边分层，避免黑底上的脏边。",
+    "light": {
+      "card": {
+        "compose": "Modifier.shadow(elevation = 1.dp, shape = RoundedCornerShape(12.dp), clip = false)",
+        "css": "0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(28,28,30,.06)",
+        "note": "第二层为环境光扩散，保持 < 6% 透明度，避免卡片发灰"
+      },
+      "sheet": { "css": "0 -18px 50px rgba(0,0,0,.16)", "compose": "ModalBottomSheet elevation 16dp" },
+      "toast": { "css": "none（纯深色底 + 圆角）" },
+      "deviceFrame": { "css": "0 40px 100px rgba(0,0,0,.26)（仅原型展示用，不进 App）" }
+    },
+    "dark": {
+      "card": { "css": "none", "border": "inset 0 0 0 0.5px rgba(255,255,255,.08)", "compose": "Modifier.border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))" },
+      "sheet": { "css": "0 -18px 50px rgba(0,0,0,.65)" },
+      "deviceFrame": { "css": "0 40px 100px rgba(0,0,0,.70)（仅原型展示用）" }
+    },
+    "elevation": {
+      "level0": "页面背景",
+      "level1": "卡片、分组容器（浅色 1dp / 深色 0dp + 描边）",
+      "level2": "Tab 栏（不投影，仅 0.5dp 顶线）",
+      "level3": "底部弹层"
+    }
+  },
+
+  "components": {
+    "walletCard": {
+      "type": "账户余额卡（2×2 网格）",
+      "size": { "minHeight": 112, "widthRule": "GridCells.Fixed(2) 等分，屏宽 390 时单卡 178dp", "padding": "14dp 15dp 15dp" },
+      "background": "bgSecondary（深色 #1C1C1E），统一白底，禁止渐变",
+      "border": { "light": "none", "dark": "0.5dp white 8%" },
+      "radius": 12,
+      "layout": "顶部一行（26dp 图标 + 名称 + 可选同步按钮），余额沉底，副标题随行",
+      "icon": { "size": 26, "radius": 7, "tintBy": "accountTints", "foreground": "对应语义色" },
+      "title": { "token": "footnote", "size": 13, "weight": 550, "color": "labelSecondary", "maxLines": 1, "ellipsis": true },
+      "balance": { "token": "walletBalance", "size": 27, "weight": 700, "color": "label", "numeric": "tnum", "maxLines": 1 },
+      "subtitle": { "size": 11, "weight": 550, "color": "labelSecondary", "examples": ["储蓄卡 · 尾号 4601", "含零钱通", "上次同步 09:12"] },
+      "states": {
+        "default": "余额已校准",
+        "unset": "余额为 null 时显示「点击校准余额」（labelSecondary + 可点）",
+        "disabledAccount": "isEnabled=false 时不进 2×2 网格，收进「管理账户」",
+        "liability": "Phase 4 花呗卡：标签由「余额」改为「待还」，颜色 red，仍为正值存储"
+      },
+      "behavior": "整卡可点进入钱包详情（月度汇总 + 该钱包流水）；卡片内不显示本月支出；校园卡内嵌同步按钮，点按钮不触发整卡跳转。"
+    },
+
+    "syncButton": {
+      "type": "校园卡一键同步（内嵌在钱包卡右上角）",
+      "visualSize": { "height": 28, "paddingX": 6, "radius": 7, "fontSize": 11, "fontWeight": 700 },
+      "hitArea": { "minWidth": 48, "minHeight": 48, "method": "透明伪元素 / Box 外扩，视觉可小但热区 ≥ 48dp" },
+      "colors": { "idle": { "bg": "orange 14%", "fg": "orange" }, "syncing": { "bg": "orange 14%", "fg": "orange", "spin": "图标 0.9s/圈" }, "done": { "bg": "green 14%", "fg": "green" } },
+      "behavior": "点击后禁用至完成；成功后余额与「上次同步」时间刷新，新增流水按 dedupHash 去重；20 秒总超时强制回 IDLE。"
+    },
+
+    "overviewCard": {
+      "type": "首屏总览（紧凑一行）",
+      "padding": "15dp 16dp 14dp",
+      "radius": 12,
+      "background": "bgSecondary",
+      "layout": "左「今日可花」30sp 主视觉，右「总净资产」19sp 次要右对齐；下方 4dp 进度条，脚注 12sp",
+      "labels": { "size": 13, "weight": 500, "color": "labelSecondary" },
+      "primaryValue": { "token": "overviewValue", "size": 30, "weight": 700, "color": "label" },
+      "secondaryValue": { "token": "netWorth", "size": 19, "weight": 650, "color": "label" },
+      "progressBar": { "height": 4, "radius": 2, "track": "fill", "fill": "blue" },
+      "states": {
+        "normal": "显示今日可花金额",
+        "overspent": "rawTodayQuota < 0 时显示「今日剩余 ¥0」并在下方红字标注「已超支 ¥X」，颜色与数值同时变化",
+        "noBudget": "从未配置预算时显示「未设置预算」并提供一键配置入口"
+      },
+      "formula": "displayQuota = max(0, (monthlyLimit - fixedReserve - spentBeforeToday) / max(1, daysInMonth - dayOfMonth + 1) - spentToday)",
+      "forbidden": "不得把总净资产塞进单张钱包卡；不得在总览重复展示本月支出（与账单页重复）。"
+    },
+
+    "pendingBanner": {
+      "type": "首页待核对入口",
+      "size": { "minHeight": 54, "padding": "11dp 13dp", "radius": 12 },
+      "colors": { "bg": "orange 14%", "fg": "orange", "title": "orange", "sub": "orange 85%" },
+      "content": { "title": "待核对 N 笔（15sp / 650）", "sub": "晚间收件箱 · 确认后自动记住商户（11sp / 500）" },
+      "leading": "8dp 橙色圆点 + 4dp 同色光晕",
+      "behavior": "点击进入收件箱；PENDING 为 0 时整条不渲染（不显示空横幅）。"
+    },
+
+    "transactionRow": {
+      "type": "流水行（首页今日流水 / 账单分组 / 钱包详情）",
+      "size": { "minHeight": 60, "paddingV": 9, "gap": 11 },
+      "icon": { "size": 36, "radius": 10, "bg": "分类色 14%", "fg": "分类语义色" },
+      "title": { "size": 15, "weight": 550, "color": "label", "maxLines": 1 },
+      "subtitle": { "size": 13, "weight": 400, "color": "labelSecondary", "format": "分类 · 账户（转账追加 → 目标账户）" },
+      "amount": { "size": 17, "weight": 650, "numeric": "tnum", "colors": { "expense": "label", "income": "green", "transfer": "blue", "ignored": "labelTertiary + 删除线" } },
+      "separator": "行间 0.5dp separatorSoft，首行无分隔线",
+      "behavior": "整行可点（热区 ≥ 48dp）打开流水详情；已忽略行保留但置灰，可恢复。"
+    },
+
+    "filterChip": {
+      "type": "账单筛选（全部 / 待核对 / 各钱包）",
+      "size": { "height": 32, "hitHeight": 44, "minWidth": 62, "paddingX": 12, "radius": 999, "gap": 8 },
+      "colors": { "off": { "bg": "bgSecondary", "border": "cardBorder", "fg": "labelSecondary" }, "on": { "bg": "label", "fg": "bgGrouped" } },
+      "text": { "size": 13, "weight": 600, "suffixCount": "11sp / 700 / 胶囊微徽标" },
+      "overflow": "横向滚动，容器两端 13dp 渐隐遮罩提示可滑动；不使用换行堆叠"
+    },
+
+    "inboxCard": {
+      "type": "晚间核对卡",
+      "padding": 14,
+      "radius": 12,
+      "gap": 12,
+      "header": "36dp 分类图标 + 商户名 17sp/650 + 时间账户 13sp/secondary + 金额右对齐 19sp/700",
+      "tags": "待分类 / 建议分类 / 来源 三个 11sp chip，横向可换行",
+      "alert": { "bg": "purple 12%", "fg": "purple", "radius": 9, "padding": "9dp 10dp", "textSize": 12, "usage": "AA 回款预选、AA+退款互斥提示" },
+      "actions": { "layout": "1.2fr 1fr 0.95fr 0.7fr 四列等距", "gap": 6, "height": 48, "buttons": ["确认(primary)", "改分类(soft)", "拆 AA(soft)", "忽略(text)"] },
+      "behavior": "按钮为主，整卡不做左右滑动；操作区避开屏幕左右 24dp 系统返回热区。"
+    },
+
+    "buttons": {
+      "sizes": { "regular": { "minHeight": 48, "paddingX": 10, "radius": 10, "fontSize": 14, "fontWeight": 650 }, "large": { "minHeight": 52, "radius": 12, "fontSize": 16 }, "block": "width 100%" },
+      "variants": {
+        "primary": { "bg": "blue", "fg": "0xFFFFFFFF", "usage": "确认入账、核销回款、拆分确认" },
+        "soft": { "bg": "fill", "fg": "label", "usage": "改分类、拆 AA、取消" },
+        "text": { "bg": "transparent", "fg": "labelSecondary", "usage": "忽略、完成、次级退出" },
+        "danger": { "bg": "transparent", "fg": "red", "usage": "忽略（破坏性但可恢复）" }
+      },
+      "states": { "pressed": "scale 0.98 + 100ms", "disabled": "opacity .4，不可点", "loading": "文案替换为进行时（如「同步中」）并禁用" },
+      "rule": "同一操作区最多一个 primary；主按钮文字必须是动词（确认/核销/拆分），禁用「确定」这类空泛词。"
+    },
+
+    "tabBar": {
+      "height": 84,
+      "background": { "light": "0xFFFFFFFF @ 94%", "dark": "0xFF1C1C1E @ 94%" },
+      "topLine": { "width": 0.5, "color": "separator" },
+      "blur": "禁止实时模糊（RenderEffect / Modifier.blur 一律不用）",
+      "item": { "height": 58, "icon": 24, "label": 11, "weight": 650, "gap": 3 },
+      "colors": { "inactive": "labelTertiary", "active": "blue" },
+      "badge": { "size": 18, "minWidth": 18, "bg": "orange", "fg": "white", "fontSize": 11, "fontWeight": 700, "position": "图标右上偏移 (8, -22)" },
+      "items": ["首页", "账单", "收件箱", "我的"]
+    },
+
+    "sheet": {
+      "type": "底部弹层（流水详情 / 钱包详情 / 改分类 / 拆 AA / 白名单）",
+      "radius": "18dp 18dp 0 0",
+      "maxHeight": "88%",
+      "padding": "8dp 16dp 26dp",
+      "grabber": { "width": 36, "height": 5, "radius": 3, "color": "separator" },
+      "title": { "size": 20, "weight": 700 },
+      "kicker": { "size": 12, "weight": 600, "color": "labelSecondary" },
+      "close": { "size": 48, "iconFrame": 29, "bg": "fill" },
+      "detailAmount": { "size": 34, "weight": 700, "letterSpacing": -1.4, "numeric": "tnum" },
+      "rows": { "paddingV": 12, "separator": "0.5dp separatorSoft", "labelSize": 13, "valueSize": 15 },
+      "behavior": "点遮罩或 Esc 关闭；打开时焦点移入弹层，关闭后回到触发元素。"
+    },
+
+    "chip": {
+      "height": 18,
+      "paddingX": 6,
+      "radius": 5,
+      "fontSize": 11,
+      "fontWeight": 650,
+      "variants": ["auto 自动/记忆", "pending 待核对", "done 已确认/退款", "transfer 内部转账", "aa AA 垫付", "cat 分类", "outline 来源"],
+      "rule": "标签文字承载语义，颜色只是辅助；不允许出现仅靠颜色的状态。"
+    },
+
+    "countBadge": {
+      "size": { "height": 44, "minWidth": 44, "paddingX": 12 },
+      "radius": 14,
+      "fontSize": 20,
+      "fontWeight": 700,
+      "states": { "hasPending": { "bg": "orange 14%", "fg": "orange" }, "zero": { "bg": "green 14%", "fg": "green" } }
+    },
+
+    "emptyState": {
+      "padding": "34dp 20dp 30dp",
+      "art": { "size": 64, "radius": 50, "bg": "fill", "fg": "labelTertiary", "icon": 28 },
+      "title": { "size": 17, "weight": 650 },
+      "sub": { "size": 13, "color": "labelSecondary", "lineHeight": 21 },
+      "action": "主按钮「去开启自动采集」跳转设置；不得只放一行灰字",
+      "contexts": ["今日无流水", "本月无流水", "收件箱已清空", "备份为空"]
+    },
+
+    "switch": {
+      "size": { "width": 51, "height": 31 },
+      "thumb": { "size": 27, "offset": 2 },
+      "on": "green",
+      "off": "fillStrong",
+      "hitArea": "外扩至 ≥ 48dp"
+    },
+
+    "stepper": {
+      "type": "AA 拆分金额调整",
+      "rowHeight": 48,
+      "button": { "size": "44×48", "radius": 10, "bg": "fill", "fg": "blue" },
+      "value": { "minWidth": 96, "size": 17, "weight": 650, "numeric": "tnum" },
+      "step": 500,
+      "rule": "自付范围 0 ≤ selfShare ≤ amountCents，边界处按钮置灰不可点。"
+    },
+
+    "toast": {
+      "position": "底部 104dp，水平居中",
+      "maxWidth": "82%",
+      "padding": "10dp 15dp",
+      "radius": 12,
+      "bg": { "light": "0xEF1C1C1E", "dark": "0xFA3A3A3C" },
+      "fg": "0xFFFFFFFF",
+      "fontSize": 13,
+      "durationMs": 2400,
+      "usage": "确认、忽略、同步完成等一次性反馈；不承载需要用户决策的信息。"
+    },
+
+    "listGroup": {
+      "radius": 12,
+      "background": "bgSecondary",
+      "rowHeight": 54,
+      "separator": "0.5dp separatorSoft",
+      "title": { "size": 16, "weight": 400 },
+      "subtitle": { "size": 11, "color": "labelTertiary" },
+      "icon": { "size": 28, "radius": 8 },
+      "trailing": "chevron 15dp / 状态 chip / switch"
+    }
+  },
+
+  "layout": {
+    "referenceFrame": { "width": 390, "height": 844, "statusBar": 44, "tabBar": 84, "content": 716 },
+    "grid": { "columns": 2, "gap": 12, "screenPaddingX": 16 },
+    "breakpoints": {
+      "compact": "< 360dp：钱包网格仍 2 列，但余额降至 24sp 并允许 1 行省略",
+      "regular": "360–600dp：基准设计，2 列固定",
+      "expanded": "> 600dp：可切 4 列，但保留 112dp 最小高度与 12dp 间距"
+    },
+    "safeArea": "底部预留 34dp 手势区；左右各 24dp 为返回热区，交互按钮不贴边"
+  },
+
+  "accessibility": {
+    "minTouchTarget": 48,
+    "minFontSize": 11,
+    "contrast": "正文与背景对比 ≥ 4.5:1；labelTertiary 仅用于非关键信息",
+    "screenReader": {
+      "walletCard": "「招商银行卡，余额 3,268.50 元，双击查看详情」",
+      "syncButton": "「同步校园卡，双击开始同步」",
+      "transactionRow": "「瑞幸咖啡，餐饮，支出 18.00 元，自动分类，双击查看详情」",
+      "badge": "「收件箱，3 笔待核对」"
+    },
+    "reducedMotion": "prefers-reduced-motion 下取消页面切换、弹层与同步旋转动画",
+    "keyboard": "原型支持 1–4 切页、T 切主题、Esc 关弹层；Compose 端需保证 TalkBack 焦点顺序与视觉顺序一致"
+  },
+
+  "iconography": {
+    "style": "线性图标，1.7–2.2px 描边，24×24 viewBox，圆角端点与连接",
+    "source": "内联 SVG symbol（原型）/ Material Symbols（Compose 实现，替代 emoji）",
+    "sizes": { "tab": 24, "list": 17, "wallet": 15, "button": 16, "chevron": 15 },
+    "rule": "禁止使用 emoji 作为图标；账户图标底色取自 accountTints，前景色取对应语义色。"
+  },
+
+  "motion": {
+    "page": { "durationMs": 200, "easing": "ease-out", "from": "opacity 0 + translateY 3dp" },
+    "sheet": { "durationMs": 300, "easing": "cubic-bezier(.32,.72,0,1)" },
+    "press": { "durationMs": 120, "scale": 0.98 },
+    "spin": { "durationMs": 900, "linear": true, "usage": "仅同步中图标" },
+    "rule": "不使用弹簧回弹与大幅位移；系统开启减弱动态效果时全部降级为瞬时切换。"
+  }
+}

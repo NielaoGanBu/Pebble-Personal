@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 自适应图标 background 层：暖白纸面色 #FFF6F4EE（Warm Alabaster），纯色无渐变。 -->
+    <color name="ic_launcher_background">#FFF6F4EE</color>
+
+</resources>

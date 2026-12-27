@@ -4,11 +4,11 @@
 
 **Android 本地记账应用，适合日常交替使用微信、支付宝和银行卡的人。** 收到能识别的付款提醒就记下，遇到疑似重复的记录，先放进收件箱等你核对。AA 回款、部分退款和按月均摊可以分别处理。
 
-**1.1.15** · Android 8.0 起 · 简体中文 · 无需 Root · 无需注册 Pebble 账户 · 个人非商用
+**1.1.15** · Android 8.0 起 · 简体中文 · 无需 Root · 无需注册 Pebble 账户 · [非商用许可](LICENSE)
 
 **[下载 Android 正式版 APK · 135.9 MiB](https://github.com/pdx418/Pebble/releases/download/v1.1.15/Pebble-1.1.15.apk)**　·　[查看发布页](https://github.com/pdx418/Pebble/releases/tag/v1.1.15)
 
-[使用教程](使用教程.md) · [隐私与权限](隐私与权限.md) · [本次更新](RELEASE_NOTES.md) · [文件校验值](SHA256SUMS.txt)
+[使用教程](使用教程.md) · [隐私与权限](隐私与权限.md) · [从源码构建](docs/构建与测试.md) · [本次更新](RELEASE_NOTES.md) · [文件校验值](SHA256SUMS.txt)
 
 > 第一次使用，先开启你实际用的钱包。可以先手记，确认愿意授予哪些权限后再开启自动功能。首次安装没有示例账单。
 
@@ -52,7 +52,7 @@
 
 | 项目 | 更适合的需求 | 用法与侧重点 |
 | --- | --- | --- |
-| **Pebble** | 让国内多种支付渠道共用一个本地账本 | 在同一款应用里接收提醒、主动补账、核对重复与退款，再看实际负担和商家排行。本次只提供非商用安装包。 |
+| **Pebble** | 让国内多种支付渠道共用一个本地账本 | 在同一款应用里接收提醒、主动补账、核对重复与退款，再看实际负担和商家排行。可直接安装正式版，也可按非商用许可自行构建。 |
 | [AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting) | 灵活配置自动采集，继续使用喜欢的记账软件 | 有免 Root 的屏幕识别方式，也提供 Xposed 等模式。作为采集插件，需与支持的记账软件搭配。项目许可为 GPL-3.0。 |
 | [简记账](https://github.com/jinyule/bookkeeping) | 每笔自动识别的结果都想先过目 | 在 Android 本地解析通知和页面文字，先生成待确认账单。 |
 | [Cashew](https://github.com/jameskokoska/Cashew) | 按不同周期和分类设预算，使用多种设备 | 支持自定义预算周期和分类限额，提供 Android、iOS 和网页版。项目许可为 GPL-3.0。 |
@@ -70,11 +70,13 @@
 
 系统授予的能力可能比某个具体功能需要的更广。可随时在系统设置关闭服务。账单同步服务由 Pebble 提供，保留了一个类似 Google 朗读服务的内部名称用于兼容部分微信版本的页面。请确认授权对象，详见[服务身份、数据留存与关闭方法](隐私与权限.md)。
 
+**使用自动记账时，只开启需要的服务。** 在「我的 → 采集与权限」里，通知识别对应「通知使用权」，自动翻页对应「Pebble · 微信、支付宝与招行账单同步」。无需开启系统屏幕朗读。校园卡通过 WebVPN 后台同步，可以关闭旧版校园卡巡检服务。想核对应用能读取的内容，可查看[权限声明与服务配置](docs/隐私与权限.md#对照源码)。
+
 **换机前备份两份。** 在「我的 → 账本与备份」备份普通账本，在「账单 → 存款」单独导出存款。文件包含明文，请妥善保管。反馈问题时请用虚构示例，不要发送原始账本、通知、密码、验证码或完整日志。
 
 ## 安装与校验
 
-1. 确认手机为 Android 8.0 或更高版本，下载 `Pebble-1.1.15.apk`。请在 Releases 的 Assets 中选择 APK 文件。GitHub 自动生成的 Source code 压缩包里只有本仓库的展示材料。
+1. 确认手机为 Android 8.0 或更高版本，下载 `Pebble-1.1.15.apk`。请在 Releases 的 Assets 中选择 APK 文件。`v1.1.15` 发布时的标签仅含介绍资料，编译应用请使用本仓库 `main` 分支的代码。
 2. 按需核对下面的文件 SHA-256，再使用系统安装器打开。已有版本请先备份。系统提示签名冲突时先停止，避免卸载丢账。
 3. 进入「首页 → 管理账户」。新账本只开启微信零钱。添加实际使用的账户后，再到「我的 → 采集与权限」选择自动功能。
 
@@ -87,8 +89,22 @@
 
 在 Windows PowerShell 中可运行 `Get-FileHash -Algorithm SHA256 .\Pebble-1.1.15.apk`。文件校验值用于对照这次下载，证书指纹用于核对签名身份。
 
+## 从源码构建
+
+准备 JDK 17 和 Android SDK 36（Build Tools 35.0.0），在项目根目录使用随附的 Gradle Wrapper。首次运行需要联网下载依赖。仅编译和运行测试无需连接手机、导入账本或提供正式签名。
+
+| 操作 | Windows PowerShell | macOS / Linux |
+| --- | --- | --- |
+| 生成可安装的调试版 | `.\gradlew.bat :app:assembleDebug` | `./gradlew :app:assembleDebug` |
+| 运行两种构建的全部单元测试 | `.\gradlew.bat test` | `./gradlew test` |
+| 验证正式版构建 | `.\gradlew.bat :app:assembleRelease` | `./gradlew :app:assembleRelease` |
+
+调试版位于 `app/build/outputs/apk/debug/app-debug.apk`，与正式版的账本相互独立。没有配置自己的签名时，Release 构建会生成未签名的 APK，无法直接安装。请保留已有正式版及其账本，避免为了换签名卸载应用。
+
+构建环境、签名步骤和常见问题见[构建与测试](docs/构建与测试.md)。项目包含虚构测试数据和数据库表结构。测试样本不会写入首次安装的账本。提交问题前请阅读[反馈模板](.github/ISSUE_TEMPLATE/bug_report.md)。
+
 ## 使用许可
 
-Pebble 自有部分按 [PolyForm Noncommercial 1.0.0](LICENSE) 提供。个人可按条款非商业使用和再分发，转发时请附带条款或[许可网址](https://polyformproject.org/licenses/noncommercial/1.0.0)并保留所需声明。商业用途需要另行授权。第三方库和模型分别适用[各自许可](THIRD_PARTY_NOTICES.md)。
+Pebble 自有部分按 [PolyForm Noncommercial 1.0.0](LICENSE) 提供。可按条款进行非商业使用、研究、修改和再分发，转发时请附带条款或[许可网址](https://polyformproject.org/licenses/noncommercial/1.0.0)并保留所需声明。商业用途需要另行授权。第三方库和模型分别适用[各自许可](THIRD_PARTY_NOTICES.md)。
 
-本次发布只提供安装包和使用资料。Pebble 独立维护，与文中所列平台、银行、学校或其他项目没有隶属或背书关系。
+Pebble 独立维护，与文中所列平台、银行、学校或其他项目没有隶属或背书关系。

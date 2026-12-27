@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- API 27+ 才有 android:windowLightNavigationBar，低版本设备不解析该属性。 -->
+    <style name="Theme.QuietLedger" parent="Theme.QuietLedger.Base">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+</resources>

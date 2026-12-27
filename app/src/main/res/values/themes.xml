@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 继承平台主题，避免额外引入 material XML 依赖；windowBackground 取
+         design/ui_tokens.json colors.modes.light.bgGrouped（#F2F2F7），深浅切换由 Compose 负责。
+         跨版本通用属性放在 Base；API 27 的 windowLightNavigationBar 与 API 29 的 forceDarkAllowed
+         分别落在 values-v27 / values-v29，避免低版本解析到不存在的框架属性（lint NewApi）。 -->
+    <style name="Theme.QuietLedger.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF2F2F7</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.QuietLedger" parent="Theme.QuietLedger.Base" />
+
+</resources>

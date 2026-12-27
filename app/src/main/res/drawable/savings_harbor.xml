@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="156dp" android:height="100dp"
+    android:viewportWidth="156" android:viewportHeight="100">
+    <!-- 潮汐、星夜和弯月 -->
+    <path android:fillColor="#72B5B2" android:fillAlpha="0.12"
+        android:pathData="M4,48Q16,32 37,29Q60,27 77,13Q96,-3 119,9Q131,16 147,16Q137,37 150,52L128,69L26,66Z"/>
+    <path android:fillColor="#98CFC1" android:fillAlpha="0.12"
+        android:pathData="M15,52Q29,36 51,38T93,31Q115,21 129,26L144,53L114,70L27,67Z"/>
+    <path android:fillColor="#FFE7AC"
+        android:pathData="M45,10A12,12 0,1 0,57,26Q47,30 42,23Q38,17 45,10Z"/>
+    <path android:fillColor="#FBE8BA"
+        android:pathData="M19,26Q19.5,30 23,30Q19.5,30.5 19,34Q18.5,30.5 15,30Q18.5,30 19,26ZM66,11Q66.4,14 69,14Q66.4,14.5 66,17Q65.6,14.5 63,14Q65.6,14 66,11ZM133,32Q133.4,35 136,35Q133.4,35.4 133,38Q132.6,35.4 130,35Q132.6,35 133,32Z"/>
+    <path android:strokeColor="#D7EFE2" android:strokeLineCap="round" android:strokeWidth="1.8"
+        android:pathData="M29,14h0.1M70,29h0.1M81,8h0.1M119,14h0.1M142,23h0.1M11,42h0.1M54,36h0.1"/>
+    <!-- 远岸与海面 -->
+    <path android:fillColor="#6B9992"
+        android:pathData="M3,59L20,49L30,51L46,43L65,54L79,48L92,53L109,41L135,52L151,48L145,66H21Z"/>
+    <path android:fillColor="#477670"
+        android:pathData="M1,56L17,53L37,61L62,54L79,57L101,46L126,57L152,47L144,65H9Z"/>
+    <path android:fillColor="#699993"
+        android:pathData="M3,63H151Q122,82 99,82L72,97L39,88L8,73L24,68Z"/>
+    <path android:fillColor="#396660"
+        android:pathData="M7,68L53,67L107,69L133,71L96,84L70,93L39,88L19,78L45,74Z"/>
+    <path android:strokeColor="#A6CFC1" android:strokeWidth="1.25" android:strokeLineCap="round"
+        android:pathData="M18,66H42M47,68H69M9,74H32M17,79H42M28,85H39M90,79H124M98,84H109M88,88H93M51,93H61"/>
+    <!-- 灯光和守塔小屋 -->
+    <path android:fillColor="#FFE29A" android:fillAlpha="0.13"
+        android:pathData="M92,25L25,37L8,53L93,29ZM102,25L140,19L149,31L102,29Z"/>
+    <path android:fillColor="#FFE29A" android:fillAlpha="0.18"
+        android:pathData="M93,25L52,33L29,43L93,28ZM101,25L137,23L149,28L101,28Z"/>
+    <path android:fillColor="#F8D388" android:fillAlpha="0.16"
+        android:pathData="M80,26A17,17 0,1 0,114,26A17,17 0,1 0,80,26Z"/>
+    <path android:fillColor="#213F40" android:pathData="M89,22H105V34H89ZM95.9,13H98V21H95.9Z"/>
+    <path android:fillColor="#DE996C" android:pathData="M86,23L97,15L108,23Z"/>
+    <path android:fillColor="#FFDA83" android:pathData="M91,24H103V30H91Z"/>
+    <path android:fillColor="#FFFADE" android:pathData="M94,24H100V30H94Z"/>
+    <path android:fillColor="#EDE7D0" android:pathData="M90,33H104L108,65H86Z"/>
+    <path android:fillColor="#A6B7A5" android:pathData="M99,33H104L108,65H100Z"/>
+    <path android:fillColor="#CD805E" android:pathData="M89,40H105L105.8,47H88.1Z"/>
+    <path android:fillColor="#193A3B"
+        android:pathData="M85,30H109V33H85ZM94,51h4v6h-4ZM93,67V62Q96,58 99,62V67Z"/>
+    <path android:fillColor="#D5D6BC" android:pathData="M109,55L118,49L129,55V64H109Z"/>
+    <path android:fillColor="#D69563" android:pathData="M105,56L117,46L126,47L136,56H128L117,50L110,56Z"/>
+    <path android:fillColor="#FFD684" android:pathData="M114,56h6v5h-6ZM124,57h3v4h-3Z"/>
+    <!-- 岬角、风帆与海面倒影 -->
+    <path android:fillColor="#183C3E"
+        android:pathData="M68,70L81,63L93,63L98,66L113,61L125,62L139,56L153,62L145,72L117,76L95,73L82,74Z"/>
+    <path android:fillColor="#335650"
+        android:pathData="M77,66L85,59L94,61L101,65L114,61L127,61L137,52L146,58L152,60L126,66L98,68Z"/>
+    <path android:fillColor="#FFEABE" android:pathData="M31,68L43,50L42,68ZM45,55L53,68H45Z"/>
+    <path android:fillColor="#173A3C" android:pathData="M26,69H57L51,74H32Z"/>
+    <path android:strokeColor="#EED898" android:strokeLineCap="round" android:strokeWidth="1.55"
+        android:pathData="M55,65H66M41,76H53M49,79H57M60,73H74M65,76H89M59,80H82M68,83H86M63,86H77M70,89H80M69,93H74"/>
+</vector>
