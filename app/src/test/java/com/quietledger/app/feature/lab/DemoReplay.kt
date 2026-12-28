@@ -4,7 +4,7 @@ import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.BankCardLookup
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.campus.CampusBillParser; import com.quietledger.app.core.engine.campus.CampusBillRecord
-import com.quietledger.app.core.engine.campus.CampusTransferRules
+import com.quietledger.app.core.engine.campus.LegacyCampusTransfers
 import com.quietledger.app.core.engine.classify.Classification; import com.quietledger.app.core.engine.classify.Classifier
 import com.quietledger.app.core.engine.classify.MerchantNormalizer; import com.quietledger.app.core.engine.classify.RuleLoader
 import com.quietledger.app.core.engine.notify.CmbParser; import com.quietledger.app.core.engine.notify.NotificationPayload
@@ -121,7 +121,7 @@ object DemoReplay {
         return ReplayResult(campusIn, parsed.size, cmbIn, wechat, campusIn + cmbIn + wechat, pending)
     }
     /**
-     * 找「同金额、±120s、不同账户」的出账对端账户 id（[CampusTransferRules.matchRechargeCounterparts] 的窗口与金额规则），
+     * 找「同金额、±120s、不同账户」的出账对端账户 id（[LegacyCampusTransfers.matchRechargeCounterparts] 的窗口与金额规则），
      * 多候选/无候选一律返回 null（不猜，交由人工确认）。
      *
      * 候选 = 已入库的真实出账（白名单 `tx.type == EXPENSE`，S18R-9：`INCOME` 不是出账对端）
@@ -134,18 +134,18 @@ object DemoReplay {
         val stored = db.transactionDao()
             .findByAmountWithin(record.amountCents, record.occurredAt - WINDOW_MS, record.occurredAt + WINDOW_MS)
             .filter { it.accountId != campusAccountId && it.type == TxType.EXPENSE }
-            .map { StoredDebit(CampusTransferRules.DebitCandidate(it.id, it.occurredAt, it.amountCents), it.accountId) }
+            .map { StoredDebit(LegacyCampusTransfers.DebitCandidate(it.id, it.occurredAt, it.amountCents), it.accountId) }
         val ghosts = virtual
             .filter { it.occurredAt in (record.occurredAt - WINDOW_MS)..(record.occurredAt + WINDOW_MS) }
-            .map { StoredDebit(CampusTransferRules.DebitCandidate(it.txId, it.occurredAt, it.amountCents), it.accountId) }
+            .map { StoredDebit(LegacyCampusTransfers.DebitCandidate(it.txId, it.occurredAt, it.amountCents), it.accountId) }
         val byId = (stored + ghosts).associateBy { it.candidate.txId }
-        val match = CampusTransferRules.matchRechargeCounterparts(
+        val match = LegacyCampusTransfers.matchRechargeCounterparts(
             RECHARGE_SELF_ID, record.occurredAt, record.amountCents,
             byId.values.map { it.candidate }).singleOrNull() ?: return null
         return byId[match.debitTxId]?.accountId
     }
     /** 候选对端：`candidate` 的 id 在真实库里是交易主键，虚拟扣款用负值占位（不可能与真实行冲突）。 */
-    private data class StoredDebit(val candidate: CampusTransferRules.DebitCandidate, val accountId: Long)
+    private data class StoredDebit(val candidate: LegacyCampusTransfers.DebitCandidate, val accountId: Long)
     /** 演示用虚拟扣款（不落库）：金额/时间/所属账户，用于给充值行配一个「银行卡出账」对端。 */
     private data class VirtualDebit(
         val txId: Long, val occurredAt: Long, val amountCents: Long, val accountId: Long,

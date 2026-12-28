@@ -33,6 +33,22 @@ interface AccountDao {
     @Query("SELECT * FROM accounts ORDER BY id ASC")
     fun observeAccounts(): Flow<List<AccountEntity>>
 
+    // 老版本为所有用户创建过停用的空卡。只隐藏未使用的空行，不能根据本月流水判断是否有历史。
+    @Query(VISIBLE_ACCOUNTS)
+    fun observeVisibleAccounts(): Flow<List<AccountEntity>>
+
+    @Query(VISIBLE_ACCOUNTS)
+    suspend fun visibleAccounts(): List<AccountEntity>
+
+    companion object {
+        private const val VISIBLE_ACCOUNTS = """SELECT * FROM accounts AS a
+            WHERE a.type != 'CAMPUS_CARD' OR a.is_enabled = 1 OR a.balance_cents IS NOT NULL
+                OR a.updated_at > 0
+                OR EXISTS (SELECT 1 FROM transactions t WHERE t.account_id=a.id OR t.target_account_id=a.id)
+                OR EXISTS (SELECT 1 FROM sync_reviews r WHERE r.account_id=a.id)
+            ORDER BY a.id ASC"""
+    }
+
     @Query("SELECT * FROM accounts WHERE is_enabled = 1 ORDER BY id ASC")
     suspend fun getEnabled(): List<AccountEntity>
 
@@ -78,7 +94,19 @@ interface AccountDao {
     suspend fun disableAndExclude(id: Long, updatedAt: Long)
 
     @Query("UPDATE accounts SET balance_cents = :balanceCents, updated_at = :updatedAt WHERE id = :id")
-    suspend fun updateBalance(id: Long, balanceCents: Long?, updatedAt: Long)
+    suspend fun setBalanceValue(id: Long, balanceCents: Long?, updatedAt: Long)
+
+    // 用户用实际零钱重新校准后，后到的银行卡凭据不能再把此前的暂扣加回零钱。
+    @Query("""UPDATE transactions SET payment_channel='WECHAT_CALIBRATED'
+        WHERE account_id=:id AND type='EXPENSE' AND payment_channel='' AND wechat_bill_key IS NOT NULL
+        AND cmb_bill_key IS NULL AND review_status!='IGNORED' AND balance_applied=1""")
+    suspend fun markCalibratedWechatBills(id: Long)
+
+    @androidx.room.Transaction
+    suspend fun updateBalance(id: Long, balanceCents: Long?, updatedAt: Long) {
+        if (findById(id)?.accountKey == "WECHAT_BALANCE") markCalibratedWechatBills(id)
+        setBalanceValue(id, balanceCents, updatedAt)
+    }
 
     /** 原子加减余额；允许存储真实负余额以保证扣减与删除严格互逆（`balance_cents IS NULL` 不命中）。 */
     @Query("UPDATE accounts SET balance_cents = balance_cents + :deltaCents, updated_at = :updatedAt WHERE id = :id AND balance_cents IS NOT NULL")
@@ -191,6 +219,18 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE dedup_hash = :dedupHash LIMIT 1")
     suspend fun findByDedupHash(dedupHash: String): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE wechat_bill_key = :key")
+    suspend fun findByWechatBill(key: String): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE cmb_bill_key = :key")
+    suspend fun findByCmbBill(key: String): TransactionEntity?
+
+    @Query("""UPDATE transactions SET payment_channel=:channel,
+        wechat_bill_key=COALESCE(:wechatKey, wechat_bill_key), cmb_bill_key=COALESCE(:bankKey, cmb_bill_key)
+        WHERE id=:id AND (:wechatKey IS NULL OR wechat_bill_key IS NULL OR wechat_bill_key=:wechatKey)
+        AND (:bankKey IS NULL OR cmb_bill_key IS NULL OR cmb_bill_key=:bankKey)""")
+    suspend fun linkPayment(id: Long, channel: String, wechatKey: String? = null, bankKey: String? = null): Int
 
     @Query("SELECT * FROM transactions WHERE alipay_bill_key = :key")
     suspend fun findByAlipayBill(key: String): TransactionEntity?

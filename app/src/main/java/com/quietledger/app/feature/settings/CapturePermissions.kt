@@ -7,14 +7,9 @@ import android.provider.Settings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.quietledger.app.feature.capture.CaptureHealthRules
 import com.quietledger.app.feature.capture.LedgerNotificationListener
-import com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService
 
 /**
  * 通知和无障碍服务的授权探测与跳转。
- *
- * 补的是这个空缺：此前只有「通知使用权」能跳系统设置（`CaptureHealthNotifier`），
- * 三个无障碍服务**既没有入口也没有状态展示**——用户每次重装 APK（`adb install -r` 会清空
- * `enabled_accessibility_services`）都得自己去系统设置里翻三个开关，还看不出哪个没开。
  *
  * 判定口径（全部只读系统设置，不写、不申请权限）：
  *
@@ -27,8 +22,8 @@ import com.quietledger.app.feature.capture.accessibility.CampusAccessibilityServ
  */
 object CapturePermissions {
 
-    /** 权限项（精简为 1 个通知监听 + 2 个无障碍服务）。顺序即 UI 展示顺序：使用频率高的在前。 */
-    enum class Item { NOTIFICATION, PAYMENT, CAMPUS }
+    /** 显示通知使用权和唯一的账单读取无障碍服务。 */
+    enum class Item { NOTIFICATION, PAYMENT }
 
     /**
      * 单项状态。
@@ -52,7 +47,7 @@ object CapturePermissions {
         val isEffective: Boolean get() = state == State.ENABLED
     }
 
-    /** 四项一起的快照 + 总开关状态。 */
+    /** 两项一起的快照 + 总开关状态。 */
     data class Snapshot(
         val masterEnabled: Boolean,
         val entries: List<Entry>,
@@ -65,13 +60,11 @@ object CapturePermissions {
     private val TITLES = mapOf(
         Item.NOTIFICATION to "通知使用权",
         Item.PAYMENT to "账单读取与自动翻页",
-        Item.CAMPUS to "校园卡巡检服务",
     )
 
     private val SUBTITLES = mapOf(
         Item.NOTIFICATION to "电商 / 支付通知",
         Item.PAYMENT to "微信 / 支付宝 / 招行",
-        Item.CAMPUS to "校园卡后台同步无需此权限",
     )
 
     @Volatile
@@ -103,7 +96,7 @@ object CapturePermissions {
         startedElapsedMs: Long = processStartedElapsedMs,
     ): Boolean = coldStartRemainingMs(nowElapsedMs, startedElapsedMs) > 0L
 
-    /** 读取当前四项状态。任何读失败都按「未开启」处理，不抛异常——设置页不能因为探测失败就打不开。 */
+    /** 读取当前两项状态。任何读失败都按「未开启」处理，不抛异常——设置页不能因为探测失败就打不开。 */
     fun snapshot(
         context: Context,
         connected: (Item) -> Boolean = ::defaultConnected,
@@ -157,7 +150,6 @@ object CapturePermissions {
     private fun defaultConnected(item: Item): Boolean = when (item) {
         Item.NOTIFICATION -> true
         Item.PAYMENT -> SelectToSpeakService.billCurrent != null
-        Item.CAMPUS -> CampusAccessibilityService.current != null
     }
 
     /** 无障碍总开关。 */
@@ -203,7 +195,6 @@ object CapturePermissions {
     }
 
     private fun componentOf(item: Item): Class<*> = when (item) {
-        Item.CAMPUS -> CampusAccessibilityService::class.java
         Item.PAYMENT -> SelectToSpeakService::class.java
         // 通知使用权不走无障碍，调用方不会传进来；给个明确异常好过返回错误的服务。
         Item.NOTIFICATION -> error("通知使用权不是无障碍服务，请用 isListenerEnabled")
@@ -211,10 +202,9 @@ object CapturePermissions {
 
     /**
      * 该跳哪个系统页面：通知使用权与无障碍是两套不同的设置页，跳错就等于没给入口。
-     * 两个无障碍项共用同一个无障碍设置页。
      */
     fun settingsAction(item: Item): String = when (item) {
         Item.NOTIFICATION -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
-        Item.CAMPUS, Item.PAYMENT -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+        Item.PAYMENT -> Settings.ACTION_ACCESSIBILITY_SETTINGS
     }
 }

@@ -35,8 +35,10 @@ internal object WalletNotificationGuard {
             intent.amountCents.toString(), identity ?: legacy)
     }
 
+    fun reviewHash(kind: PaymentKind, token: String) = "$PREFIX${kind.name}:$token"
+
     fun candidate(accountId: Long, intent: PaymentIntent, token: String) = SyncReviewEntity(
-        "$PREFIX${intent.kind.name}:$token", accountId, intent.amountCents, intent.capturedAt,
+        reviewHash(intent.kind, token), accountId, intent.amountCents, intent.capturedAt,
         intent.merchantRaw, intent.type == TxType.INCOME, false, 0L,
         fundingHint = if (intent.channel == PayChannel.ALIPAY) AlipayFunding.detect(intent.payMethod).hint else "",
     )
@@ -50,9 +52,10 @@ internal object WalletNotificationGuard {
         val at = review.occurredAt
         val page = isPage(review.dedupHash)
         val account = db.accountDao().findById(review.accountId)
+        if (review.fundingHint == WeChatCmbMatcher.BILL_REVIEW) return WeChatCmbMatcher.bankMatches(db, review)
         if (review.fundingHint == BankWalletMatcher.REVIEW_HINT) {
             val channel = PayChannel.entries.find { it.accountKey == account?.accountKey } ?: return emptyList()
-            return BankWalletMatcher.bankCandidates(db, channel, review.amountCents, at, review.merchantRaw).map { it.tx }
+            return BankWalletMatcher.liveCandidates(db, channel, review).map { it.tx }
         }
         val alipay = account?.accountKey == PayChannel.ALIPAY.accountKey
         val allowLinkedCard = alipay && AlipayFunding.detect(review.fundingHint).kind == AlipayFunding.Kind.UNKNOWN
@@ -114,6 +117,9 @@ internal object WalletNotificationGuard {
             val token = hash.substringAfterLast(':')
             val id = if (mergeId != null) {
                 val original = matches(db, review).singleOrNull { it.id == mergeId } ?: return@withIngestLock false
+                if (review.fundingHint == WeChatCmbMatcher.BILL_REVIEW) {
+                    WeChatCmbMatcher.bindBill(db, original, token)
+                }
                 if (review.fundingHint == BankWalletMatcher.REVIEW_HINT) {
                     BankWalletMatcher.bindChannel(db, original, channel, review.occurredAt)
                 }
@@ -126,9 +132,13 @@ internal object WalletNotificationGuard {
                 val pkg = if (channel == PayChannel.WECHAT) PackageWhitelist.WECHAT else PackageWhitelist.ALIPAY
                 val intent = PaymentIntent(channel, kind, review.amountCents, review.merchantRaw,
                     capturedAt = review.occurredAt, packageName = pkg,
-                    captureSource = if (isPage(hash)) channel.a11ySource else channel.notifSource)
+                    captureSource = if (isPage(hash) || review.fundingHint == WeChatCmbMatcher.BILL_REVIEW)
+                        channel.a11ySource else channel.notifSource)
                 val inserted = SingleSourceLedger.recordInTx(db, intent, rules, dedupHashOverride = token,
                     confirmedIndependent = true) ?: return@withIngestLock false
+                if (review.fundingHint == WeChatCmbMatcher.BILL_REVIEW) {
+                    check(dao.linkPayment(inserted.id, WeChatCmbMatcher.BALANCE, wechatKey = token) == 1)
+                }
                 dao.removeReview(hash)
                 inserted.id
             }

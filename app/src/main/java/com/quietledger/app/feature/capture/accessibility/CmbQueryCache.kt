@@ -1,6 +1,7 @@
 package com.quietledger.app.feature.capture.accessibility
 
 import com.quietledger.app.core.engine.cmb.CmbQueryMatcher.Verified
+import com.quietledger.app.core.engine.cmb.CmbQueryParser.Channel
 import com.quietledger.app.core.engine.cmb.CmbQueryParser.Evidence
 import com.quietledger.app.core.engine.cmb.CmbQueryParser.Row
 import com.quietledger.app.core.model.DedupHash
@@ -25,7 +26,7 @@ internal class CmbQueryCache(dir: File, accounts: Map<String, Long>) {
 
     data class Hint(
         val time: LocalTime, val merchant: String, val authorized: LocalDateTime?,
-        val refund: Boolean, val peer: String, val fromDetail: Boolean,
+        val refund: Boolean, val peer: String, val fromDetail: Boolean, val channel: Channel,
     )
 
     class Snapshot(val fullDate: LocalDate, private val groups: Map<String, List<Hint>>) {
@@ -34,7 +35,7 @@ internal class CmbQueryCache(dir: File, accounts: Map<String, Long>) {
                 val hints = groups[signature(group)] ?: continue
                 if (hints.size != group.size) continue
                 val matched = group.zip(hints) { row, hint ->
-                    Verified(row, Evidence(row.key, hint.time, hint.merchant, hint.authorized, hint.refund, hint.peer),
+                    Verified(row, Evidence(row.key, hint.time, hint.merchant, hint.authorized, hint.refund, hint.peer, hint.channel),
                         hint.fromDetail)
                 }
                 // 原版本仅靠通知匹配的记录需重读详情，已确认的授权时间可按实际扣款分钟再次核实。
@@ -60,7 +61,9 @@ internal class CmbQueryCache(dir: File, accounts: Map<String, Long>) {
                     val item = group.getJSONObject(i)
                     Hint(LocalTime.parse(item.getString("time")), item.getString("merchant"),
                         item.optString("auth").takeIf { it.isNotEmpty() }?.let(LocalDateTime::parse),
-                        item.getBoolean("refund"), item.getString("peer"), item.getBoolean("detail"))
+                        item.getBoolean("refund"), item.getString("peer"), item.getBoolean("detail"),
+                        // 旧缓存没有渠道，按缓存未命中重读；绝不改变原账单指纹。
+                        Channel.valueOf(item.getString("channel")))
                 }
             })
         } catch (e: Exception) {
@@ -79,7 +82,7 @@ internal class CmbQueryCache(dir: File, accounts: Map<String, Long>) {
                     val e = item.evidence
                     hints.put(JSONObject().put("time", e.time.toString()).put("merchant", e.merchant)
                         .put("auth", e.authorized?.toString().orEmpty()).put("refund", e.refund)
-                        .put("peer", e.peer).put("detail", item.fromDetail))
+                        .put("peer", e.peer).put("detail", item.fromDetail).put("channel", e.channel.name))
                 }
                 groups.put(signature(group.map { it.row }), hints)
             }

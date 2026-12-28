@@ -62,7 +62,9 @@ data class AccountEntity(
         Index(value = ["account_id"]),
         Index(value = ["category_id"]),
         Index(value = ["dedup_hash"], unique = true),
-        Index(value = ["alipay_bill_key"], unique = true)
+        Index(value = ["alipay_bill_key"], unique = true),
+        Index(value = ["wechat_bill_key"], unique = true),
+        Index(value = ["cmb_bill_key"], unique = true)
     ]
 )
 data class TransactionEntity(
@@ -100,6 +102,10 @@ data class TransactionEntity(
     @ColumnInfo(name = "sync_previous", defaultValue = "''") val syncPrevious: String = "",
     /** 支付宝侧的稳定标识。原始通知或银行卡指纹保留，删掉原单后允许重扫。 */
     @ColumnInfo(name = "alipay_bill_key") val alipayBillKey: String? = null,
+    /** 渠道与商户分开保存。两个来源的指纹跟随原单，不能随诊断记录过期。 */
+    @ColumnInfo(name = "payment_channel", defaultValue = "''") val paymentChannel: String = "",
+    @ColumnInfo(name = "wechat_bill_key") val wechatBillKey: String? = null,
+    @ColumnInfo(name = "cmb_bill_key") val cmbBillKey: String? = null,
 )
 
 /** 只对指定账户以后的支出应用，独立于分类记忆。 */

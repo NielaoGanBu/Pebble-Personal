@@ -24,7 +24,7 @@ import com.quietledger.app.core.database.entity.MerchantBudgetEntity
 import com.quietledger.app.core.database.entity.SyncReviewEntity
 
 /**
- * QuietLedger 本地库（SPEC §6，当前 version = 9）。**严禁** `fallbackToDestructiveMigration()`：
+ * QuietLedger 本地库（SPEC §6，当前 version = 11）。**严禁** `fallbackToDestructiveMigration()`：
  * 记账数据是不可再生的隐私资产，任何结构变更都必须写显式 `Migration(from, to)` 并配套迁移测试。
  */
 @Database(
@@ -40,7 +40,7 @@ import com.quietledger.app.core.database.entity.SyncReviewEntity
         MerchantBudgetEntity::class,
         SyncReviewEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -55,7 +55,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         const val NAME = "quietledger.db"
 
-        /** 四张资产钱包 + 花呗（默认关闭）+ 内置分类；只在 `onCreate` 触发，升级不会重灌。 */
+        /** 微信、支付宝余额、花呗和内置分类，默认仅开启微信；只在 `onCreate` 触发，升级不会重灌。 */
         val SEED_CALLBACK: Callback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -234,6 +234,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN payment_channel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN wechat_bill_key TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN cmb_bill_key TEXT")
+                db.execSQL("CREATE UNIQUE INDEX index_transactions_wechat_bill_key ON transactions(wechat_bill_key)")
+                db.execSQL("CREATE UNIQUE INDEX index_transactions_cmb_bill_key ON transactions(cmb_bill_key)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
                 .addMigrations(
@@ -246,6 +256,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .addCallback(SEED_CALLBACK)
                 .build()

@@ -75,7 +75,7 @@ class ReleaseNotesTest {
         assertNull(ReleaseNotesReminder.forLaunch(context, Intent(context, MainActivity::class.java)))
         assertNull(ReleaseNotesReminder.forLaunch(context, launcher().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)))
         for (route in listOf(MainActivity.ROUTE_HOME, MainActivity.ROUTE_INBOX, MainActivity.ROUTE_LEDGER,
-            MainActivity.ROUTE_CAMPUS_LOGIN, MainActivity.ROUTE_MANUAL)) {
+            "campus_login", MainActivity.ROUTE_MANUAL)) {
             assertNull(ReleaseNotesReminder.forLaunch(context, launcher().putExtra(MainActivity.EXTRA_WIDGET_ROUTE, route)))
         }
         assertEquals(installed, ReleaseNotesReminder.forLaunch(context, launcher()))

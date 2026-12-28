@@ -16,17 +16,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.core.ui.theme.ThemeMode
 import com.quietledger.app.core.ui.theme.ThemeModeStore
 import com.quietledger.app.core.ui.theme.ThemePreference
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator
 import com.quietledger.app.feature.settings.AppVersionBadge
 import com.quietledger.app.feature.settings.ReleaseNotesReminder
 import com.quietledger.app.feature.settings.ReleaseNotesSheet
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * 单 Activity 入口：应用壳（Tab 栏 + 首页）由 [AppRoot] 提供，主题取阶段 14 的令牌层。
@@ -89,20 +85,6 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_WIDGET_ROUTE)?.let { pendingRoute = it }
     }
 
-    override fun onResume() {
-        super.onResume()
-        val appCtx = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                CampusEcardSyncCoordinator.syncIfStale(
-                    context = appCtx,
-                    db = QuietLedgerApp.sharedDatabase(appCtx),
-                    minIntervalMs = RESUME_SYNC_MIN_INTERVAL_MS,
-                )
-            }
-        }
-    }
-
     /** 仅 Android 13+ 需要运行时申请；低版本该权限默认授予，直接跳过。 */
     private fun ensureNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
@@ -112,12 +94,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val RESUME_SYNC_MIN_INTERVAL_MS = 3L * 60_000L
         const val EXTRA_WIDGET_ROUTE = "extra_widget_route"
         const val ROUTE_HOME = "home"
         const val ROUTE_LEDGER = "ledger"
         const val ROUTE_INBOX = "inbox"
         const val ROUTE_MANUAL = "manual_entry"
-        const val ROUTE_CAMPUS_LOGIN = "campus_login"
     }
 }

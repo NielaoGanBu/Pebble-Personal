@@ -139,6 +139,7 @@ class FullScenarioSimulationTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         runBlocking {
             db.accountDao().upsertAccount(
@@ -449,6 +450,24 @@ class FullScenarioSimulationTest {
         }
         val beforeMonthly = monthlyStats(beforeTxs)
 
+        // 1.1.16 在同一组跨月模拟输入上的导出结果。既检查恢复，也防止导出、恢复一起算错。
+        assertEquals(323, beforeTxs.size)
+        assertEquals(323, beforeTxs.distinctBy { it.dedupHash }.size)
+        assertEquals(mapOf("WECHAT_BALANCE" to 8_325L, "ALIPAY_BALANCE" to -58_250L,
+            "NEU_CAMPUS" to -77_025L, "CMB_4601" to 3_038_300L, "ALIPAY_HUABEI" to null), beforeAccounts)
+        assertEquals(2_911_350L, com.quietledger.app.core.engine.budget.NetWorth.compute(
+            db.accountDao().getAll().map { com.quietledger.app.feature.ledger.home.HomeViewModel.toAccount(it) }).netCents)
+        assertEquals(mapOf("dining" to 53, "shopping" to 45, "transport" to 42, "daily" to 42,
+            "utilities" to 42, "entertainment" to 42, "medical" to 42, "social_transfer" to 11,
+            "uncategorized" to 4), beforeTxs.groupingBy { it.categoryId }.eachCount())
+        assertEquals(listOf(3_000L, 4_000L), beforeTxs.filter { it.refundOfTxId != null }.map { it.amountCents }.sorted())
+        assertEquals(listOf(0L, 0L, 10_000L, 30_000L), beforeAa.map { it.remainingCents }.sorted())
+        assertEquals(listOf(300_000L, 320_000L, 350_000L), beforeBudgets.sortedBy { it.monthKey }.map { it.monthlyLimitCents })
+        assertEquals(listOf(269_150L, 277_150L, 305_350L), months.map { ym ->
+            beforeTxs.filter { LedgerZone.yearMonthOf(it.occurredAt) == ym && it.type == TxType.EXPENSE &&
+                !it.excludeFromBudget && it.reviewStatus != ReviewStatus.IGNORED }.sumOf { it.effectiveAmountCents }
+        })
+
         val backupJson = backupRepo.exportText(ts(2026, 11, 29, 20, 0))
         assertTrue(backupJson.contains("\"headcount\"") && backupJson.contains("\"merged_roles_mask\""))
 
@@ -473,5 +492,41 @@ class FullScenarioSimulationTest {
         assertEquals(beforeBudgets, afterBudgets)
         assertEquals(beforeMonthly, monthlyStats(afterTxs))
         assertLedgerConservation(initialNetWorth, "阶段5-v3备份恢复后")
+        verifyReleasedBackup(backupJson)
+    }
+
+    /** 1.1.15 的 JSON 没有后加的三个支付核对字段。在全新账本上逐表对照旧字段。 */
+    private suspend fun verifyReleasedBackup(backupJson: String) {
+        val old = org.json.JSONObject(backupJson)
+        val transactions = old.getJSONObject("tables").getJSONObject("transactions").getJSONArray("rows")
+        val defaults = mapOf("payment_channel" to "", "wechat_bill_key" to null, "cmb_bill_key" to null)
+        repeat(transactions.length()) { index ->
+            val row = transactions.getJSONObject(index)
+            defaults.keys.forEach { field -> row.remove(field) }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fresh = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK).build()
+        try {
+            assertNull(fresh.accountDao().findByAccountKey("NEU_CAMPUS"))
+            val target = BackupRepository(fresh, context.contentResolver)
+            val result = target.restoreText(old.toString())
+            assertTrue("1.1.15 备份恢复失败 $result", result is RestoreResult.Restored)
+            val at = old.getLong("exportedAt")
+            val expected = backupRepo.snapshot(at)
+            val actual = target.snapshot(at)
+            assertEquals(expected.tables.keys, actual.tables.keys)
+            for (table in expected.tables.keys) {
+                val rows = expected.rows(table)
+                val restored = actual.rows(table)
+                assertEquals(table, rows.size, restored.size)
+                for (index in rows.indices) {
+                    val row = rows[index]
+                    assertEquals("$table 记录 $index", if (table == "transactions") row + defaults else row, restored[index])
+                }
+            }
+        } finally {
+            fresh.close()
+        }
     }
 }

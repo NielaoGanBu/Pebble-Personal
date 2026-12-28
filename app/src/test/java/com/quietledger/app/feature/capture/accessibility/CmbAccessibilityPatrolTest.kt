@@ -415,6 +415,19 @@ class CmbAccessibilityPatrolTest {
         assertFalse("18.31" in raw || "1234)" in raw || "交易备注" in raw || "余额:" in raw)
     }
 
+    @Test fun cacheRetainsThePaymentChannelAndDoesNotStoreTheWholeMemo() {
+        val first = cached().apply { allDetails = detail.map { it.replace("匿名商户", "财付通-微信支付-匿名商户") } }
+        assertEquals(1, first.sync().inserted)
+        val debit = first.written.single()
+        assertEquals("匿名商户", debit.merchantRaw)
+        assertEquals(CmbQueryParser.Channel.WECHAT, debit.channel)
+        val next = cached()
+        assertEquals(1, next.sync().inserted)
+        assertEquals(debit, next.written.single())
+        assertFalse("-18.31" in next.actions)
+        assertFalse("财付通-微信支付" in tmp.root.listFiles()!!.single().readText())
+    }
+
     private fun seedLegacyNoticeOnly(bank: Bank) {
         bank.screen = "list"
         val row = requireNotNull(bank.read().query).rows.first()

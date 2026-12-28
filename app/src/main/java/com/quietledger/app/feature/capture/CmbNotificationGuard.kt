@@ -74,7 +74,7 @@ object CmbNotificationGuard {
         val exact = dao.findByDedupHash(token)
             ?: dao.findByDedupHash(DedupHash.txHash(at, cents, oldTitle))?.takeIf { onCard(it, card, credit) }
         if (exact != null) return finish(Outcome(exact.id, deduplicated = true), "replay")
-        val held = dao.review(key)
+        val held = dao.review(key) ?: dao.review(token)?.takeIf { it.fundingHint == WeChatCmbMatcher.CARD_REVIEW }
         if (held != null) return finish(Outcome(skippedReason = "已核对或待核对"), "held-replay",
             held.originTxId.takeIf { it > 0 })
         val review = SyncReviewEntity(key, card, cents, at, merchant, credit, false, 0L)

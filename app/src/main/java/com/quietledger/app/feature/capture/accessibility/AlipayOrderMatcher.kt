@@ -35,6 +35,7 @@ internal object AlipayOrderMatcher {
                     (tx.type == TxType.EXPENSE || tx.type == TxType.TRANSFER) && tx.alipayBillKey == null
             } ?: return null
 
+        if (!AlipayCmbCrossMerger.acceptsAlipay(candidate)) return null
         val labels = listOf(candidate.merchantRaw, candidate.merchantNormalized, candidate.itemTitle)
         val channel = BankWalletMatcher.bankChannels(db, row.amountCents, at)[candidate.id]
         if (channel == PayChannel.WECHAT) return null

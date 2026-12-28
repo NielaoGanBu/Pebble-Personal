@@ -63,6 +63,7 @@ class MerchantMemoryScopeAndToastTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         runBlocking {
             db.accountDao().upsertAccount(

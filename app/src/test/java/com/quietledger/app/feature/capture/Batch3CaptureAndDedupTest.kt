@@ -58,6 +58,7 @@ class Batch3CaptureAndDedupTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         rulesJson = ctx.assets.open(QuietLedgerApp.RULES_ASSET).bufferedReader().use { it.readText() }
         LedgerCaptureBridge.installRules(rulesJson)

@@ -15,7 +15,6 @@ object PackageWhitelist {
     const val JD = "com.jingdong.app.mall"
     const val WECHAT = "com.tencent.mm"
     const val ALIPAY = "com.eg.android.AlipayGphone"
-    const val NEU_CAMPUS = "com.sunyt.testdemo"
 
     /**
      * 京东金融：只读「退款成功通知」与「支付信息待确认」两类推送，
@@ -35,7 +34,7 @@ object PackageWhitelist {
 
     /** 个人手机银行还须在读取正文前核对已启用的发卡行。 */
     val ALL: Set<String> = linkedSetOf(
-        CMB, PINDUODUO, TAOBAO, JD, WECHAT, ALIPAY, NEU_CAMPUS, JD_FINANCE
+        CMB, PINDUODUO, TAOBAO, JD, WECHAT, ALIPAY, JD_FINANCE
     ) + BankApp.entries.map { it.packageName } + if (TEST_STUB_ENABLED) setOf(CMB_STUB) else emptySet()
 
     val CMB_PACKAGES: Set<String> = setOf(CMB) +

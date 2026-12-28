@@ -7,7 +7,7 @@ import java.time.Instant; import java.time.ZoneOffset; import java.time.format.D
  */
 object CsvExporter {
     const val HEADER = "occurredAt,type,amountCents,effectiveAmountCents,account,category,merchant,reviewStatus"
-    /** 账本统一按北京时间解释（与 `CampusTimeParser.PAGE_ZONE` 同口径），不用系统默认时区。 */
+    /** 账本统一按北京时间解释，不用系统默认时区。 */
     val EXPORT_ZONE: ZoneOffset = ZoneOffset.ofHours(8)
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private const val CRLF = "\r\n"

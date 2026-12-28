@@ -129,8 +129,9 @@ fun InboxContent(
         items(conflicts, key = { "review-" + it.hash }) { review ->
             QuietLedgerCard(Modifier.fillMaxWidth().padding(bottom = InboxSpec.CARD_GAP)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val dateOnly = review.bankQuery && review.matches.isEmpty()
+                    val dateOnly = review.bankQuery && !review.wechatFunding && review.matches.isEmpty()
                     InboxChip(when {
+                        review.wechatFunding -> "付款账户待核对 · 暂未入账"
                         review.accountReview -> "账户待核对 · 暂未入账"
                         review.refund -> "退款待核对 · 暂未入账"
                         dateOnly -> "日期待核对 · 暂未入账"
@@ -146,7 +147,12 @@ fun InboxContent(
                     }
                     review.matches.forEach { (id, label) ->
                         QuietLedgerText("已有 $label", token = InboxSpec.META, color = colors.label, maxLines = 3)
-                        InboxActionButton(InboxAction("合并到原账单 · 保留原时间", colors.green, colors.white) {
+                        val action = when {
+                            review.wechatFunding && review.bankQuery -> "同一笔 · 改为招行卡付款"
+                            review.wechatFunding -> "同一笔 · 保留银行卡账单"
+                            else -> "合并到原账单 · 保留原时间"
+                        }
+                        InboxActionButton(InboxAction(action, colors.green, colors.white) {
                             onResolve(review.hash, id)
                         }, Modifier.fillMaxWidth())
                     }
@@ -172,12 +178,14 @@ fun InboxContent(
                         }
                     } else InboxActionButton(InboxAction(when {
                         review.refund -> "仅记到账，不计净收入"
+                        review.wechatFunding && !review.bankQuery -> "另一笔 · 记到微信零钱"
+                        review.wechatFunding -> "另一笔 · 记到招行卡"
                         dateOnly -> "按显示日期新增"
                         else -> "确认为新账单"
                     }, colors.fill, colors.label) {
                         onResolve(review.hash, null)
                     }, Modifier.fillMaxWidth())
-                    if (review.bankQuery || review.refund || review.accountReview) {
+                    if (review.bankQuery || review.refund || review.accountReview || review.wechatFunding) {
                         InboxActionButton(InboxAction(if (review.refund) "忽略这条退款提示" else "忽略这条识别", colors.fill, colors.label) {
                             onIgnoreBankReview(review.hash)
                         }, Modifier.fillMaxWidth())

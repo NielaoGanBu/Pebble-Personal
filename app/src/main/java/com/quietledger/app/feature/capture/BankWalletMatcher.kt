@@ -1,6 +1,7 @@
 package com.quietledger.app.feature.capture
 
 import com.quietledger.app.core.database.AppDatabase
+import com.quietledger.app.core.database.entity.SyncReviewEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.classify.MerchantNormalizer
 import com.quietledger.app.core.engine.fusion.CaptureRole
@@ -29,6 +30,7 @@ internal object BankWalletMatcher {
 
     suspend fun rememberWallet(db: AppDatabase, tx: TransactionEntity, intent: PaymentIntent) {
         if (intent.channel != PayChannel.WECHAT || intent.kind != PaymentKind.PAYMENT) return
+        if (tx.cmbBillKey == null) db.transactionDao().linkPayment(tx.id, WeChatCmbMatcher.BALANCE)
         val confirmed = WalletNotificationGuard.candidate(tx.accountId, intent, tx.dedupHash)
         db.transactionDao().addReview(confirmed.copy(dedupHash = "wx-balance:" + tx.dedupHash,
             merchantRaw = "", resolved = true,
@@ -64,7 +66,7 @@ internal object BankWalletMatcher {
         val roles = CaptureRole.PAYMENT_NOTIFY.bit or CaptureRole.PAYMENT_PAGE.bit
         return db.transactionDao().findByAmountWithin(event.amountCents, from, to).mapNotNull { tx ->
             val wallet = wallets[tx.accountId] ?: return@mapNotNull null
-            if (tx.type != TxType.EXPENSE || tx.id in fixed || tx.alipayBillKey != null ||
+            if (tx.type != TxType.EXPENSE || tx.id in fixed || tx.paymentChannel == WeChatCmbMatcher.BALANCE || tx.alipayBillKey != null ||
                 tx.mergedRolesMask and roles == 0 || tx.mergedRolesMask and CaptureRole.BANK_NOTIFY.bit != 0 ||
                 tx.categoryId == PaymentIntent.SOCIAL_TRANSFER) return@mapNotNull null
             val match = candidate(tx, event.channel, wallet, event.merchantRaw, event.occurredAt) ?: return@mapNotNull null
@@ -83,8 +85,11 @@ internal object BankWalletMatcher {
         val accounts = db.accountDao()
         val key = accounts.findById(tx.accountId)?.accountKey
         val channel = PayChannel.entries.single { it.accountKey == key }
-        val target = CmbCaptureCoordinator.campusTarget(db, event.merchantRaw.ifBlank { tx.merchantRaw })
-        accounts.applyBalanceDelta(tx.accountId, tx.amountCents, event.occurredAt)
+        val name = event.merchantRaw.ifBlank { tx.merchantRaw }
+        val target = if (event.channel == PayChannel.WECHAT && WeChatCmbMatcher.isCampusSale(name)) null
+            else CmbCaptureCoordinator.campusTarget(db, name)
+        if (tx.paymentChannel != WeChatCmbMatcher.CALIBRATED)
+            accounts.applyBalanceDelta(tx.accountId, tx.amountCents, event.occurredAt)
         accounts.applyBalanceDelta(card, -tx.amountCents, event.occurredAt)
         if (target != null) accounts.applyBalanceDelta(target.id, tx.amountCents, event.occurredAt)
         val merchant = if (AlipayCmbCrossMerger.isPlaceholderMerchant(tx.merchantRaw))
@@ -150,9 +155,19 @@ internal object BankWalletMatcher {
         }.map { it.id }
         return db.transactionDao().findByIds(receipts.keys.toList()).mapNotNull { tx ->
             if (tx.accountId !in ids || tx.amountCents != cents || tx.type == TxType.INCOME ||
+                tx.cmbBillKey != null || tx.dedupHash.startsWith("cmbq:") ||
                 (tx.alipayBillKey != null && channel != PayChannel.ALIPAY)) return@mapNotNull null
             candidate(tx, receipts[tx.id], channel, merchant, at)
         }
+    }
+
+    // 查询凭证已由账单列表独立核对。实时通知和成功页不带列表序号，只能补同渠道的唯一原单。
+    suspend fun liveCandidates(db: AppDatabase, channel: PayChannel, review: SyncReviewEntity): List<Candidate> {
+        val notices = bankCandidates(db, channel, review.amountCents, review.occurredAt, review.merchantRaw)
+        if (channel != PayChannel.WECHAT) return notices
+        val bank = WeChatCmbMatcher.bankMatches(db, review, forBill = false)
+            .filter { it.paymentChannel == channel.name }.map { Candidate(it, true) }
+        return (bank + notices).distinctBy { it.tx.id }
     }
 
     /** 同一笔只能消耗一次同来源通知。不同的同额通知仍需人工核对，页面重扫则复用原记录。 */
@@ -163,7 +178,9 @@ internal object BankWalletMatcher {
         val dao = db.transactionDao()
         val review = WalletNotificationGuard.candidate(wallet, intent, token)
         if (dao.review(review.dedupHash) != null) return Decision(null)
-        val matches = bankCandidates(db, intent.channel, intent.amountCents, intent.capturedAt, intent.merchantRaw)
+        val matches = if (intent.captureSource == intent.channel.notifSource || WeChatOutgoing.isPage(token))
+            liveCandidates(db, intent.channel, review)
+        else bankCandidates(db, intent.channel, intent.amountCents, intent.capturedAt, intent.merchantRaw)
         if (matches.isEmpty()) return null
         val tx = matches.singleOrNull()?.takeIf { it.confident }?.tx
         val bit = intent.captureSource.role().bit

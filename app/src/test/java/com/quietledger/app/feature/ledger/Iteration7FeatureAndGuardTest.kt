@@ -9,7 +9,6 @@ import com.quietledger.app.core.backup.RestoreResult
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.MerchantMemoryEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
-import com.quietledger.app.core.engine.campus.CampusEcardApiClient
 import com.quietledger.app.core.engine.cmb.CmbBillRow
 import com.quietledger.app.core.engine.ledger.StatsRules
 import com.quietledger.app.core.engine.ledger.TransferRules
@@ -32,7 +31,6 @@ import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.feature.capture.CaptureSignal
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
 import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator
 import com.quietledger.app.feature.ledger.home.HomePresenter
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
 import com.quietledger.app.feature.ledger.ledger.LedgerPresenter
@@ -73,6 +71,7 @@ class Iteration7FeatureAndGuardTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         runBlocking {
             db.accountDao().upsertAccount(
@@ -260,7 +259,7 @@ class Iteration7FeatureAndGuardTest {
         // 先写入两笔同原始摘要流水（走 UnifiedLedgerWriter）
         val s1 = CaptureSignal(
             source = CaptureSource.NEU_CAMPUS_A11Y,
-            packageName = PackageWhitelist.NEU_CAMPUS,
+            packageName = "legacy.fixture",
             type = TxType.EXPENSE,
             amountCents = 1_200L,
             accountId = campus.id,
@@ -270,7 +269,7 @@ class Iteration7FeatureAndGuardTest {
         )
         val s2 = CaptureSignal(
             source = CaptureSource.NEU_CAMPUS_A11Y,
-            packageName = PackageWhitelist.NEU_CAMPUS,
+            packageName = "legacy.fixture",
             type = TxType.EXPENSE,
             amountCents = 1_500L,
             accountId = campus.id,
@@ -304,7 +303,7 @@ class Iteration7FeatureAndGuardTest {
         // 下次再消费同一原始摘要：自动套用别名与记忆分类，保留原 merchantRaw，且不判为新商户
         val s3 = CaptureSignal(
             source = CaptureSource.NEU_CAMPUS_A11Y,
-            packageName = PackageWhitelist.NEU_CAMPUS,
+            packageName = "legacy.fixture",
             type = TxType.EXPENSE,
             amountCents = 1_300L,
             accountId = campus.id,
@@ -368,27 +367,15 @@ class Iteration7FeatureAndGuardTest {
     }
 
     @Test
-    fun campusEcardSyncUsesTerminalTitleAutoRecordsMemoryAndHealsLegacy() = runBlocking {
+    fun historicalTerminalTitleAutoRecordsMemoryAndHealsLegacy() = runBlocking {
         val now = ts(2026, 11, 28, 13, 0)
-        val rec = CampusEcardApiClient.EcardConsumeRecord(
-            occurredAt = ts(2026, 11, 28, 12, 10),
-            occurredAtText = "2026-11-28 12:10:00",
-            subject = "餐费支出",
-            amountCents = 1_450L,
-            feeCents = 0L,
-            balanceAfterCents = 8_550L,
-            terminal = "星河食堂甲窗口",
-            isCredit = false,
-        )
-        val outcome = CampusEcardSyncCoordinator.syncWithFetcher(
-            db = db,
-            cookie = "dummy=1",
-            nowMillis = now,
-            zone = zone,
-        ) { _, _ -> CampusEcardApiClient.FetchResult.Success(listOf(rec)) }
-        assertTrue(outcome is CampusEcardSyncCoordinator.SyncOutcome.Success)
-
         val campus = db.accountDao().findByAccountKey("NEU_CAMPUS")!!
+        UnifiedLedgerWriter.ingestInTx(db, CaptureSignal(
+            source = CaptureSource.NEU_CAMPUS_A11Y, packageName = "legacy.fixture",
+            accountId = campus.id, type = TxType.EXPENSE, amountCents = 1_200L,
+            merchantRaw = "星河食堂甲窗口", fixedCategoryId = "dining", dedupHash = "historic-canteen",
+            occurredAt = ts(2026, 11, 28, 12, 10), orderId = "ecard_bal_3800", applyBalanceDelta = false,
+        ))
         val stored = db.transactionDao().findBetween(0L, Long.MAX_VALUE).first { it.accountId == campus.id }
         assertEquals("星河食堂甲窗口", stored.merchantRaw)
         assertEquals("星河食堂甲窗口", stored.itemTitle)

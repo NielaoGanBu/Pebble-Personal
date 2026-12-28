@@ -1,10 +1,33 @@
-# Pebble 1.1.15
+# Pebble 1.2.0 轻量版
+
+2026 年 12 月 28 日 · Android 8.0 及以上 · 版本代码 19 · 8.40 MiB
+
+**[下载 1.2.0 已签名 APK](https://github.com/pdx418/Pebble/releases/download/v1.2.0/Pebble-1.2.0.apk)** · [SHA-256 校验文件](https://github.com/pdx418/Pebble/releases/download/v1.2.0/SHA256SUMS.txt) · [发布页](https://github.com/pdx418/Pebble/releases/tag/v1.2.0)
+
+## 这次更新了什么
+
+- **移除联网权限。** Pebble 不再申请联网或读取网络状态。微信、支付宝和招行仍通过各自应用的页面同步，这些应用可能需要联网。
+- **安装包缩小 93.8%。** 移除校园卡登录、自动续签、后台同步、专用无障碍服务、验证码识别模型和 ONNX Runtime，正式安装包由 135.91 MiB 缩小至 8.40 MiB。
+- **改进微信和招行对账。** 微信用招行卡付款，先同步哪边都可以核对。仅时间和金额相同不会直接合并。遇到歧义时按需核对微信详情，仍不确定的候选留在收件箱。
+- **保留历史账目。** 以前使用过的校园卡可继续查账和手动校准余额，也能恢复旧备份。停用旧卡后，学校的普通扣款不会被同额的钱包充值抵消。新建账本不再创建校园卡。
+
+## 从 1.1.15 升级
+
+先分别备份普通账本和存款基金，再打开 `Pebble-1.2.0.apk` 覆盖安装。两版正式包签名一致，不必卸载。首次启动会尝试清理旧校园卡登录资料和同步任务。升级保留原有账单，已入账的疑似重复项请对照原单核实。
+
+文件 SHA-256 为 `9238a64f4dd9d49e8b0dadc18b2a8567c19adf006c50e02c54600ac1232c12f1`。
+
+[使用教程](使用教程.md) · [隐私与权限](隐私与权限.md) · [构建与成品检查](docs/构建与测试.md) · [非商用许可](LICENSE)
+
+---
+
+# 历史版本 Pebble 1.1.15
 
 2026 年 12 月 27 日 · Android 8.0 及以上 · 个人非商用
 
-**[下载 Android 正式版 APK](https://github.com/pdx418/Pebble/releases/download/v1.1.15/Pebble-1.1.15.apk)**
+**[下载 1.1.15 历史 APK](https://github.com/pdx418/Pebble/releases/download/v1.1.15/Pebble-1.1.15.apk)**
 
-[校验文件](SHA256SUMS.txt) · [六张应用截图](README.md#看看应用) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[1.1.15 校验文件](https://github.com/pdx418/Pebble/releases/download/v1.1.15/SHA256SUMS.txt) · [历史发布页](https://github.com/pdx418/Pebble/releases/tag/v1.1.15)
 
 ## 这次更新了什么
 
@@ -18,6 +41,6 @@
 
 首次安装可先手动记一笔，不需要打开通知使用权和无障碍服务。旧用户请分别备份普通账本和存款基金，再覆盖安装。切勿为了升级直接删除原应用。遇到登录或安全提示请按相应平台要求处理。
 
-**本次仅提供签名安装包和公开使用资料。** 如需转发，请附 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) 并遵守[许可条款](LICENSE)。第三方组件见[声明](THIRD_PARTY_NOTICES.md)。
+**历史下载链接和下方校验值只适用于 1.1.15。** 如需转发，请附 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) 并遵守[许可条款](LICENSE)。第三方组件见[声明](THIRD_PARTY_NOTICES.md)。
 
 文件 SHA-256 为 `390f7ece3b14b2b8f73957b00d4946f6e5269737f1f7dfe3e7a10b7b0ae12c93`。

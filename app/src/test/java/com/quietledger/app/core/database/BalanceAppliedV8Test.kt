@@ -10,15 +10,12 @@ import com.quietledger.app.core.backup.BackupCodec
 import com.quietledger.app.core.backup.BackupRepository
 import com.quietledger.app.core.backup.CsvBillImporter
 import com.quietledger.app.core.backup.RestoreResult
-import com.quietledger.app.core.engine.campus.CampusEcardApiClient.EcardConsumeRecord
-import com.quietledger.app.core.engine.campus.CampusEcardApiClient.FetchResult
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.LedgerZone
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.CaptureSignal
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator
 import com.quietledger.app.feature.ledger.ledger.TxRemovalLedger
 import java.io.File
 import java.time.LocalDateTime
@@ -54,6 +51,7 @@ class BalanceAppliedV8Test {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         rulesJson = context.assets.open("rules/categories_v1.json").bufferedReader().use { it.readText() }
         runBlocking {
@@ -154,24 +152,13 @@ class BalanceAppliedV8Test {
     @Test
     fun webVpnCampusRow_delete_doesNotInflateCampusBalance() = runBlocking {
         val at = ts(12, 2, 12, 0)
-        CampusEcardSyncCoordinator.syncWithFetcher(
-            db = db,
-            cookie = "c=1",
-            rulesJson = rulesJson,
-            nowMillis = at + 60_000L,
-            zone = zone,
-            fetcher = { _, _ ->
-                FetchResult.Success(
-                    listOf(
-                        EcardConsumeRecord(
-                            occurredAt = at, occurredAtText = "2026/12/2 12:00:00", subject = "餐费支出",
-                            amountCents = 1_500L, feeCents = 0L, balanceAfterCents = 3_500L,
-                            terminal = "一食堂", isCredit = false,
-                        ),
-                    ),
-                )
-            },
-        )
+        val campus = db.accountDao().findByAccountKey("NEU_CAMPUS")!!
+        UnifiedLedgerWriter.ingestInTx(db, CaptureSignal(
+            source = CaptureSource.NEU_CAMPUS_A11Y, packageName = "legacy.fixture",
+            type = TxType.EXPENSE, amountCents = 1_500L, accountId = campus.id, merchantRaw = "一食堂",
+            occurredAt = at, orderId = "ecard_bal_3500", dedupHash = "historic-abs-balance", applyBalanceDelta = false,
+        ), rulesJson)
+        db.accountDao().updateBalance(campus.id, 3_500L, at)
         assertEquals("余额按一卡通 balanceAfter 绝对校准", 3_500L, balanceOf("NEU_CAMPUS"))
         val row = db.transactionDao().findBetween(0L, Long.MAX_VALUE).single { it.orderId == "ecard_bal_3500" }
         assertFalse(row.balanceApplied)
@@ -275,10 +262,13 @@ class BalanceAppliedV8Test {
 
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
             .allowMainThreadQueries()
-            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
+            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11)
             .build()
         try {
-            assertEquals(10, migrated.openHelper.readableDatabase.version)
+            assertEquals(11, migrated.openHelper.readableDatabase.version)
+            assertEquals(0, migrated.openHelper.readableDatabase.query(
+                "SELECT COUNT(*) FROM transactions WHERE payment_channel != '' OR wechat_bill_key IS NOT NULL OR cmb_bill_key IS NOT NULL"
+            ).use { it.moveToFirst(); it.getInt(0) })
             assertEquals(0, migrated.openHelper.readableDatabase.query(
                 "SELECT COUNT(*) FROM transactions WHERE alipay_bill_key IS NOT NULL"
             ).use { it.moveToFirst(); it.getInt(0) })

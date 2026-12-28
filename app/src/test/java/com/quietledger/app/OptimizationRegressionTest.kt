@@ -14,7 +14,6 @@ import com.quietledger.app.core.database.SeedData
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.ledger.TxRemoval
 import com.quietledger.app.core.engine.manual.ManualEntry
-import com.quietledger.app.core.engine.rpa.RpaConfig
 import com.quietledger.app.core.engine.wechat.WeChatBillParser
 import com.quietledger.app.core.model.ClassifyTier
 import com.quietledger.app.core.model.EnrichmentState
@@ -61,6 +60,7 @@ class OptimizationRegressionTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         rulesJson = context.assets.open(QuietLedgerApp.RULES_ASSET).bufferedReader().use { it.readText() }
         LedgerCaptureBridge.installRules(rulesJson)
@@ -84,17 +84,6 @@ class OptimizationRegressionTest {
     @After
     fun tearDown() {
         db.close()
-    }
-
-    @Test
-    fun testRpaLoginKeywordDetectionWorksInCorrectDirection() {
-        assertTrue(RpaConfig.isLoginScreen(listOf("统一身份认证", "请先登录", "忘记密码")))
-        assertTrue(RpaConfig.isLoginScreen(listOf("手机验证码登录")))
-        assertFalse("单字确认/码等普通文案不得误触登录中止", RpaConfig.isLoginScreen(listOf("确认", "码", "录", "二食堂")))
-        assertFalse("校园卡主页修改查询密码菜单不得误判为登录页", RpaConfig.isLoginScreen(listOf("校园卡", "去刷码", "交易明细", "修改查询密码")))
-        assertTrue(RpaConfig.isTargetRoot(RpaConfig.TARGET_PACKAGE))
-        assertFalse("宿主自身包名不得被识别为目标窗口根", RpaConfig.isTargetRoot("com.quietledger.app"))
-        assertFalse(RpaConfig.isTargetRoot(null))
     }
 
     @Test

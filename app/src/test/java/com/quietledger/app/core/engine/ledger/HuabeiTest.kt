@@ -357,14 +357,14 @@ class HuabeiTest {
                 WalletCardModel(1L, "招商银行卡", 1_000_00L, "BANK_CARD", "储蓄卡 · 尾号 4601", false),
                 WalletCardModel(2L, "微信零钱", 500_00L, "WECHAT_BALANCE", "含零钱通", false),
                 WalletCardModel(3L, "支付宝余额", 300_00L, "ALIPAY_BALANCE", "含余额宝", false),
-                WalletCardModel(4L, "校园卡", 100_00L, "CAMPUS_CARD", "等待首次同步", true),
+                WalletCardModel(4L, "校园卡", 100_00L, "CAMPUS_CARD", "历史账户 · 手动维护", true),
             ),
             liability = WalletCardModel(5L, "支付宝花呗", 300_00L, "ALIPAY_HUABEI",
                 "手动维护 · 自动采集 Phase 4", false, isLiability = true),
             todayRows = listOf(TodayRowModel(1L, "食堂", "餐饮 · 招商银行卡", 1800L, TxType.EXPENSE, "dining", false)),
         )
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { QuietLedgerTheme { HomeContent(state, {}, {}, {}, {}) } }
+        activity.setContent { QuietLedgerTheme { HomeContent(state, {}, {}, {}) } }
         shadowOf(Looper.getMainLooper()).idle()
         val decor = activity.window.decorView
         decor.measure(

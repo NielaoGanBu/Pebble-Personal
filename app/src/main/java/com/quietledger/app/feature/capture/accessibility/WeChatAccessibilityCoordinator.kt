@@ -3,6 +3,7 @@ package com.quietledger.app.feature.capture.accessibility
 import com.quietledger.app.feature.capture.IngestFailures
 import com.quietledger.app.feature.capture.WalletNotificationGuard
 import com.quietledger.app.feature.capture.WeChatOutgoing
+import com.quietledger.app.feature.capture.WeChatCmbMatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -236,7 +237,7 @@ object WeChatAccessibilityCoordinator {
 
     /**
      * 已结构化的账单行直接落库与权威对账：
-     * - 严格限定 `WECHAT_BALANCE` 账户；
+     * - 先核对招行已证实的微信支付，其余仅匹配微信零钱账户；
      * - ±2 分钟内 1 对 1 配对并原地升级商户名 + 重分类；
      * - 严格内部时间区间内清理同分钟多余 RAW 重复通知并回滚余额。
      */
@@ -250,13 +251,14 @@ object WeChatAccessibilityCoordinator {
         { a, b -> a + b },
     ) { part, ids ->
         val audit = SyncTrace("wechat")
-        audit.attempt(part.size) { writeAtomic(db, part, pageAt, ids, audit) }
+        audit.attempt(part.size) { writeAtomic(db, part, pageAt, ids, audit, rows) }
     }
 
     private suspend fun writeAtomic(
         db: AppDatabase, rows: List<WeChatBillRow>, pageAt: Long,
         matchedOrInsertedIds: MutableSet<Long>,
         audit: SyncTrace,
+        page: List<WeChatBillRow>,
     ): List<WeChatA11yResult> {
         if (rows.isEmpty() || pageAt <= 0L) return emptyList()
         return UnifiedLedgerWriter.withIngestLock(db) {
@@ -270,7 +272,19 @@ object WeChatAccessibilityCoordinator {
                 audit.event("input", "fingerprint" to row.dedupHash.take(20), "sequence" to sequence,
                     "occurredAt" to row.occurredAt,
                     "cents" to row.amountCents, "kind" to row.kind.name, "refunded" to row.refunded)
-                results[index] = recordBill(db, row, matchedOrInsertedIds, audit, socialMinutes).also { result ->
+                val unique = row.kind == PaymentKind.PAYMENT && page.none { other ->
+                    other !== row && other.kind == row.kind && other.amountCents == row.amountCents &&
+                        other.occurredAt / 60_000L == row.occurredAt / 60_000L &&
+                        WeChatCmbMatcher.sameShop(row.title, other.title)
+                }
+                results[index] = recordBill(db, row, matchedOrInsertedIds, audit, socialMinutes, unique).also { result ->
+                    if (row.kind == PaymentKind.PAYMENT && result.txId > 0) {
+                        val tx = db.transactionDao().findById(result.txId)
+                        if (tx != null && tx.wechatBillKey == null && tx.accountId == wechatAccount(db)?.id &&
+                            tx.type == TxType.EXPENSE && tx.reviewStatus != ReviewStatus.IGNORED) {
+                            check(db.transactionDao().linkPayment(tx.id, tx.paymentChannel, wechatKey = row.dedupHash) == 1)
+                        }
+                    }
                     audit.event("decision", "fingerprint" to row.dedupHash.take(20), "sequence" to sequence,
                         "created" to result.created,
                         "tx" to result.txId, "refundOf" to result.refundedOriginId,
@@ -281,8 +295,10 @@ object WeChatAccessibilityCoordinator {
             rows.forEachIndexed { index, row ->
                 if (row.refunded && row.kind != PaymentKind.REFUND) {
                     val origin = db.transactionDao().findById(ordered[index].txId) ?: return@forEachIndexed
-                    val account = wechatAccount(db) ?: return@forEachIndexed
-                    if (origin.type == TxType.EXPENSE && origin.accountId == account.id) {
+                    val account = if (origin.wechatBillKey == row.dedupHash) {
+                        db.accountDao().findById(origin.accountId)?.takeIf { it.isEnabled }
+                    } else wechatAccount(db)
+                    if (origin.type == TxType.EXPENSE && account != null && origin.accountId == account.id) {
                         applyRefundedMark(db, account, origin, row)
                     }
                 }
@@ -443,11 +459,18 @@ object WeChatAccessibilityCoordinator {
         matchedOrInsertedIds: MutableSet<Long>,
         audit: SyncTrace,
         socialMinutes: Set<Triple<PaymentKind, Long, Long>>,
+        unique: Boolean,
     ): WeChatA11yResult {
         val account = wechatAccount(db) ?: return WeChatA11yResult(reason = "微信零钱账户未启用，无法补录")
         if (row.kind == PaymentKind.REFUND) {
             return applyRefund(db, account, row.amountCents, row.title, row.occurredAt, row.dedupHash)
                 .also { if (it.txId > 0L) matchedOrInsertedIds += it.txId }
+        }
+        if (row.kind == PaymentKind.PAYMENT) {
+            db.transactionDao().findByWechatBill(row.dedupHash)?.let {
+                matchedOrInsertedIds += it.id
+                return WeChatA11yResult(it.id, reason = "微信账单已核对")
+            }
         }
         val normalized = MerchantNormalizer.normalize(row.title)
         val evidence = if (row.kind.type == TxType.EXPENSE) {
@@ -462,7 +485,7 @@ object WeChatAccessibilityCoordinator {
             // 同屏已有属于另一分钟的流水，不能拿它补当前分钟的第 2 笔，再按指纹复用一次。
             val otherMinute = it.occurredAt / 60_000L
             val reserved = otherMinute != minute && Triple(row.kind, row.amountCents, otherMinute) in socialMinutes
-            !reserved && it.id !in matchedOrInsertedIds &&
+            !reserved && it.id !in matchedOrInsertedIds && it.wechatBillKey == null &&
                 it.refundOfTxId == null && it.reviewStatus != ReviewStatus.IGNORED &&
                 (it.type == TxType.TRANSFER || evidence?.canPairBill(it, row.kind, row.title, minute) != false) &&
                 matchesDirectionalWalletTx(it, account.id, row.kind.type)
@@ -489,6 +512,13 @@ object WeChatAccessibilityCoordinator {
                 matchedOrInsertedIds += exact.id
                 return WeChatA11yResult(exact.id, reason = "第 1/2 层已覆盖，无需补录")
             }
+
+        if (row.kind == PaymentKind.PAYMENT) {
+            WeChatCmbMatcher.incomingBill(db, account.id, row, unique)?.let { id ->
+                if (id > 0) matchedOrInsertedIds += id
+                return WeChatA11yResult(id, reason = if (id > 0) "招行微信支付已关联" else "微信付款待核对")
+            }
+        }
 
         // 2. ±2 分钟 1 对 1 权威配对并原地升级商户名（绝不新建第二笔、绝不重复扣余额）
         val pairCandidate = candidates.minWithOrNull(
@@ -571,7 +601,7 @@ object WeChatAccessibilityCoordinator {
 
         val locals = db.transactionDao().findBetween(windowStart, windowEnd)
         for (tx in locals) {
-            if (tx.id in matchedOrInsertedIds) continue
+            if (tx.id in matchedOrInsertedIds || tx.wechatBillKey != null) continue
             if (tx.accountId != account.id) continue
             // 成功页和账单补录均不是可回滚的重复通知；屏幕边缘可能只露出连续两笔中的一笔。
             if (tx.mergedRolesMask and CaptureRole.PAYMENT_PAGE.bit != 0 ||
@@ -633,14 +663,14 @@ object WeChatAccessibilityCoordinator {
     private suspend fun applyRefund(
         db: AppDatabase, account: AccountEntity, amountCents: Long, title: String, at: Long, hash: String
     ): WeChatA11yResult {
-        val result = AccountRefundLedger.recordInTx(
-            db,
-            AccountRefundLedger.Request(
-                accountId = account.id, amountCents = amountCents, occurredAt = at, title = title,
-                merchantHint = AccountRefundRules.stripRefundWords(title), dedupHash = hash,
-                captureSource = CaptureSource.WECHAT_A11Y, packageName = PackageWhitelist.WECHAT, reportUnmatched = false,
-            ),
+        val merchant = AccountRefundRules.stripRefundWords(title)
+        val request = AccountRefundLedger.Request(
+            accountId = account.id, amountCents = amountCents, occurredAt = at, title = title,
+            merchantHint = merchant, dedupHash = hash,
+            captureSource = CaptureSource.WECHAT_A11Y, packageName = PackageWhitelist.WECHAT, reportUnmatched = false,
         )
+        val nearby = db.transactionDao().findBetween(at - TimeWindows.refundWindowMs(), at + RefundRules.DIRECTION_TOLERANCE_MS)
+        val result = WeChatCmbMatcher.cardRefund(db, nearby, request) ?: AccountRefundLedger.recordInTx(db, request)
         return when (result) {
             is AccountRefundLedger.Result.Linked -> {
                 trace(db, EVENT_EXPIRED_REFUND, amountCents, result.refundTxId, at)

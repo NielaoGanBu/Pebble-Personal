@@ -21,7 +21,7 @@ val legalAssets = layout.buildDirectory.dir("generated/pebbleLegal")
 val prepareLegalAssets = tasks.register<Sync>("prepareLegalAssets") {
     from(rootProject.file("LICENSE"), rootProject.file("THIRD_PARTY_NOTICES.md"))
     from(rootProject.file("licenses")) {
-        include("Apache-2.0.txt", "Gradle-NOTICE.txt", "ONNX-Runtime.txt")
+        include("Apache-2.0.txt", "Gradle-NOTICE.txt")
         into("licenses")
     }
     into(legalAssets)
@@ -36,8 +36,8 @@ android {
         applicationId = "com.quietledger.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.1.15"
+        versionCode = 19
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -90,8 +90,7 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-        // Android 15/16 的 16 KB 页对齐：新方式打包 .so（不压缩、段对齐由 AGP 处理），
-        // 配合新版 onnxruntime / graphics-path 消除「ELF 對齊檢查失敗」警告。
+        // 保留 Android 15/16 所需的 16 KB 页对齐，原生库由 AGP 直接打包。
         jniLibs {
             useLegacyPackaging = false
         }
@@ -130,7 +129,6 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.documentfile:documentfile:1.0.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
     // 显式覆盖 compose-bom:2024.10.00 带入的旧版 libandroidx.graphics.path.so（旧版未按 16 KB 对齐）。
     implementation("androidx.graphics:graphics-path:1.1.0")
 

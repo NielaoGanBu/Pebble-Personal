@@ -777,38 +777,34 @@ class LedgerSpecTest {
     fun testBackHandlerPriorityAndDoubleTapExitWindowAndSettingsVersionBadge() {
         // 1. 二级页面优先级高于主 Tab 与退出
         assertEquals(
-            MainBackAction.CloseCampusLogin,
-            resolveRootBackAction(true, true, true, AppTab.HOME, 1000L, 1200L),
-        )
-        assertEquals(
             MainBackAction.CloseCapturePermissions,
-            resolveRootBackAction(false, true, true, AppTab.LEDGER, 0L, 1000L),
+            resolveRootBackAction(true, true, AppTab.LEDGER, 0L, 1000L),
         )
         assertEquals(
             MainBackAction.CloseMerchantMemory,
-            resolveRootBackAction(false, false, true, AppTab.ME, 0L, 1000L),
+            resolveRootBackAction(false, true, AppTab.ME, 0L, 1000L),
         )
 
         // 2. 非首页主 Tab（账单 / 收件箱 / 我的）先回到首页
         for (tab in listOf(AppTab.LEDGER, AppTab.INBOX, AppTab.ME)) {
             assertEquals(
                 MainBackAction.BackToHome,
-                resolveRootBackAction(false, false, false, tab, 1000L, 1500L),
+                resolveRootBackAction(false, false, tab, 1000L, 1500L),
             )
         }
 
         // 3. 首页首次按返回或超过 2000ms 再按只弹提示；2000ms 内连续第二次按直接退出
         assertEquals(
             MainBackAction.PromptExitAgain(500L),
-            resolveRootBackAction(false, false, false, AppTab.HOME, 0L, 500L),
+            resolveRootBackAction(false, false, AppTab.HOME, 0L, 500L),
         )
         assertEquals(
             MainBackAction.ExitApp,
-            resolveRootBackAction(false, false, false, AppTab.HOME, 500L, 500L + BACK_EXIT_WINDOW_MS),
+            resolveRootBackAction(false, false, AppTab.HOME, 500L, 500L + BACK_EXIT_WINDOW_MS),
         )
         assertEquals(
             MainBackAction.PromptExitAgain(2501L),
-            resolveRootBackAction(false, false, false, AppTab.HOME, 500L, 2501L),
+            resolveRootBackAction(false, false, AppTab.HOME, 500L, 2501L),
         )
 
         // 4. 设置页底部动态版本号徽标直接渲染真实 PackageInfo

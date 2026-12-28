@@ -1,63 +1,93 @@
 package com.quietledger.app.feature.capture.accessibility
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.test.core.app.ApplicationProvider
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
+import com.quietledger.app.feature.capture.LedgerNotificationListener
+import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/**
- * 阶段 20 观察项 6 的关键回归：无障碍服务**必须能读到 WebView 里的文案**。
- *
- * 真机实测（测试设备 / Android 17 / 智慧东大 v3.1.8）：校园卡页是 Flutter +
- * `flutter_inappwebview` 里的 H5。不配 `flagIncludeNotImportantViews` 时
- * `rootInActiveWindow` 只能读到 WebView 外壳，巡检永远停在 NAVIGATING_TO_ENTRY。
- *
- * 这条用例锁的是「config 里的 flag 不能被顺手删掉」——它一旦丢失，功能会静默退化，
- * 单测不覆盖就只能靠真机才发现。
- */
+/** 使用构建变体合并后的包信息，覆盖第三方清单合入权限的情况。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class AccessibilityConfigTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Context>()
 
-    private val config: String by lazy {
-        // Robolectric 下 res/xml 也可读，但这里直接读工程文件，避免依赖资源编译产物。
-        val candidates = listOf(
-            "src/main/res/xml/accessibility_service_config.xml",
-            "app/src/main/res/xml/accessibility_service_config.xml",
-        )
-        candidates.map { java.io.File(it) }.firstOrNull { it.exists() }
-            ?.readText(Charsets.UTF_8)
-            ?: error("找不到 accessibility_service_config.xml")
+    @Suppress("DEPRECATION")
+    private val info get() = app.packageManager.getPackageInfo(
+        app.packageName, PackageManager.GET_SERVICES or PackageManager.GET_PERMISSIONS or PackageManager.GET_META_DATA,
+    )
+
+    @Test fun bothNetworkPermissionsAreAbsentFromTheMergedPackage() {
+        val requested = info.requestedPermissions.orEmpty().toSet()
+        assertTrue(Manifest.permission.POST_NOTIFICATIONS in requested)
+        assertFalse(Manifest.permission.INTERNET in requested)
+        assertFalse(Manifest.permission.ACCESS_NETWORK_STATE in requested)
     }
 
-    @Test fun testIncludeNotImportantViewsIsEnabled() {
-        assertTrue(
-            "WebView 内部节点要靠 flagIncludeNotImportantViews 才可见，丢失会导致巡检静默失效",
-            config.contains("flagIncludeNotImportantViews"),
-        )
+    @Test fun installedAssetsContainRulesAndLicensesButNoCaptchaModels() {
+        val assets = app.assets
+        assertTrue("categories_v1.json" in assets.list("rules").orEmpty())
+        assertTrue(assets.list("ocr").isNullOrEmpty())
+        assertFalse(assets.list("").orEmpty().any { it.endsWith(".onnx", ignoreCase = true) })
+        assertEquals(setOf("Apache-2.0.txt", "Gradle-NOTICE.txt"), assets.list("licenses").orEmpty().toSet())
+        for (name in listOf("LICENSE", "THIRD_PARTY_NOTICES.md")) {
+            assets.open(name).bufferedReader().use { reader ->
+                val text = reader.readText()
+                assertTrue(text.isNotBlank())
+                assertFalse(text.contains("ONNX", ignoreCase = true))
+            }
+        }
     }
 
-    @Test fun testRequiredFlagsAndCapabilities() {
-        assertTrue("需要窗口内容读取能力", config.contains("android:canRetrieveWindowContent=\"true\""))
-        assertTrue("节点不可点时要靠手势回退", config.contains("android:canPerformGestures=\"true\""))
-        assertTrue("护栏 2 要识别返回键", config.contains("canRequestFilterKeyEvents"))
-        assertTrue("要拿到 WebView 所在窗口", config.contains("flagRetrieveInteractiveWindows"))
+    @Test fun noRuntimeOrRetiredWorkerOnClasspath() {
+        val loader = javaClass.classLoader
+        for (name in listOf(
+            "ai.onnxruntime.OrtEnvironment",
+            "com.quietledger.app.core.engine.ocr.RapidOcrOnnxEngine",
+            "com.quietledger.app.core.engine.campus.CampusEcardCaptchaOcr",
+            "com.quietledger.app.core.engine.campus.CampusEcardApiClient",
+            "com.quietledger.app.core.work.CampusEcardSyncWorker",
+            "com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService",
+        )) {
+            assertThrows(name, ClassNotFoundException::class.java) { Class.forName(name, false, loader) }
+        }
     }
 
-    @Test fun testPackageNamesNarrowedToCampus() {
-        // 服务 B 精确收窄到智慧东大单包，避免日常刷视频、输入法弹窗唤醒服务耗电。
-        val withoutComments = config.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
-        assertTrue(
-            "配置必须收窄到智慧东大包名 com.sunyt.testdemo",
-            withoutComments.contains("android:packageNames=\"com.sunyt.testdemo\""),
-        )
+    @Test fun exactlyOneBillServiceAndOneNotificationListenerRemain() {
+        val services = info.services.orEmpty().toList()
+        val bill = services.single { it.permission == Manifest.permission.BIND_ACCESSIBILITY_SERVICE }
+        assertEquals(SelectToSpeakService::class.java.name, bill.name)
+        assertFalse(bill.exported)
+        assertTrue(bill.metaData.getInt("android.accessibilityservice") != 0)
+        val listener = services.single { it.permission == Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE }
+        assertEquals(LedgerNotificationListener::class.java.name, listener.name)
+        assertFalse(listener.exported)
     }
 
-    @Test fun testSubscribesWindowContentAndScroll() {
-        assertTrue(config.contains("typeWindowStateChanged"))
-        assertTrue(config.contains("typeWindowContentChanged"))
-        assertTrue(config.contains("typeViewScrolled"))
-        assertEquals(
-            "不订阅通知事件（通知走 NotificationListenerService，互不越界）",
-            false, config.contains("typeNotificationStateChanged"),
-        )
+    @Test fun billServiceIsRestrictedToExactlyThreePackages() {
+        val bill = info.services.orEmpty().single { it.permission == Manifest.permission.BIND_ACCESSIBILITY_SERVICE }
+        val id = bill.metaData.getInt("android.accessibilityservice")
+        app.resources.getXml(id).use { xml ->
+            while (xml.next() != org.xmlpull.v1.XmlPullParser.START_TAG) {
+                check(xml.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT)
+            }
+            fun attr(key: String) = xml.getAttributeValue("http://schemas.android.com/apk/res/android", key)
+            assertEquals(setOf("com.tencent.mm", "com.eg.android.AlipayGphone", "cmb.pb"),
+                attr("packageNames").split(",").toSet())
+            assertEquals("true", attr("canRetrieveWindowContent"))
+            assertEquals("true", attr("canPerformGestures"))
+            assertFalse(attr("canRequestFilterKeyEvents") == "true")
+        }
+    }
+
+    @Test fun noCampusComponentCanBeResolved() {
+        assertTrue(info.services.orEmpty().none { it.name.contains("Campus") })
+        assertFalse(com.quietledger.app.core.engine.notify.PackageWhitelist.isAllowed("com.sunyt.testdemo"))
     }
 }

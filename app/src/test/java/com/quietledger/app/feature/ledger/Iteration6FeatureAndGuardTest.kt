@@ -23,10 +23,6 @@ import com.quietledger.app.core.engine.payment.PayChannel
 import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.engine.payment.PaymentText
-import com.quietledger.app.core.engine.rpa.RpaConfig
-import com.quietledger.app.core.engine.rpa.RpaEvent
-import com.quietledger.app.core.engine.rpa.RpaReason
-import com.quietledger.app.core.engine.rpa.RpaStateMachine
 import com.quietledger.app.core.engine.wechat.WeChatBillRow
 import com.quietledger.app.core.model.AaStatus
 import com.quietledger.app.core.model.Account
@@ -38,7 +34,6 @@ import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.LedgerZone
 import com.quietledger.app.core.model.ReviewStatus
-import com.quietledger.app.core.model.RpaState
 import com.quietledger.app.core.model.Transaction
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
@@ -320,28 +315,10 @@ class Iteration6FeatureAndGuardTest {
     }
 
     @Test
-    fun syncTimeoutsAndRpaWaitingStable15Seconds() {
+    fun walletSyncTimeoutsPreserveSingleAndBatchLimits() {
         assertEquals(22_000L, WalletSyncCoordinator.SINGLE_STEP_TIMEOUT_MS)
         assertEquals(32_000L, WalletSyncCoordinator.ONE_TAP_STEP_TIMEOUT_MS)
-        assertEquals(30, RpaConfig.MAX_STABLE_ATTEMPTS)
-        assertEquals(15_000L, RpaConfig.STABLE_BUDGET_MS)
-
-        val sm = RpaStateMachine()
-        sm.setTotalTimeoutMs(RpaConfig.ONE_TAP_TIMEOUT_MS)
-        assertEquals(RpaState.LAUNCHING, sm.onEvent(RpaEvent.Start).state)
-        assertEquals(RpaState.NAVIGATING_TO_ENTRY, sm.onEvent(RpaEvent.Appeared).state)
-        assertEquals(RpaState.NAVIGATING_TO_BILLS, sm.onEvent(RpaEvent.Appeared).state)
-        assertEquals(RpaState.WAITING_STABLE, sm.onEvent(RpaEvent.Appeared).state)
-
-        // 前 29 次（含 3s 时的第 6 次）仍处于 WAITING_STABLE，不提前判空壳
-        repeat(29) {
-            val step = sm.onEvent(RpaEvent.PageStable(textNodeCount = 5, amountHits = 0))
-            assertEquals(RpaState.WAITING_STABLE, step.state)
-        }
-        // 第 30 次（15s）才判 EMPTY_SHELL
-        val finalStep = sm.onEvent(RpaEvent.PageStable(textNodeCount = 5, amountHits = 0))
-        assertEquals(RpaState.ABORTED, finalStep.state)
-        assertEquals(RpaReason.EMPTY_SHELL, finalStep.reason)
+        assertEquals(120_000L, WalletSyncCoordinator.CMB_QUERY_TIMEOUT_MS)
     }
 
     @Test

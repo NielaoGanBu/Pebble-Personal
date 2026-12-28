@@ -90,7 +90,7 @@
       "blue": { "usage": "唯一可交互色：按钮、链接、同步中、选中态；禁止用于静态装饰" },
       "green": { "usage": "收入金额、已完成/已开启、AA 回款结算完成" },
       "red": { "usage": "超支、错误、忽略操作文字；仅在实际负向结果时出现" },
-      "orange": { "usage": "待核对：横幅、数字角标、待核对 chip、校园卡同步按钮" },
+      "orange": { "usage": "待核对：横幅、数字角标、待核对 chip" },
       "purple": { "usage": "AA 垫付与待收回、互斥提示条" },
       "teal": { "usage": "支付宝账户图标底色来源" }
     },
@@ -262,15 +262,15 @@
         "disabledAccount": "isEnabled=false 时不进 2×2 网格，收进「管理账户」",
         "liability": "Phase 4 花呗卡：标签由「余额」改为「待还」，颜色 red，仍为正值存储"
       },
-      "behavior": "整卡可点进入钱包详情（月度汇总 + 该钱包流水）；卡片内不显示本月支出；校园卡内嵌同步按钮，点按钮不触发整卡跳转。"
+      "behavior": "整卡可点进入钱包详情（月度汇总 + 该钱包流水）；卡片内不显示本月支出；微信、支付宝和支持同步的银行卡内嵌同步按钮，点按钮不触发整卡跳转。"
     },
 
     "syncButton": {
-      "type": "校园卡一键同步（内嵌在钱包卡右上角）",
+      "type": "单钱包同步（内嵌在钱包卡右上角）",
       "visualSize": { "height": 28, "paddingX": 6, "radius": 7, "fontSize": 11, "fontWeight": 700 },
       "hitArea": { "minWidth": 48, "minHeight": 48, "method": "透明伪元素 / Box 外扩，视觉可小但热区 ≥ 48dp" },
-      "colors": { "idle": { "bg": "orange 14%", "fg": "orange" }, "syncing": { "bg": "orange 14%", "fg": "orange", "spin": "图标 0.9s/圈" }, "done": { "bg": "green 14%", "fg": "green" } },
-      "behavior": "点击后禁用至完成；成功后余额与「上次同步」时间刷新，新增流水按 dedupHash 去重；20 秒总超时强制回 IDLE。"
+      "colors": { "idle": { "bg": "green 11%", "fg": "green" }, "syncing": { "bg": "green 11%", "fg": "green", "spin": "图标 0.9s/圈" } },
+      "behavior": "点按发起单钱包同步，长按重新核对。历史手动账户不显示同步按钮。"
     },
 
     "overviewCard": {
@@ -454,7 +454,7 @@
     "contrast": "正文与背景对比 ≥ 4.5:1；labelTertiary 仅用于非关键信息",
     "screenReader": {
       "walletCard": "「招商银行卡，余额 3,268.50 元，双击查看详情」",
-      "syncButton": "「同步校园卡，双击开始同步」",
+      "syncButton": "「同步」",
       "transactionRow": "「瑞幸咖啡，餐饮，支出 18.00 元，自动分类，双击查看详情」",
       "badge": "「收件箱，3 笔待核对」"
     },

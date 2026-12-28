@@ -1,7 +1,6 @@
 package com.quietledger.app.feature.capture.accessibility
 
 import com.quietledger.app.core.database.entity.AccountEntity
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator.SyncOutcome
 import com.quietledger.app.core.model.Account
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
@@ -17,7 +16,7 @@ import java.time.ZoneId
 class WalletSyncCoordinatorTest {
 
     @Test
-    fun testSequentialRunnerExecutesFourInStrictOrderAndIsolatesFailures() = runBlocking {
+    fun testSequentialRunnerExecutesThreeInStrictOrderAndIsolatesFailures() = runBlocking {
         val log = mutableListOf<String>()
         val results = WalletSyncCoordinator.syncAllSequential(
             pauseBetweenStepsMs = 0L,
@@ -28,21 +27,20 @@ class WalletSyncCoordinatorTest {
             WalletSyncCoordinator.StepResult(
                 target = target,
                 started = true,
-                inserted = if (target == WalletSyncTarget.CAMPUS) 3 else 1,
+                inserted = if (target == WalletSyncTarget.ALIPAY) 3 else 2,
                 summary = "${target.label}：完成",
             )
         }
         assertEquals(
             listOf(
-                "start:1/4:CAMPUS", "run:CAMPUS",
-                "start:2/4:WECHAT", "run:WECHAT",
-                "start:3/4:ALIPAY", "run:ALIPAY",
-                "start:4/4:BANK_CARD", "run:BANK_CARD",
+                "start:1/3:WECHAT", "run:WECHAT",
+                "start:2/3:ALIPAY", "run:ALIPAY",
+                "start:3/3:BANK_CARD", "run:BANK_CARD",
             ),
             log,
         )
-        assertEquals(4, results.size)
-        assertTrue(results[1].summary.contains("异常"))
+        assertEquals(3, results.size)
+        assertTrue(results[0].summary.contains("异常"))
         val summary = WalletSyncCoordinator.summarizeAll(results)
         assertTrue(summary.contains("新增 5 笔"))
     }
@@ -55,10 +53,10 @@ class WalletSyncCoordinatorTest {
             bank.copy(type = AccountType.CAMPUS_CARD, accountKey = "NEU_CAMPUS"),
             bank.copy(type = AccountType.WECHAT_BALANCE, accountKey = "WECHAT_BALANCE"),
             bank.copy(type = AccountType.ALIPAY_BALANCE, accountKey = "ALIPAY_BALANCE"), cmb)
-        val order = listOf(WalletSyncTarget.CAMPUS, WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, WalletSyncTarget.BANK_CARD)
+        val order = listOf(WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, WalletSyncTarget.BANK_CARD)
         for (mask in 0..15) {
             val enabled = accounts.mapIndexed { idx, a -> a.copy(isEnabled = mask and (1 shl idx) != 0) }
-            val expected = order.filterIndexed { idx, _ -> enabled[idx].isEnabled }
+            val expected = order.filterIndexed { idx, _ -> enabled[idx + 1].isEnabled }
             assertEquals(expected, WalletSyncCoordinator.enabledTargets(enabled.reversed() + bank))
         }
         assertEquals(listOf(WalletSyncTarget.BANK_CARD),
@@ -68,19 +66,15 @@ class WalletSyncCoordinatorTest {
         assertEquals("当前没有开启可同步的钱包", WalletSyncCoordinator.summarizeAll(emptyList()))
     }
 
-    @Test fun campusOutcomesOnlyReportWebVpnStatus() {
-        for ((outcome, message) in listOf(SyncOutcome.NoCookie to "尚未绑定", SyncOutcome.AuthExpired to "过期",
-            SyncOutcome.InvalidCredentials("error") to "登录失败", SyncOutcome.NetworkError("timeout") to "网络请求失败")) {
-            val result = WalletSyncCoordinator.campusResult(outcome)
-            assertTrue(!result.started && result.summary.startsWith("校园卡") && result.summary.contains(message))
-            assertEquals(outcome !is SyncOutcome.NetworkError, result.needsCampusLogin)
-        }
-        val ok = WalletSyncCoordinator.campusResult(SyncOutcome.Success(3, 2, 1, null))
-        assertTrue(ok.started && ok.inserted == 2 && ok.summary == "校园卡：新增 2 笔")
+    @Test fun onlyLegacyAccountsNeverStartAnySync() {
+        val old = AccountEntity(name = "旧账户", type = AccountType.CAMPUS_CARD,
+            kind = AccountKind.ASSET, accountKey = "NEU_CAMPUS", isEnabled = true)
+        assertTrue(WalletSyncCoordinator.enabledTargets(listOf(old)).isEmpty())
+        assertEquals(setOf("WECHAT", "ALIPAY", "BANK_CARD"), WalletSyncTarget.entries.map { it.name }.toSet())
     }
 
     @Test
-    fun testHomePresenterEquipsAllFourAssetWalletsWithSyncTargets() {
+    fun testHomePresenterLeavesHistoricalWalletManualAndAllThreeActiveTargetsAvailable() {
         val accounts = listOf(
             Account(1L, "招商银行卡", AccountType.BANK_CARD, AccountKind.ASSET, "CMB_4601", "招商银行", "4601", null),
             Account(7L, "平安银行[5012]", AccountType.BANK_CARD, AccountKind.ASSET, "BANK_5012", "平安银行", "5012", null),
@@ -92,7 +86,7 @@ class WalletSyncCoordinatorTest {
         val state = HomePresenter.present(accounts, emptyMap(), emptyList(), null, 1_795_850_000_000L, ZoneId.of("Asia/Shanghai"))
         assertEquals(5, state.wallets.size)
         assertEquals(
-            listOf(WalletSyncTarget.BANK_CARD, WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, WalletSyncTarget.CAMPUS, null),
+            listOf(WalletSyncTarget.BANK_CARD, WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, null, null),
             state.wallets.map { it.syncTarget },
         )
         assertEquals("校园卡", state.wallets.single { it.isCampus }.name)

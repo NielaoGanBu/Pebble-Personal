@@ -76,7 +76,7 @@ internal object AlipayBillReview {
         val channels = BankWalletMatcher.bankChannels(db, review.amountCents, review.occurredAt)
         return db.transactionDao().findByAmountWithin(review.amountCents, review.occurredAt - window, review.occurredAt + window)
             .filter { tx ->
-                channels[tx.id] != PayChannel.WECHAT &&
+                AlipayCmbCrossMerger.acceptsAlipay(tx) && channels[tx.id] != PayChannel.WECHAT &&
                 (tx.alipayBillKey == null || tx.alipayBillKey.startsWith("ali-notice:")) &&
                     tx.reviewStatus != ReviewStatus.IGNORED &&
                     when {

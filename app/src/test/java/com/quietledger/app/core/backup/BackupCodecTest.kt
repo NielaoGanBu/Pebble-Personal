@@ -47,6 +47,9 @@ class BackupCodecTest {
     }
 
     private suspend fun ensureBankAndCampusEnabled(): Int {
+        if (db.accountDao().findByAccountKey("NEU_CAMPUS") == null) {
+            com.quietledger.app.core.database.LegacyAccountFixture.onCreate(db.openHelper.writableDatabase)
+        }
         if (db.accountDao().findByAccountKey("CMB_4601") == null) {
             db.accountDao().upsertAccount(
                 com.quietledger.app.core.database.entity.AccountEntity(
@@ -92,7 +95,8 @@ class BackupCodecTest {
         tables.remove("merchant_budgets")
         tables.remove("sync_reviews")
         val row = tables.getJSONObject("transactions").getJSONArray("rows").getJSONObject(0)
-        listOf("monthly_spread", "budget_locked", "sync_kind", "sync_previous", "alipay_bill_key").forEach { row.remove(it) }
+        listOf("monthly_spread", "budget_locked", "sync_kind", "sync_previous", "alipay_bill_key",
+                "payment_channel", "wechat_bill_key", "cmb_bill_key").forEach { row.remove(it) }
         assertTrue(repo.restoreText(old.toString()) is RestoreResult.Restored)
         assertFalse(dao.findById(id)!!.monthlySpread)
         assertEquals(null, dao.findById(id)!!.alipayBillKey)

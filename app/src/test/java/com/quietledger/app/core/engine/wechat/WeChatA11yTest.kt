@@ -34,7 +34,8 @@ class WeChatA11yTest {
     private lateinit var db: AppDatabase
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java)
-            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK).build()
+            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture).build()
         WeChatAccessibilityCoordinator.clearPendingCheckout()
     }
     @After fun tearDown() {

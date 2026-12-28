@@ -21,6 +21,7 @@ data class CmbBillRow(
     val dateUncertain: Boolean = false,
     val bankTime: Long = occurredAt,
     val fromQuery: Boolean = false,
+    val channel: CmbQueryParser.Channel = CmbQueryParser.Channel.UNKNOWN,
 )
 
 internal object CmbQueryMatcher {
@@ -87,7 +88,8 @@ internal object CmbQueryMatcher {
             counts[base] = seq + 1
             CmbBillRow(name, abs(key.signed), credit, key.card, at, excludeFromBudget = false,
                 needsManualReview = name == "银行卡入账" || name == "银行卡消费" || (row.transfer && partner == null),
-                dedupHash = if (seq == 0) base else "$base#$seq", bankTime = bankTime, fromQuery = true)
+                dedupHash = if (seq == 0) base else "$base#$seq", bankTime = bankTime, fromQuery = true,
+                channel = evidence.channel)
         }
     }
 }

@@ -14,7 +14,6 @@ import com.quietledger.app.core.model.AccountType; import com.quietledger.app.co
 import com.quietledger.app.core.model.LedgerZone; import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.Transaction; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.database.BankCardLookup
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator
 import com.quietledger.app.feature.capture.accessibility.WalletSyncCoordinator
 import com.quietledger.app.feature.capture.accessibility.WalletSyncTarget
 import com.quietledger.app.feature.ledger.common.LiabilityWallet
@@ -27,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -70,10 +70,8 @@ data class HomeUiState(
     val liability: WalletCardModel? = null,
     /** 「管理账户」弹层数据源：含未启用的花呗，`isEnabled` 表达开关状态。 */
     val accounts: List<WalletCardModel> = emptyList(),
-    /** 校园卡同步的一次性提示（成功条数 / 未启用无障碍引导 / 正在同步）；消费后置空。 */
+    /** 消费一次后清空的钱包同步提示。 */
     val syncHint: String? = null,
-    /** 需要用户绑定或刷新校园卡 WebVPN 登录态时的弹窗提示文案；null 表示不弹窗。 */
-    val campusLoginPrompt: String? = null,
     /** 微信钱包余额与账本现有余额不一致时的核对提醒弹窗数据；null 表示无差异或未抓到。 */
     val wechatBalanceMismatchPrompt: WeChatBalanceMismatchPrompt? = null,
     /** 「记一笔」弹层的分类选项（id → 展示名），顺序与 `categories.sort_order` 一致。 */
@@ -145,7 +143,6 @@ object HomePresenter {
             val target = when (it.type) {
                 AccountType.WECHAT_BALANCE -> WalletSyncTarget.WECHAT
                 AccountType.ALIPAY_BALANCE -> WalletSyncTarget.ALIPAY
-                AccountType.CAMPUS_CARD -> WalletSyncTarget.CAMPUS
                 else -> null
             }
             val name = if (it.type == AccountType.CAMPUS_CARD && it.name == "智慧东大校园卡") "校园卡" else it.name
@@ -251,7 +248,7 @@ object HomePresenter {
             account.cardLast4?.let { "尾号 $it" }).joinToString(" · ")
         AccountType.WECHAT_BALANCE -> "含零钱通"
         AccountType.ALIPAY_BALANCE -> "含余额宝"
-        AccountType.CAMPUS_CARD -> if (account.updatedAt > 0L || account.balanceCents != null) "校园一卡通" else "等待首次同步"
+        AccountType.CAMPUS_CARD -> "历史账户 · 手动维护"
         AccountType.ALIPAY_HUABEI -> LiabilityWallet.MANUAL_HINT
     }
     private fun accountWithLast4(account: Account?): String {
@@ -292,7 +289,6 @@ class HomeViewModel(
 ) : ViewModel() {
     private val selectedMonth = MutableStateFlow(YearMonth.now(zone))
     private val syncHintFlow = MutableStateFlow<String?>(null)
-    private val campusLoginPromptFlow = MutableStateFlow<String?>(null)
     private val wechatBalanceMismatchFlow = MutableStateFlow<WeChatBalanceMismatchPrompt?>(null)
     private val savingsSnapshotFlow: StateFlow<SavingsFundStore.Snapshot> =
         if (appContext != null) {
@@ -329,7 +325,8 @@ class HomeViewModel(
         }
 
     val state: StateFlow<HomeUiState> = combine(
-        db.accountDao().observeAccounts(),
+        // 流水变化也会触发旧账户可见性查询。列表相同时避免重复计算整页预算。
+        db.accountDao().observeVisibleAccounts().distinctUntilChanged(),
         db.accountDao().observeCategories(),
         db.ledgerExtrasDao().observeAllBudgetConfigs(),
         txWindowFlow,
@@ -349,8 +346,6 @@ class HomeViewModel(
         )
     }.combine(syncHintFlow) { ui, hint ->
         ui.copy(syncHint = hint)
-    }.combine(campusLoginPromptFlow) { ui, prompt ->
-        ui.copy(campusLoginPrompt = prompt)
     }.combine(wechatBalanceMismatchFlow) { ui, mismatch ->
         ui.copy(wechatBalanceMismatchPrompt = mismatch)
     }.flowOn(Dispatchers.Default)
@@ -359,34 +354,6 @@ class HomeViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = HomeUiState(),
         )
-
-    /** 单点和一键同步共用 WebVPN 结果，单点时可直接去登录。 */
-    fun syncCampus() {
-        val ctx = appContext ?: run {
-            syncHintFlow.value = "校园卡：暂时无法同步，请稍后重试"
-            return
-        }
-        if (!syncBusy.compareAndSet(false, true)) {
-            syncHintFlow.value = SYNC_RUNNING
-            return
-        }
-        viewModelScope.launch {
-            try {
-                syncHintFlow.value = "正在通过 WebVPN 同步校园卡…"
-                val result = withContext(Dispatchers.IO) {
-                    WalletSyncCoordinator.campusResult(CampusEcardSyncCoordinator.syncWithContext(ctx, db, zone = zone))
-                }
-                syncHintFlow.value = result.summary.takeUnless { result.needsCampusLogin }
-                campusLoginPromptFlow.value = result.summary.takeIf { result.needsCampusLogin }
-            } finally {
-                syncBusy.set(false)
-            }
-        }
-    }
-
-    fun dismissCampusLoginPrompt() {
-        campusLoginPromptFlow.value = null
-    }
 
     fun dismissWeChatBalanceMismatch() {
         wechatBalanceMismatchFlow.value = null
@@ -413,10 +380,6 @@ class HomeViewModel(
     private val syncBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun syncWallet(context: android.content.Context, target: WalletSyncTarget, deepSync: Boolean = false) {
-        if (target == WalletSyncTarget.CAMPUS) {
-            syncCampus()
-            return
-        }
         if (!syncBusy.compareAndSet(false, true)) {
             syncHintFlow.value = SYNC_RUNNING
             return
@@ -495,9 +458,7 @@ class HomeViewModel(
                         tone = ToastTone.WARNING,
                     )
                 } else {
-                    if (results.any { it.target != WalletSyncTarget.CAMPUS }) {
-                        WalletSyncCoordinator.bringAppToForeground(appCtx)
-                    }
+                    WalletSyncCoordinator.bringAppToForeground(appCtx)
                     syncHintFlow.value = summary
                     QuietToastController.show(summary)
                 }
@@ -759,7 +720,7 @@ class HomeViewModel(
         }.minOrNull() ?: (nowMillis - LOOKBACK_MS)
         val fetchFrom = minOf(nowMillis - LOOKBACK_MS, earliestBudgetStart)
         // 取全量账户：「管理账户」需要列出未启用的花呗；网格与净资产口径各自在纯函数里过滤 isEnabled。
-        val accounts = db.accountDao().getAll().map(::toAccount)
+        val accounts = db.accountDao().visibleAccounts().map(::toAccount)
         val txs = db.transactionDao().findBetween(fetchFrom, nowMillis + LOOKAHEAD_MS)
             .map(::toTransaction)
         val names = db.accountDao().getCategories().associate { it.id to it.name }

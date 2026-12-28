@@ -78,7 +78,7 @@ import com.quietledger.app.feature.ledger.common.*
 @Composable
 fun HomeContent(
     state: HomeUiState, onOpenInbox: () -> Unit, onOpenLedger: () -> Unit,
-    onOpenSettings: () -> Unit, onSyncCampus: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     /** 账户开关：默认回落到首页 VM 单例，未接线的调用点（`AppRoot.kt`）也能真正生效。 */
     onToggleAccount: ((Long, Boolean) -> Unit)? = null,
@@ -160,13 +160,10 @@ fun HomeContent(
                         else -> editingWallet = wallet
                     }
                 },
-                onSyncCampus = onSyncCampus,
                 onSyncWallet = { wallet ->
                     val target = wallet.syncTarget
-                    if (target != null && target != com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.CAMPUS) {
+                    if (target != null) {
                         (onSyncWallet ?: { t -> homeVm.syncWallet(context, t, deepSync = false) })(target)
-                    } else if (wallet.isCampus) {
-                        onSyncCampus()
                     }
                 },
                 onSyncWalletDeep = { wallet ->
@@ -402,7 +399,7 @@ fun AccountManageList(
         Box(Modifier.padding(top = 5.dp, bottom = 12.dp).width(36.dp).height(5.dp)
             .clip(RoundedCornerShape(3.dp)).background(colors.separator).align(Alignment.CenterHorizontally))
         QuietLedgerText("管理账户", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
-        QuietLedgerText("可按需开启支付宝、校园卡或花呗，也可随时添加个人银行卡。",
+        QuietLedgerText("可按需开启支付宝余额或花呗，也可随时添加个人银行卡。",
             token = TypeTokens.footnote, color = colors.labelSecondary, tabular = false, maxLines = 2,
             modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,9 +509,8 @@ object WalletGridSpec {
 fun WalletGrid(
     wallets: List<WalletCardModel>,
     onWalletClick: (WalletCardModel) -> Unit,
-    onSyncCampus: () -> Unit,
     modifier: Modifier = Modifier,
-    onSyncWallet: (WalletCardModel) -> Unit = { onSyncCampus() },
+    onSyncWallet: (WalletCardModel) -> Unit,
     onSyncWalletDeep: ((WalletCardModel) -> Unit)? = null,
     onAddBankCard: (() -> Unit)? = null,
 ) {
@@ -636,7 +632,7 @@ private fun WalletCard(
 ) {
     val colors = QuietLedgerTheme.colors
     val style = LedgerVisuals.ofAccountType(wallet.typeName)
-    val showSync = wallet.isCampus || wallet.syncTarget != null
+    val showSync = wallet.syncTarget != null
     val interaction = remember { MutableInteractionSource() }
     val syncInteraction = remember { MutableInteractionSource() }
     QuietLedgerCard(

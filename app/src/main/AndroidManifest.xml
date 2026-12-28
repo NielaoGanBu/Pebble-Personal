@@ -2,23 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!--
-      POST_NOTIFICATIONS：在 HyperOS / MIUI 上让系统识别通知能力并允许校园卡消费/掉线提醒。
-      INTERNET + ACCESS_NETWORK_STATE：仅用于东北大学校园卡 WebVPN 接口同步（严格限制只请求
-      webvpn.neu.edu.cn 与 pass.neu.edu.cn，不请求任何其他外网地址）。
-    -->
+    <!-- 本地提醒。显式剔除依赖清单可能带入的网络权限。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!--
       包可见性（targetSdk 36 → Android 11+ 的 `<queries>` 过滤）：
-      `CampusAccessibilityService` 与 `WalletSyncCoordinator` 需要通过 `getLaunchIntentForPackage`
+      `WalletSyncCoordinator` 需要通过 `getLaunchIntentForPackage`
       及支付宝 `alipays://` 深链拉起对应应用，未在此声明时 `AppsFilter` 会拦截并误报「未安装」。
       只声明真正需要拉起的包与 `alipays` scheme，不做全量可见性豁免。
     -->
     <queries>
-        <package android:name="com.sunyt.testdemo" />
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="cmb.pb" />
@@ -69,21 +64,6 @@
         <!-- SPEC §6 日志防膨胀：CleanupWorker 每日清理 pending_signals / raw_capture_events。
              WorkManager 2.9.1 由 androidx.startup 的 InitializationProvider 自动初始化（manifest 合并注入），
              此处刻意不手写 <provider>，避免与其重复初始化；调度入口为 CleanupWorker.schedule(context)。 -->
-
-        <!-- SPEC §3.2 智慧东大一键巡检：仅绑定系统无障碍权限，exported=false；
-             配置 packageNames 收窄为智慧东大单包，服务 onAccessibilityEvent 首行再比对包名。 -->
-        <service
-            android:name=".feature.capture.accessibility.CampusAccessibilityService"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
 
         <!-- 服务 A（微信 / 支付宝 / 招行采集，沿用屏幕朗读命名空间 `SelectToSpeakService`）：
              负责微信平时交易旁听及主动同步时的微信/支付宝/招行采集；包名收窄到

@@ -1,0 +1,99 @@
+"""Verify locally built Pebble APKs using the Android SDK. No phone or network access."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import zipfile
+
+
+def find_aapt2() -> Path:
+    executable = "aapt2.exe" if os.name == "nt" else "aapt2"
+    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if not os.environ.get(key):
+            continue
+        folder = Path(os.environ[key]) / "build-tools"
+        versions = [p for p in folder.glob("*") if re.fullmatch(r"\d+\.\d+\.\d+", p.name)]
+        for version in sorted(versions, key=lambda p: tuple(map(int, p.name.split("."))), reverse=True):
+            tool = version / executable
+            if tool.is_file():
+                return tool
+    raise ValueError("Set ANDROID_HOME or pass --aapt2 with the Android SDK tool path.")
+
+
+def check(apk: Path, aapt2: Path) -> list[str]:
+    def dump(*args: str) -> str:
+        output = subprocess.check_output([str(aapt2), "dump", *args], stderr=subprocess.PIPE)
+        return output.decode("utf-8")
+
+    manifest = dump("xmltree", str(apk), "--file", "AndroidManifest.xml")
+    info = dump("badging", str(apk))
+    package = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", info)
+    if not package or package[1] not in {"com.quietledger.app", "com.quietledger.app.debug"}:
+        raise ValueError("Expected a Pebble APK.")
+    problems = []
+    permissions = re.findall(r"(?m)^uses-permission(?:-sdk-\d+)?: name='([^']+)'", info)
+    if len(permissions) != len(re.findall(r"(?m)^\s*E: uses-permission\b", manifest)):
+        problems.append("incomplete permission listing")
+    allowed = {
+        "android.permission.FOREGROUND_SERVICE", "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.WAKE_LOCK",
+        package[1] + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+    }
+    if "android.permission.POST_NOTIFICATIONS" not in permissions:
+        problems.append("missing local notification permission")
+    for permission in sorted(set(permissions) - allowed):
+        problems.append("unexpected permission " + permission)
+    if "com.sunyt.testdemo" in manifest or "CampusAccessibilityService" in manifest:
+        problems.append("retired campus service or target package")
+    for binding in ("BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE"):
+        if sum("android.permission." + binding in line for line in manifest.splitlines()) != 1:
+            problems.append("expected exactly one " + binding)
+
+    with zipfile.ZipFile(apk) as archive:
+        entries = archive.namelist()
+        if any(re.search(r"(?i)^assets/ocr/|\.onnx$|onnx[-_]?runtime", name) for name in entries):
+            problems.append("OCR model, library or obsolete runtime notice")
+        if not {"assets/LICENSE", "assets/THIRD_PARTY_NOTICES.md",
+                "assets/licenses/Apache-2.0.txt", "assets/licenses/Gradle-NOTICE.txt"} <= set(entries):
+            problems.append("missing bundled license or notice")
+        if "classes.dex" not in entries:
+            problems.append("missing program code")
+        retired = (
+            b"Lai/onnxruntime/", b"/core/engine/ocr/", b"/feature/capture/ecard/",
+            b"/CampusBillParser", b"/CampusLedgerWriter", b"/LegacyCampusTransfers", b"/RpaStateMachine",
+            b"/CampusEcardCaptchaOcr", b"/CampusAccessibilityService", b"/CampusEcardSyncWorker",
+            b"/CampusEcardApiClient", b"/CampusRpaCoordinator", b"webvpn.neu.edu.cn", b"pass.neu.edu.cn",
+        )
+        for name in entries:
+            if re.fullmatch(r"classes\d*\.dex", name):
+                code = archive.read(name)
+                if any(marker in code for marker in retired):
+                    problems.append("retired feature code in " + name)
+    print(f"{package[1]} {package[3]} ({package[2]}), {apk.stat().st_size / 1048576:.2f} MiB, "
+          f"{len(permissions)} permissions, {len(problems)} findings")
+    return problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aapt2", type=Path, help="Android SDK build-tools aapt2 binary")
+    parser.add_argument("apk", type=Path, nargs="+")
+    args = parser.parse_args()
+    tool = args.aapt2 or find_aapt2()
+    failed = False
+    for apk in args.apk:
+        for issue in check(apk, tool):
+            failed = True
+            print("BLOCK " + issue)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        sys.exit(f"APK check incomplete. {error}")

@@ -3,6 +3,8 @@ package com.quietledger.app.core.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.quietledger.app.core.backup.BackupRepository
+import com.quietledger.app.core.backup.RestoreResult
 import com.quietledger.app.core.database.entity.AaReceivableEntity
 import com.quietledger.app.core.database.entity.BudgetConfigEntity
 import com.quietledger.app.core.database.entity.MerchantMemoryEntity
@@ -18,6 +20,7 @@ import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.SignalSource
 import com.quietledger.app.core.model.TxType
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -84,9 +87,9 @@ class AppDatabaseTest {
     )
 
     @Test
-    fun testSeedAccountsAreFourEnabledPlusHuabeiDisabled() = runBlocking {
+    fun freshLedgerOnlyEnablesWechatAndOmitsRetiredAccount() = runBlocking {
         val accounts = db.accountDao().getAll()
-        assertEquals(4, accounts.size)
+        assertEquals(3, accounts.size)
         assertEquals(1, db.accountDao().getEnabled().size)
 
         val enabledKeys = db.accountDao().getEnabled().map { it.accountKey }.toSet()
@@ -98,9 +101,8 @@ class AppDatabaseTest {
         assertNotNull(alipay)
         assertTrue(!alipay!!.isEnabled)
 
-        val campus = db.accountDao().findByAccountKey("NEU_CAMPUS")
-        assertNotNull(campus)
-        assertTrue(!campus!!.isEnabled)
+        assertNull(db.accountDao().findByAccountKey("NEU_CAMPUS"))
+        assertTrue(accounts.none { it.type == AccountType.CAMPUS_CARD })
 
         val huabei = db.accountDao().findByTypeAndKey(AccountType.ALIPAY_HUABEI, "ALIPAY_HUABEI")
         assertNotNull(huabei)
@@ -112,6 +114,69 @@ class AppDatabaseTest {
         assertEquals(10, categories.size)
         assertEquals(10, categories.count { it.isBuiltIn })
         assertNotNull(categories.firstOrNull { it.id == SeedData.CATEGORY_UNCATEGORIZED })
+    }
+
+    @Test fun unusedLegacySeedIsHiddenOnlyInWalletLists() = runBlocking {
+        LegacyAccountFixture.onCreate(db.openHelper.writableDatabase)
+        val accounts = db.accountDao()
+        val legacy = accounts.findByAccountKey("NEU_CAMPUS")!!
+        val current = accounts.getAll().filterNot { it.type == AccountType.CAMPUS_CARD }
+        assertEquals(4, accounts.count())
+        assertEquals(current, accounts.visibleAccounts())
+        assertEquals(current, accounts.observeVisibleAccounts().first())
+
+        accounts.setEnabled(legacy.id, true)
+        assertEquals(accounts.getAll(), accounts.visibleAccounts())
+        accounts.setEnabled(legacy.id, false)
+        accounts.updateBalance(legacy.id, 0L, 0L)
+        assertEquals(accounts.getAll(), accounts.visibleAccounts())
+    }
+
+    @Test fun oldTransferAloneKeepsAnInactiveUncalibratedAccountVisibleAfterRestore() = runBlocking {
+        verifyHistoricalTransfer(balanceApplied = false)
+    }
+
+    @Test fun oldTransferWithAnAppliedBalanceRecalculatesBothSidesOnlyOnce() = runBlocking {
+        verifyHistoricalTransfer(balanceApplied = true)
+    }
+
+    private suspend fun verifyHistoricalTransfer(balanceApplied: Boolean) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val original = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(LegacyAccountFixture).build()
+        val archive = try {
+            val accounts = original.accountDao()
+            val legacy = accounts.findByAccountKey("NEU_CAMPUS")!!
+            val wallet = accounts.findByAccountKey("WECHAT_BALANCE")!!
+            val transfer = expense(wallet.id, type = TxType.TRANSFER).copy(
+                targetAccountId = legacy.id, effectiveAmountCents = 0L, categoryId = "social_transfer",
+                balanceApplied = balanceApplied)
+            original.transactionDao().insert(transfer)
+            BackupRepository(original, context.contentResolver).exportText(1_700_000_001_000L)
+        } finally {
+            original.close()
+        }
+        val repo = BackupRepository(db, context.contentResolver)
+        assertNull(db.accountDao().findByAccountKey("NEU_CAMPUS"))
+        assertTrue(repo.restoreText(archive) is RestoreResult.Restored)
+        val legacy = db.accountDao().visibleAccounts().single { it.type == AccountType.CAMPUS_CARD }
+        assertTrue(!legacy.isEnabled)
+        assertEquals(if (balanceApplied) 1_001L else null, legacy.balanceCents)
+        assertEquals(if (balanceApplied) -1_001L else null, db.accountDao().findByAccountKey("WECHAT_BALANCE")!!.balanceCents)
+        assertEquals(legacy.id, db.transactionDao().findBetween(0, Long.MAX_VALUE).single().targetAccountId)
+        val restored = repo.exportText(1_700_000_001_000L)
+        if (!balanceApplied) assertEquals(archive, restored)
+        assertTrue(repo.restoreText(restored) is RestoreResult.Restored)
+        assertEquals(restored, repo.exportText(1_700_000_001_000L))
+    }
+
+    @Test fun historicalExpenseAlsoKeepsTheRetiredWalletAccessible() = runBlocking {
+        LegacyAccountFixture.onCreate(db.openHelper.writableDatabase)
+        val accounts = db.accountDao()
+        val legacy = accounts.findByAccountKey("NEU_CAMPUS")!!
+        db.transactionDao().insert(expense(legacy.id).copy(orderId = "ECARD:example", balanceApplied = false))
+        assertEquals(accounts.getAll(), accounts.observeVisibleAccounts().first())
     }
 
     @Test

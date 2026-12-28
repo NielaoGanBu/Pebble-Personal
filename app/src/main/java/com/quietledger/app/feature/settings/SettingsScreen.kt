@@ -42,7 +42,7 @@ object SettingsSpec {
     val CHIP_RADIUS = 5.dp
 }
 /** 设置页可触发动作；UI 只把用户意图翻译为 SAF 请求。 */
-enum class SettingsAction { BACKUP, RESTORE, AUTO_BACKUP, EXPORT_CSV, IMPORT_CSV, ABOUT, OPEN_CAPTURE, OPEN_CAMPUS_LOGIN, OPEN_MERCHANT_MEMORY, RELEASE_NOTES }
+enum class SettingsAction { BACKUP, RESTORE, AUTO_BACKUP, EXPORT_CSV, IMPORT_CSV, ABOUT, OPEN_CAPTURE, OPEN_MERCHANT_MEMORY, RELEASE_NOTES }
 /** 一行设置项：图标 + 标题/11sp 副标题 + 尾部（chip 或 chevron）。 */
 data class SettingsRow(
     val title: String, val subtitle: String, val glyph: GlyphKind, val tint: LedgerTint,
@@ -50,7 +50,7 @@ data class SettingsRow(
 )
 /** 设置页一次性反馈：原型 `.toast` 只承载不需决策的信息。 */
 data class SettingsUiState(
-    val name: String = "Pebble", val subtitle: String = "本地账本 · 校园卡仅连校内 WebVPN",
+    val name: String = "Pebble", val subtitle: String = "本地账本 · 无联网权限",
     val badge: String = "隐私优先", val toast: String? = null,
     val autoBackup: com.quietledger.app.core.work.AutoBackupConfig = com.quietledger.app.core.work.AutoBackupConfig(),
     val autoBackupRunning: Boolean = false,
@@ -75,7 +75,7 @@ class SettingsViewModel(
         .observeCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val accounts: StateFlow<List<AccountEntity>> = db.accountDao()
-        .observeAccounts()
+        .observeVisibleAccounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun backupJson(uri: Uri) = run("备份") { repo.exportTo(uri) }
     fun exportCsv(uri: Uri) = run("导出 CSV") { repo.exportCsvTo(uri) }
@@ -332,9 +332,6 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     /** 打开「采集与权限」二级页。null 时该行不显示（保持既有测试与调用点可用）。 */
     onOpenCapturePermissions: (() -> Unit)? = null,
-    /** 打开「校园卡 WebVPN 登录」二级页。null 时该行不显示。 */
-    onOpenCampusLogin: (() -> Unit)? = null,
-    campusLoginBound: Boolean = false,
     /** 打开「商户记忆」二级页。null 时该行不显示。 */
     onOpenMerchantMemory: (() -> Unit)? = null,
     merchantMemoryCount: Int = 0,
@@ -376,24 +373,11 @@ fun SettingsContent(
                         ),
                     )
                 }
-                if (onOpenCampusLogin != null) {
-                    add(
-                        SettingsRow(
-                            "绑定 / 刷新校园卡登录态",
-                            "WebVPN 同步 · 自动续签可选",
-                            GlyphKind.CAMPUS,
-                            LedgerTint.GREEN,
-                            SettingsAction.OPEN_CAMPUS_LOGIN,
-                            chip = if (campusLoginBound) "已绑定" else "未登录",
-                        ),
-                    )
-                }
             }
             if (captureRows.isNotEmpty()) {
                 SettingsGroup("采集", captureRows) { action ->
                     when (action) {
                         SettingsAction.OPEN_CAPTURE -> onOpenCapturePermissions?.invoke()
-                        SettingsAction.OPEN_CAMPUS_LOGIN -> onOpenCampusLogin?.invoke()
                         else -> Unit
                     }
                 }
@@ -438,7 +422,7 @@ fun SettingsContent(
             }
             SettingsGroup("关于", listOf(
                 SettingsRow("更新说明", "查看历次新增功能、优化和修复", GlyphKind.GIFT, LedgerTint.GREEN, SettingsAction.RELEASE_NOTES),
-                SettingsRow("隐私说明", "账本不出本机 · 校园卡仅连东大 WebVPN", GlyphKind.PRIVACY, LedgerTint.GRAY, SettingsAction.ABOUT, "本地"),
+                SettingsRow("隐私说明", "本地记账 · 无联网权限", GlyphKind.PRIVACY, LedgerTint.GRAY, SettingsAction.ABOUT, "本地"),
             ), handleAction)
             QuietLedgerText("所有数据保存在本机 Room 数据库\nJSON / CSV 备份仅写入你选择的目录",
                 token = TypeTokens.labelSmall, color = colors.labelTertiary, tabular = false,
@@ -503,7 +487,7 @@ private fun PrivacyAboutSheet(onDismiss: () -> Unit) {
             QuietLedgerText(
                 "账本与同步诊断记录保存在本机。同步诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份和导出文件由你选择保存位置，请妥善保管。\n\n" +
                     "授权后，Pebble 从支持的应用通知和页面读取交易信息。同步时可在微信、支付宝和招行自动翻页或打开账单。可在系统设置中关闭通知使用权或无障碍服务。\n\n" +
-                    "校园卡通过东北大学 WebVPN 联网，登录会话加密保存在本机。仅在你开启自动续签时加密保存学号和一卡通查询密码，可在校园卡绑定页清除。不会保存统一身份认证密码。",
+                    "Pebble 没有联网或查看网络状态的权限。支付应用仍可能需要联网。选择云盘作为备份或导出位置时，文件可由对应的存储服务同步。",
                 token = TypeTokens.footnote,
                 color = colors.labelSecondary,
                 tabular = false,
@@ -867,8 +851,8 @@ fun rememberSettingsActions(viewModel: SettingsViewModel, rulesJson: String): (S
             SettingsAction.EXPORT_CSV -> csv.launch(CSV_FILE_NAME)
             SettingsAction.RELEASE_NOTES -> Unit
             SettingsAction.ABOUT -> viewModel.dismissToast()
-            // 「采集与权限」/「校园卡 WebVPN 登录」/「商户分类记忆」/「自动备份」/「增量导入账单」由外部导航或弹层回调接管。
-            SettingsAction.OPEN_CAPTURE, SettingsAction.OPEN_CAMPUS_LOGIN, SettingsAction.OPEN_MERCHANT_MEMORY, SettingsAction.AUTO_BACKUP, SettingsAction.IMPORT_CSV -> Unit
+            // 「采集与权限」/「商户分类记忆」/「自动备份」/「增量导入账单」由外部导航或弹层回调接管。
+            SettingsAction.OPEN_CAPTURE, SettingsAction.OPEN_MERCHANT_MEMORY, SettingsAction.AUTO_BACKUP, SettingsAction.IMPORT_CSV -> Unit
         } }
     }
 }

@@ -31,7 +31,7 @@ object CampusBillParser {
         val amount = CampusAmountParser.parse(triple.amountText) ?: return null
         return CampusBillRecord(
             merchant, occurredAt, amount.cents, amount.isCredit,
-            CampusTransferRules.classifyType(merchant, amount.isCredit),
+            LegacyCampusTransfers.classifyType(merchant, amount.isCredit),
             DedupHash.txHash(occurredAt, amount.cents, merchant),
             CampusTimeParser.parseCreatedAt(triple.timeText)
         )

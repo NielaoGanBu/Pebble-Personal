@@ -11,6 +11,7 @@ import com.quietledger.app.core.engine.ledger.AaRules
 import com.quietledger.app.core.engine.ledger.RefundRules
 import com.quietledger.app.core.engine.payment.CaptureDecision
 import com.quietledger.app.core.engine.payment.PaymentIntent
+import com.quietledger.app.core.engine.payment.PayChannel
 import com.quietledger.app.core.engine.payment.AlipayFunding
 import com.quietledger.app.feature.capture.accessibility.AlipayBillReview
 import com.quietledger.app.core.model.AaReceivable
@@ -224,6 +225,17 @@ object SingleSourceLedger {
         )
         val byOrder = entity.orderId?.takeIf { it.isNotBlank() }?.let { db.transactionDao().findByOrderId(it) }.orEmpty()
         val nearby = (byWindow + byOrder).distinctBy { it.id }
+        if (!explicitWallet && intent.channel == PayChannel.WECHAT) {
+            val request = AccountRefundLedger.Request(account.id, intent.amountCents, intent.capturedAt, intent.title,
+                intent.merchantRaw, entity.dedupHash, intent.captureSource, intent.packageName, reportUnmatched = saveUnmatched)
+            WeChatCmbMatcher.cardRefund(db, nearby, request)?.let { result ->
+                return when (result) {
+                    is AccountRefundLedger.Result.Linked -> db.transactionDao().findById(result.refundTxId)
+                    is AccountRefundLedger.Result.NeedsReview -> db.transactionDao().findById(result.refundTxId)
+                    else -> null
+                }
+            }
+        }
         val bankCards = BankWalletMatcher.cardIds(db)
         if (!explicitWallet && bankCards.isNotEmpty()) {
             val original = BankWalletMatcher.refundOrigin(db, nearby, entity.amountCents, intent.merchantRaw, intent.channel)
@@ -242,7 +254,9 @@ object SingleSourceLedger {
             }
         }
         // 手机银行的原单不能进入钱包退款兜底，否则会把应退到卡的钱加到零钱或余额。
-        val origins = nearby.filterNot { it.accountId in bankCards }.map(::toDomain)
+        val origins = nearby.filterNot {
+            it.accountId in bankCards || it.wechatBillKey != null && it.paymentChannel == PayChannel.WECHAT.name
+        }.map(::toDomain)
         val alreadyRefundedByOrigin = origins.associate { origin ->
             origin.id to db.transactionDao().findRefundsOf(origin.id).sumOf { it.amountCents }
         }

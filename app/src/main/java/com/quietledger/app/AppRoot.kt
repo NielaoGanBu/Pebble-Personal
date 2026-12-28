@@ -52,8 +52,6 @@ import com.quietledger.app.feature.ledger.ledger.LedgerFilter
 import com.quietledger.app.feature.ledger.ledger.LedgerSearchScreen
 import com.quietledger.app.feature.ledger.ledger.LedgerSubTab
 import com.quietledger.app.feature.ledger.ledger.LedgerViewModel
-import com.quietledger.app.feature.capture.ecard.CampusEcardCookieStore
-import com.quietledger.app.feature.capture.ecard.CampusEcardLoginScreen
 import com.quietledger.app.feature.settings.AutoBackupSheet
 import com.quietledger.app.feature.settings.CapturePermissions
 import com.quietledger.app.feature.settings.CapturePermissionsContent
@@ -97,9 +95,8 @@ fun AppRoot(
     val accounts by settingsViewModel.accounts.collectAsState()
     val rulesJson by produceState("") { value = readRulesJson(context) }
     val onSettingsAction = rememberSettingsActions(settingsViewModel, rulesJson)
-    // 二级页面：「采集与权限」、「校园卡 WebVPN 登录」、「商户分类记忆」不是 Tab，返回后回到进来的那个 Tab。
+    // 二级页面返回到进入前的 Tab。
     var showCapturePermissions by rememberSaveable { mutableStateOf(false) }
-    var showCampusLogin by rememberSaveable { mutableStateOf(false) }
     var showMerchantMemory by rememberSaveable { mutableStateOf(false) }
     var showCsvImportSheet by rememberSaveable { mutableStateOf(false) }
     var showAutoBackupSheet by rememberSaveable { mutableStateOf(false) }
@@ -109,28 +106,14 @@ fun AppRoot(
     }
     var ledgerSubTab by rememberSaveable { mutableStateOf(LedgerSubTab.DETAILS) }
     val openCapture: () -> Unit = {
-        showCampusLogin = false
         showMerchantMemory = false
         showCapturePermissions = true
     }
-    val openCampusLogin: () -> Unit = {
-        showCapturePermissions = false
-        showMerchantMemory = false
-        showCampusLogin = true
-    }
     val openMerchantMemory: () -> Unit = {
         showCapturePermissions = false
-        showCampusLogin = false
         showMerchantMemory = true
     }
     var captureWarning by remember { mutableStateOf(captureWarningText(context)) }
-    var campusLoginBound by remember {
-        mutableStateOf(
-            CampusEcardCookieStore.getCookie(context) != null &&
-                !CampusEcardCookieStore.isAuthExpired(context),
-        )
-    }
-    var campusToast by remember { mutableStateOf<String?>(null) }
     var lastHomeBackAtMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(current) {
         if (current != AppTab.HOME.ordinal) {
@@ -138,10 +121,9 @@ fun AppRoot(
         }
     }
     // 系统返回键/手势：二级页 → 非首页主 Tab 回首页 → 首页 2 秒内连按两次退出 App。
-    val noSecondaryOpen = !showCampusLogin && !showCapturePermissions && !showMerchantMemory && !showLedgerSearch
-    BackHandler(enabled = showCampusLogin) { showCampusLogin = false }
-    BackHandler(enabled = showCapturePermissions && !showCampusLogin) { showCapturePermissions = false }
-    BackHandler(enabled = showMerchantMemory && !showCampusLogin && !showCapturePermissions) {
+    val noSecondaryOpen = !showCapturePermissions && !showMerchantMemory && !showLedgerSearch
+    BackHandler(enabled = showCapturePermissions) { showCapturePermissions = false }
+    BackHandler(enabled = showMerchantMemory && !showCapturePermissions) {
         showMerchantMemory = false
     }
     BackHandler(enabled = noSecondaryOpen && current != AppTab.HOME.ordinal) {
@@ -152,7 +134,6 @@ fun AppRoot(
         val nowMs = android.os.SystemClock.elapsedRealtime()
         when (
             val action = resolveRootBackAction(
-                showCampusLogin = showCampusLogin,
                 showCapturePermissions = showCapturePermissions,
                 showMerchantMemory = showMerchantMemory,
                 currentTab = AppTab.entries[current],
@@ -178,12 +159,11 @@ fun AppRoot(
     }
     // 账单页删除/修改流水的结果提示（成功要说清变化，失败要说清为什么）。
     var ledgerHint by remember { mutableStateOf<String?>(null) }
-    // 桌面小组件 / 21:30 / 校园卡通知点击路由：直达目标 Tab 或对应二级页。
+    // 桌面小组件和晚间提醒直达目标 Tab。
     LaunchedEffect(pendingRoute) {
         when (pendingRoute) {
             MainActivity.ROUTE_INBOX -> {
                 showCapturePermissions = false
-                showCampusLogin = false
                 showMerchantMemory = false
                 showLedgerSearch = false
                 current = AppTab.INBOX.ordinal
@@ -191,7 +171,6 @@ fun AppRoot(
             }
             MainActivity.ROUTE_LEDGER -> {
                 showCapturePermissions = false
-                showCampusLogin = false
                 showMerchantMemory = false
                 showLedgerSearch = false
                 ledgerSubTab = LedgerSubTab.DETAILS
@@ -200,7 +179,6 @@ fun AppRoot(
             }
             MainActivity.ROUTE_MANUAL -> {
                 showCapturePermissions = false
-                showCampusLogin = false
                 showMerchantMemory = false
                 showLedgerSearch = false
                 ledgerSubTab = LedgerSubTab.DETAILS
@@ -210,19 +188,12 @@ fun AppRoot(
             }
             MainActivity.ROUTE_HOME -> {
                 showCapturePermissions = false
-                showCampusLogin = false
                 showMerchantMemory = false
                 showLedgerSearch = false
                 current = AppTab.HOME.ordinal
                 onConsumedRoute()
             }
-            MainActivity.ROUTE_CAMPUS_LOGIN -> {
-                showCapturePermissions = false
-                showMerchantMemory = false
-                showLedgerSearch = false
-                showCampusLogin = true
-                onConsumedRoute()
-            }
+            else -> if (pendingRoute != null) onConsumedRoute()
         }
     }
     // 回到前台时刷新账本与权限体检：保证通知/无障碍入账与设置改动立即反映在当前页。
@@ -231,8 +202,6 @@ fun AppRoot(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 captureWarning = captureWarningText(context)
-                campusLoginBound = CampusEcardCookieStore.getCookie(context) != null &&
-                    !CampusEcardCookieStore.isAuthExpired(context)
                 QuietToastController.consumePendingOnResume()
                 settingsViewModel.checkAutoBackupOverdue()
                 if (AppTab.entries[current] == AppTab.INBOX) {
@@ -246,30 +215,17 @@ fun AppRoot(
     Box(Modifier.fillMaxSize()) {
         Scaffold(Modifier.fillMaxSize(), containerColor = colors.bgGrouped,
             bottomBar = {
-                if (!showCampusLogin) {
-                    QuietLedgerTabBar(AppTab.entries[current], inboxState.pendingCount) { tab ->
-                        showCapturePermissions = false
-                        showCampusLogin = false
-                        showMerchantMemory = false
-                        showLedgerSearch = false
-                        ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
-                        current = tab.ordinal
-                    }
+                QuietLedgerTabBar(AppTab.entries[current], inboxState.pendingCount) { tab ->
+                    showCapturePermissions = false
+                    showMerchantMemory = false
+                    showLedgerSearch = false
+                    ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
+                    current = tab.ordinal
                 }
             },
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
-                if (showCampusLogin) {
-                    CampusEcardLoginScreen(
-                        onBack = { showCampusLogin = false },
-                        onCompleted = { msg ->
-                            showCampusLogin = false
-                            campusLoginBound = CampusEcardCookieStore.getCookie(context) != null &&
-                                !CampusEcardCookieStore.isAuthExpired(context)
-                            campusToast = msg
-                        },
-                    )
-                } else if (showCapturePermissions) {
+                if (showCapturePermissions) {
                     CapturePermissionsContent(onBack = {
                         showCapturePermissions = false
                         captureWarning = captureWarningText(context)
@@ -288,7 +244,7 @@ fun AppRoot(
                 } else when (AppTab.entries[current]) {
                     AppTab.HOME -> HomeContent(state, { current = AppTab.INBOX.ordinal },
                         { ledgerSubTab = LedgerSubTab.DETAILS; current = AppTab.LEDGER.ordinal },
-                        { current = AppTab.ME.ordinal }, viewModel::syncCampus,
+                        { current = AppTab.ME.ordinal },
                         themeMode = themeMode, onSelectThemeMode = onSelectThemeMode,
                         onOpenCapturePermissions = openCapture, captureWarning = captureWarning,
                         onOpenLedgerAccount = { accountId ->
@@ -415,8 +371,6 @@ fun AppRoot(
                     AppTab.ME -> {
                         SettingsContent(settingsState.copy(toast = null), onSettingsAction, settingsViewModel::dismissToast,
                             onOpenCapturePermissions = openCapture,
-                            onOpenCampusLogin = openCampusLogin,
-                            campusLoginBound = campusLoginBound,
                             onOpenMerchantMemory = openMerchantMemory,
                             merchantMemoryCount = merchantMemories.size,
                             onOpenCsvImport = { showCsvImportSheet = true },
@@ -460,7 +414,7 @@ fun AppRoot(
         AnimatedVisibility(
             visible = showLedgerSearch &&
                 AppTab.entries[current] == AppTab.LEDGER &&
-                !showCampusLogin && !showCapturePermissions && !showMerchantMemory,
+                !showCapturePermissions && !showMerchantMemory,
             enter = slideInHorizontally(
                 initialOffsetX = { it / 4 },
                 animationSpec = tween(260, easing = FastOutSlowInEasing),
@@ -484,7 +438,7 @@ fun AppRoot(
             inboxViewModel.refresh()
         }
     }
-    // 校园卡同步的一次性提示：即时顶替松墨绿胶囊 HUD，不再系统 Toast 排队。
+    // 钱包同步结果使用应用内提示。
     LaunchedEffect(state.syncHint) {
         state.syncHint?.let {
             QuietToastController.show(it)
@@ -498,37 +452,11 @@ fun AppRoot(
             ledgerHint = null
         }
     }
-    LaunchedEffect(campusToast) {
-        campusToast?.let {
-            QuietToastController.show(it)
-            campusToast = null
-        }
-    }
     LaunchedEffect(settingsState.toast) {
         settingsState.toast?.let {
             QuietToastController.show(it)
             settingsViewModel.dismissToast()
         }
-    }
-    state.campusLoginPrompt?.let { prompt ->
-        AlertDialog(
-            onDismissRequest = viewModel::dismissCampusLoginPrompt,
-            title = { Text("校园卡 WebVPN 登录") },
-            text = { Text(prompt) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.dismissCampusLoginPrompt()
-                    openCampusLogin()
-                }) {
-                    Text("去登录")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissCampusLoginPrompt) {
-                    Text("取消")
-                }
-            },
-        )
     }
     state.wechatBalanceMismatchPrompt?.let { prompt ->
         val observedText = Money.formatYuan(prompt.observedBalanceCents)
@@ -679,7 +607,6 @@ internal fun nextLedgerSubTabForTabSelection(
 ): LedgerSubTab = if (targetTab == AppTab.LEDGER) LedgerSubTab.DETAILS else currentSubTab
 
 internal sealed interface MainBackAction {
-    data object CloseCampusLogin : MainBackAction
     data object CloseCapturePermissions : MainBackAction
     data object CloseMerchantMemory : MainBackAction
     data object BackToHome : MainBackAction
@@ -690,14 +617,12 @@ internal sealed interface MainBackAction {
 internal const val BACK_EXIT_WINDOW_MS: Long = 2_000L
 
 internal fun resolveRootBackAction(
-    showCampusLogin: Boolean,
     showCapturePermissions: Boolean,
     showMerchantMemory: Boolean,
     currentTab: AppTab,
     lastHomeBackAtMs: Long,
     nowMs: Long,
 ): MainBackAction = when {
-    showCampusLogin -> MainBackAction.CloseCampusLogin
     showCapturePermissions -> MainBackAction.CloseCapturePermissions
     showMerchantMemory -> MainBackAction.CloseMerchantMemory
     currentTab != AppTab.HOME -> MainBackAction.BackToHome

@@ -60,6 +60,10 @@ object CrossSourceMerger {
         val incomingTier = incoming.source.tier()
         val candidates = rows.mapNotNull { row ->
             val source = inferSource(accountsById[row.accountId]) ?: return@mapNotNull null
+            // 交易查询的候选已按渠道、商户和账单身份核对，不能再退回同额时间配对。
+            if (incoming.source.role() != CaptureRole.BANK_NOTIFY &&
+                (row.cmbBillKey != null || row.dedupHash.startsWith("cmbq:") || row.paymentChannel.isNotBlank()))
+                return@mapNotNull null
             // 银行卡与支付宝已由专用配对判断，不能再降级成仅凭同额、时间匹配。
             if (incoming.source.role() == CaptureRole.BANK_NOTIFY && source == CaptureSource.ALIPAY_A11Y) return@mapNotNull null
             if (source.tier() == incomingTier) return@mapNotNull null

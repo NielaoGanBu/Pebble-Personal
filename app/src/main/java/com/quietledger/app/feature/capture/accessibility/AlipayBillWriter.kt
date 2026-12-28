@@ -275,7 +275,7 @@ object AlipayBillWriter {
                         (it.merchantRaw.contains('*') || it.merchantRaw.contains('＊'))
                 }
                 val competingCard = !wallet && local != null && nearby.any {
-                    it.accountId != account.id && it.alipayBillKey == null &&
+                    it.accountId != account.id && AlipayCmbCrossMerger.acceptsAlipay(it) && it.alipayBillKey == null &&
                         it.type == direction && AlipayCmbCrossMerger.sameMerchant(it.merchantRaw, row.merchantRaw)
                 }
                 if (local != null && !competingCard) {
@@ -362,7 +362,7 @@ object AlipayBillWriter {
         val target = db.transactionDao()
             .findByAmountWithin(row.amountCents, row.occurredAt - MATCH_WINDOW_MS, row.occurredAt + MATCH_WINDOW_MS)
             .singleOrNull {
-                it.accountId in cmbIds && it.alipayBillKey == null && it.refundOfTxId == null &&
+                it.accountId in cmbIds && AlipayCmbCrossMerger.acceptsAlipay(it) && it.alipayBillKey == null && it.refundOfTxId == null &&
                     it.aaReceivableId == null && it.reviewStatus != ReviewStatus.IGNORED &&
                     ((it.type == TxType.EXPENSE && it.reviewStatus != ReviewStatus.USER_CONFIRMED &&
                         isBalanceRecharge(it.merchantRaw)) ||

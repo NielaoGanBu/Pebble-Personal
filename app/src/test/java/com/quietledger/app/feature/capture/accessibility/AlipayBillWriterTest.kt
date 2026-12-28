@@ -49,6 +49,7 @@ class AlipayBillWriterTest {
         db = Room.inMemoryDatabaseBuilder(appContext, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         kotlinx.coroutines.runBlocking {
             db.accountDao().upsertAccount(

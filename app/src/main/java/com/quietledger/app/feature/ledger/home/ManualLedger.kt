@@ -12,7 +12,7 @@ import com.quietledger.app.core.model.TxType
  * 手动记账的落库入口（首页「＋ 记一笔」）。
  *
  * 修复的是这个空缺：全仓 `TransactionEntity` 的构造点只有采集链路（`SingleSourceLedger` /
- * `CmbCaptureCoordinator` / `UnionPayCaptureCoordinator` / `CampusLedgerWriter` / `DemoReplay`），
+ * `CmbCaptureCoordinator` / `UnionPayCaptureCoordinator` / `DemoReplay`），
  * **没有任何地方能让用户补一笔**。而 HyperOS 上通知监听会反复解绑（见 README「已知边界」），
  * 漏账是常态而不是意外——漏了却补不了，账本就会长期偏离实际。
  *

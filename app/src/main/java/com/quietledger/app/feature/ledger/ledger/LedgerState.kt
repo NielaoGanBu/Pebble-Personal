@@ -702,7 +702,7 @@ object LedgerPresenter {
         // 原型 `sub="储蓄卡 · 尾号 4601"`：卡种固定「储蓄卡」，DB 的 `bankName`（如「招商银行」）只用于账户名，不进副标题。
         AccountType.BANK_CARD -> "储蓄卡" + (account.cardLast4?.let { " · 尾号 $it" } ?: "")
         AccountType.WECHAT_BALANCE -> "含零钱通"; AccountType.ALIPAY_BALANCE -> "含余额宝"
-        AccountType.CAMPUS_CARD -> if (account.updatedAt > 0L || account.balanceCents != null) "校园一卡通" else "等待首次同步"
+        AccountType.CAMPUS_CARD -> "历史账户 · 手动维护"
         AccountType.ALIPAY_HUABEI -> "待还"
     }
 }

@@ -36,7 +36,8 @@ class CampusLedgerWriterTest {
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
-            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK).build()
+            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture).build()
         kotlinx.coroutines.runBlocking {
             db.accountDao().upsertAccount(
                 com.quietledger.app.core.database.entity.AccountEntity(

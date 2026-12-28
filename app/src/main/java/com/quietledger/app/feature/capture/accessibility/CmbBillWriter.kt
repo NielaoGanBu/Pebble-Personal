@@ -1,6 +1,8 @@
 package com.quietledger.app.feature.capture.accessibility
 
 import com.quietledger.app.feature.capture.IngestFailures
+import com.quietledger.app.feature.capture.WeChatCmbMatcher
+import com.quietledger.app.core.engine.cmb.CmbQueryParser.Channel
 import com.quietledger.app.feature.capture.CmbNotificationGuard
 import com.quietledger.app.feature.capture.CmbCaptureCoordinator
 
@@ -87,6 +89,7 @@ object CmbBillWriter {
         val dateUncertain: Boolean = false,
         val bankTime: Long = occurredAt,
         val fromQuery: Boolean = false,
+        val channel: Channel = Channel.UNKNOWN,
     )
 
     suspend fun write(
@@ -134,6 +137,7 @@ object CmbBillWriter {
                 dateUncertain = it.dateUncertain,
                 bankTime = it.bankTime,
                 fromQuery = it.fromQuery,
+                channel = it.channel,
             )
         },
         rulesJson = rulesJson,
@@ -174,6 +178,8 @@ object CmbBillWriter {
     ): Outcome {
         if (rows.isEmpty()) return Outcome()
         val accounts = db.accountDao().getAll().toMutableList()
+        val historicalCard = accounts.firstOrNull { it.accountKey == "NEU_CAMPUS" }
+        val legacyCard = historicalCard?.takeIf { it.isEnabled }
         val enabledBankCards = accounts.filter(BankCardLookup::isEnabledBankCard)
         val touchedCards = mutableSetOf<Long>()
         val cmbBankCardIds: Set<Long> = BankCardLookup.allCmbIds(accounts)
@@ -207,6 +213,9 @@ object CmbBillWriter {
                 ) {
                     val match = target?.takeIf { row.fromQuery && it.accountId == resolved?.id && insertedIds.add(it.id) }
                     val changed = match != null && enrichQueryMatch(db, match, row, rulesJson, previousBankName)
+                    if (match != null && !row.isCredit) {
+                        WeChatCmbMatcher.rememberBank(db, match, row.dedupHash, row.channel)
+                    }
                     if (changed) updated++
                     // 原单保留通知指纹。另存已核对的银行指纹，确保授权时间跨日补到或暂缺时仍指向它。
                     if (near && match != null && match.mergedRolesMask == CaptureRole.BANK_NOTIFY.bit &&
@@ -221,6 +230,7 @@ object CmbBillWriter {
                     decision(if (changed) reason + "_enriched" else reason, target?.id)
                 }
                 val known = dao.findByDedupHash(row.dedupHash)
+                    ?: if (row.fromQuery) dao.findByCmbBill(row.dedupHash) else null
                 if (known != null) {
                     finishDuplicate("known", known)
                     continue
@@ -339,7 +349,13 @@ object CmbBillWriter {
                         abs(other.occurredAt - row.occurredAt) <= MATCH_WINDOW_MS &&
                         extractTransferLast4(other.merchantRaw) != null
                 }
-                val baseType = TransferRules.classifyType(row.merchantRaw, row.isCredit)
+                val wechat = row.fromQuery && row.channel == Channel.WECHAT && !row.isCredit
+                val baseType = when {
+                    wechat && WeChatCmbMatcher.isCampusSale(row.merchantRaw) -> TxType.EXPENSE
+                    !row.isCredit && legacyCard == null && CampusTransferRules.requiresLegacyAccount(row.merchantRaw) ->
+                        TxType.EXPENSE
+                    else -> TransferRules.classifyType(row.merchantRaw, row.isCredit)
+                }
                 val isSelfCardTransfer = parenLast4 != null &&
                     (peer != null || hasSymmetricPartner)
                 val explicitRefund = row.isCredit && AccountRefundRules.isExplicitRefund(row.merchantRaw)
@@ -358,7 +374,7 @@ object CmbBillWriter {
                     !isOtherWalletRecharge &&
                     CampusTransferRules.isRechargeMerchant(row.merchantRaw)
                 ) {
-                    accounts.firstOrNull { it.accountKey == "NEU_CAMPUS" && it.isEnabled }?.id
+                    legacyCard?.id
                 } else {
                     null
                 }
@@ -451,6 +467,7 @@ object CmbBillWriter {
                     row = row,
                     insertedIds = insertedIds,
                     isExternalTransfer = isExternalTransfer,
+                    historicalCardId = historicalCard?.id,
                 )
                 // 推测日期恰好撞上已入账的另一笔时，不能自动改名或更新预算。
                 if (sameAccountDup != null && !row.dateUncertain) {
@@ -491,6 +508,32 @@ object CmbBillWriter {
                     if (markMerchantUpdate(db, sameAccountDup)) updated++
                     merged++
                     continue
+                }
+
+                // 招行后到：在通用跨渠道判断之前核对微信原单，一张银行回执只能认领一次。
+                if (row.fromQuery && !row.isCredit && (row.channel == Channel.WECHAT || row.channel == Channel.TENPAY) &&
+                    (type == TxType.EXPENSE || campusTargetId != null)) {
+                    val review = SyncReviewEntity(row.dedupHash, primaryCard.id, row.amountCents, row.occurredAt,
+                        row.merchantRaw, false, row.excludeFromBudget, 0L, fundingHint = WeChatCmbMatcher.CARD_REVIEW)
+                    val unique = page.none { other ->
+                        other !== row && !other.isCredit && (other.channel == Channel.WECHAT || other.channel == Channel.TENPAY) &&
+                            other.amountCents == row.amountCents && other.occurredAt / 60_000L == row.occurredAt / 60_000L &&
+                            WeChatCmbMatcher.sameShop(row.merchantRaw, other.merchantRaw)
+                    }
+                    val link = WeChatCmbMatcher.incomingCard(db, review, row.channel, unique, campusTargetId)
+                    if (link != null) {
+                        if (link > 0L) {
+                            insertedIds += link
+                            merged++
+                            updated++
+                            decision("wechat_linked", link)
+                        } else {
+                            conflicts++
+                            decision("wechat_review")
+                        }
+                        newHashes += row.dedupHash
+                        continue
+                    }
                 }
 
                 // 同一页有第二条同额明细时，若通知已挂起，不再从交易查询创建第三条。
@@ -556,7 +599,8 @@ object CmbBillWriter {
                     }
                 }
 
-                if (type == TxType.EXPENSE || (type == TxType.TRANSFER && campusTargetId != null)) {
+                if ((row.channel == Channel.UNKNOWN || row.channel == Channel.ALIPAY) &&
+                    (type == TxType.EXPENSE || (type == TxType.TRANSFER && campusTargetId != null))) {
                     val migrated = AlipayCmbCrossMerger.tryMergeCmbIncomingInTx(
                         db = db,
                         cmbAccountId = fromAccount.id,
@@ -645,6 +689,9 @@ object CmbBillWriter {
                 when (val out = ingest(signal)) {
                     is UnifiedLedgerWriter.ItemOutcome.Inserted -> {
                         decision("insert", out.entity.id)
+                        if (row.fromQuery && !row.isCredit) {
+                            WeChatCmbMatcher.rememberBank(db, out.entity, row.dedupHash, row.channel)
+                        }
                         if (explicitRefund) db.transactionDao().updateExcludeFromStats(out.entity.id, true)
                         db.transactionDao().markSync(out.entity.id, if (row.dateUncertain) "DATE" else "NEW")
                         insertedIds += out.entity.id
@@ -942,6 +989,13 @@ object CmbBillWriter {
         return db.transactionDao().findById(existing.id)
     }
 
+    // 旧充值即使停用了账户也不能重扣。其他钱包的转账仅凭同卡、同额、同时间不能抵掉学校消费。
+    private fun matchesSchoolTransfer(existing: TransactionEntity, merchant: String, historicalCardId: Long?): Boolean {
+        if (historicalCardId != null && existing.targetAccountId == historicalCardId) return true
+        val previous = MerchantNormalizer.normalize(existing.merchantRaw)
+        return previous.isNotBlank() && previous == MerchantNormalizer.normalize(merchant)
+    }
+
     private suspend fun findSameAccountNearDuplicate(
         db: AppDatabase,
         cmbAccountId: Long,
@@ -951,11 +1005,15 @@ object CmbBillWriter {
         type: TxType,
         row: NormalizedInputRow,
         insertedIds: Set<Long>,
-        isExternalTransfer: Boolean = false,
+        isExternalTransfer: Boolean,
+        historicalCardId: Long?,
     ): TransactionEntity? {
+        val schoolExpense = type == TxType.EXPENSE && CampusTransferRules.requiresLegacyAccount(row.merchantRaw)
         val nearWindowHit = db.transactionDao()
             .findByAmountWithin(row.amountCents, row.occurredAt - MATCH_WINDOW_MS, row.occurredAt + MATCH_WINDOW_MS)
             .filter {
+                if (schoolExpense && it.type == TxType.TRANSFER &&
+                    !matchesSchoolTransfer(it, row.merchantRaw, historicalCardId)) return@filter false
                 val accountAndTypeMatch = when (type) {
                     TxType.EXPENSE, TxType.INCOME -> {
                         if (row.cardLast4 == null) {
@@ -989,6 +1047,7 @@ object CmbBillWriter {
                 }
                 it.id !in insertedIds &&
                     accountAndTypeMatch &&
+                    (!row.fromQuery || it.cmbBillKey == null || it.cmbBillKey == row.dedupHash) &&
                     it.refundOfTxId == null &&
                     it.reviewStatus != ReviewStatus.IGNORED
             }
@@ -1274,6 +1333,8 @@ object CmbBillWriter {
         db: AppDatabase, review: SyncReviewEntity, includeSameDay: Boolean = true,
     ): List<TransactionEntity> {
         if (CmbNotificationGuard.isNotice(review)) return CmbNotificationGuard.matches(db, review)
+        if (review.fundingHint == WeChatCmbMatcher.CARD_REVIEW) return WeChatCmbMatcher.walletMatches(db, review)
+            .filter { WeChatCmbMatcher.canMove(db, it, manual = true) }
         val zone = LedgerZone.current
         val local = Instant.ofEpochMilli(review.occurredAt).atZone(zone)
         val month = local.toLocalDate().withDayOfMonth(1)
@@ -1285,6 +1346,8 @@ object CmbBillWriter {
         }
         val transfer = peer != null || TransferRules.isTransferMerchant(review.merchantRaw, review.isCredit)
         val credit = review.isCredit
+        val schoolDebit = !credit && peer == null && CampusTransferRules.requiresLegacyAccount(review.merchantRaw)
+        val historicalCardId = if (schoolDebit) db.accountDao().findByAccountKey("NEU_CAMPUS")?.id else null
         val merchant = MerchantNormalizer.normalize(review.merchantRaw)
         return db.transactionDao().findByAmountWithin(review.amountCents, start, end).filter { tx ->
             if (tx.reviewStatus == ReviewStatus.IGNORED) return@filter false
@@ -1293,7 +1356,8 @@ object CmbBillWriter {
                 TxType.TRANSFER -> transfer && if (credit) {
                     tx.targetAccountId == review.accountId && (peer == null || tx.accountId == peer.id)
                 } else {
-                    tx.accountId == review.accountId && (peer == null || tx.targetAccountId == peer.id)
+                    tx.accountId == review.accountId && (peer == null || tx.targetAccountId == peer.id) &&
+                        (!schoolDebit || matchesSchoolTransfer(tx, review.merchantRaw, historicalCardId))
                 }
                 else -> tx.accountId == review.accountId && (tx.type == TxType.INCOME) == credit
             }
@@ -1318,7 +1382,8 @@ object CmbBillWriter {
         UnifiedLedgerWriter.withIngestLock(db) {
             val review = db.transactionDao().review(hash) ?: return@withIngestLock false
             if (review.resolved || CmbNotificationGuard.isNotice(review) ||
-                com.quietledger.app.feature.capture.WalletNotificationGuard.owns(hash)) return@withIngestLock false
+                (com.quietledger.app.feature.capture.WalletNotificationGuard.owns(hash) &&
+                    review.fundingHint != WeChatCmbMatcher.BILL_REVIEW)) return@withIngestLock false
             // 主动忽略没有合并目标，候选账单日后删除也不应重开。
             db.transactionDao().resolveReview(hash, 0L)
             true
@@ -1333,13 +1398,20 @@ object CmbBillWriter {
                 ?: return@withIngestLock false
             val notice = CmbNotificationGuard.isNotice(review)
             val txHash = if (notice) CmbNotificationGuard.transactionHash(review) else hash
-            if (dao.findByDedupHash(txHash) != null) {
+            if (dao.findByDedupHash(txHash) != null || dao.findByCmbBill(txHash) != null) {
                 dao.removeReview(hash)
                 return@withIngestLock true
             }
             if (mergeId != null) {
                 val original = adjacentMatches(db, review).singleOrNull { it.id == mergeId }
                     ?: return@withIngestLock false
+                if (review.fundingHint == WeChatCmbMatcher.CARD_REVIEW) {
+                    val target = if (WeChatCmbMatcher.isCampusSale(review.merchantRaw)) null
+                        else CmbCaptureCoordinator.campusTarget(db, review.merchantRaw)?.id
+                    if (!WeChatCmbMatcher.moveToCard(db, original, review, target, manual = true)) return@withIngestLock false
+                    dao.resolveReview(hash, original.id)
+                    return@withIngestLock true
+                }
                 if (notice) {
                     // 同额通知的合并只确认身份，保留原账单以及已同步的转账、预算和手工分类。
                     dao.resolveReview(hash, original.id)
@@ -1372,8 +1444,12 @@ object CmbBillWriter {
                 if (peer?.id == card.id) return@withIngestLock false
                 val merchant = review.merchantRaw
                 val explicitRefund = !notice && review.isCredit && AccountRefundRules.isExplicitRefund(merchant)
-                val transfer = !notice && !explicitRefund && (peer != null ||
-                    TransferRules.isTransferMerchant(merchant, review.isCredit))
+                val wxReview = review.fundingHint == WeChatCmbMatcher.CARD_REVIEW
+                val untracked = !review.isCredit && peer == null && CampusTransferRules.requiresLegacyAccount(merchant) &&
+                    db.accountDao().findByAccountKey("NEU_CAMPUS")?.isEnabled != true
+                val transfer = !notice && !explicitRefund && !untracked &&
+                    !(wxReview && WeChatCmbMatcher.isCampusSale(merchant)) &&
+                    (peer != null || TransferRules.isTransferMerchant(merchant, review.isCredit))
                 val campus = transfer && !review.isCredit && peer == null &&
                     CampusTransferRules.isRechargeMerchant(merchant) &&
                     listOf("支付宝充值", "余额充值", "零钱充值").none(merchant::contains)
@@ -1431,6 +1507,10 @@ object CmbBillWriter {
                     db.rawCaptureEventDao().confirmNotification(review.occurredAt, "notice=$txHash ",
                         result.entity.id, " confirmed=new")
                 } else {
+                    if (wxReview) {
+                        if (hash.startsWith("cmbq:")) WeChatCmbMatcher.rememberBank(db, result.entity, hash, Channel.WECHAT)
+                        else check(dao.linkPayment(result.entity.id, Channel.WECHAT.name) == 1)
+                    }
                     if (refund) dao.updateExcludeFromStats(result.entity.id, true)
                     dao.markSync(result.entity.id, "NEW")
                 }

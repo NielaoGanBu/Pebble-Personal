@@ -11,32 +11,43 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Wrapper, models, sample data and the approved release artwork are reviewed separately.
+# Wrapper, sample data and the approved release artwork are reviewed separately.
 PINNED = {
-    "01-home.png": "62cb80617e796abf54e7f264a076ccab199e319268ec3ac470f5cef25de188d4",
-    "02-ledger.png": "c222ca801043280de53cc7432294272bf3c220d46cb1bb053e4c9006cd90b864",
+    "01-home.png": "d02cc182cae8cd2a20829d288f3e734d7377a43272f01c098ce586cc81e7315c",
+    "02-ledger.png": "092e4f4472ca40299e78e59c1630ef4409e1d61af64064640751fdeb36c0423a",
     "03-inbox.png": "bc6efd8dfedb58074d33961141dd35184b923f4e68262c3cc1de774a4181631b",
     "04-statistics.png": "c43c3fc6c11f0f33c2a5bcffe886cb28ba108a144a002ec235e15e114f16d0e5",
     "05-merchants.png": "a5c919b31487ff1a18146dab290bff80fb115bee4c8b73522288041c22109b2f",
     "06-savings.png": "c60fcd59a2c5bf8a03f16894455a0a6162542da59241f79d6b75f3ff6ff45280",
     "pebble.svg": "69a957ffe5144e6a62899e51ac1975756918fa56c7b53137afee7da7a008fea5",
     "gradle/wrapper/gradle-wrapper.jar": "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172",
-    "app/src/main/assets/ocr/PP-OCRv6_det_small.onnx": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
-    "app/src/main/assets/ocr/PP-OCRv6_rec_small.onnx": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
     "fixtures/neu_campus/n2.xml": "e0bf1c9e1ce033f32ce9b3b9c9b0ab1bdfc8ac075e5032518d0dc6390b6f5221",
     "fixtures/neu_campus/n3.xml": "774d2a1cfb6b1935b87ca42b0e2c636b74af9e1fc5b0d8260f82e7bc3e1c27e5",
     "fixtures/neu_campus/n4.xml": "68e3b8eca020353fa6575fa1f57e927b5fbcb1d0eea72c2f1d13d0bf87ee238e",
     "fixtures/neu_campus/records.json": "24d1f5ee233fbd16b07e8bf9a60c45af1f3600ba22099ef66301bd69ec0cdf78",
 }
 
+HISTORICAL_ARTWORK = {
+    "01-home.png": "62cb80617e796abf54e7f264a076ccab199e319268ec3ac470f5cef25de188d4",
+    "02-ledger.png": "c222ca801043280de53cc7432294272bf3c220d46cb1bb053e4c9006cd90b864",
+}
+
+# These files can occur in pre-1.2 commits only. Their exact old hashes remain mandatory.
+RETIRED = {
+    "app/src/main/assets/ocr/PP-OCRv6_det_small.onnx": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+    "app/src/main/assets/ocr/PP-OCRv6_rec_small.onnx": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+    "ONNX-Runtime.txt": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+    "licenses/ONNX-Runtime.txt": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+}
+
 SINGLE_FILES = {
     ".gitattributes", ".gitignore", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
     "RELEASE_NOTES.md", "SHA256SUMS.txt", "使用教程.md", "隐私与权限.md",
-    "Apache-2.0.txt", "Gradle-NOTICE.txt", "ONNX-Runtime.txt",
+    "Apache-2.0.txt", "Gradle-NOTICE.txt",
     "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat",
     "gradle/wrapper/gradle-wrapper.properties", "app/build.gradle.kts", "app/src/main/AndroidManifest.xml",
     "app/src/main/assets/rules/categories_v1.json", "design/prototype.html", "design/ui_tokens.json",
-    "tools/check_public.py",
+    "tools/check_public.py", "tools/check_offline_apk.py",
 }
 SOURCE = re.compile(
     r"进度\.md|app/src/(?:main|test)/java/(?:[\w]+/)+[\w]+\.kt"
@@ -83,9 +94,13 @@ def findings(text: str) -> list[str]:
     return result
 
 
-def inspect(path: str, contents: bytes) -> list[str]:
-    if path in PINNED:
-        if hashlib.sha256(contents).hexdigest() != PINNED[path]:
+def inspect(path: str, contents: bytes, *, index: bool) -> list[str]:
+    if index and path in RETIRED:
+        return ["retired OCR asset or notice in current release"]
+    if path in PINNED or path in RETIRED:
+        digest = hashlib.sha256(contents).hexdigest()
+        expected = PINNED.get(path, RETIRED.get(path))
+        if digest != expected and (index or digest != HISTORICAL_ARTWORK.get(path)):
             return ["unreviewed binary, illustration or fixture"]
         if path.endswith((".onnx", ".jar", ".png")):
             return []
@@ -97,7 +112,11 @@ def inspect(path: str, contents: bytes) -> list[str]:
         return ["not UTF-8"]
     if "\0" in text:
         return ["unexpected binary content"]
-    return findings(text)
+    issues = findings(text)
+    if index and (path.startswith("app/src/main/") or path.endswith(".gradle.kts")):
+        if re.search(r"(?i)onnxruntime|webvpn\.neu\.edu\.cn|\.engine\.ocr\b|CampusEcard(?:ApiClient|SyncWorker|LoginScreen)", text):
+            issues.append("retired campus client or OCR dependency")
+    return issues
 
 
 def main() -> int:
@@ -124,7 +143,7 @@ def main() -> int:
             mode, field2, field3 = meta.split()
             obj = field2 if index else field3
             paths.add(path)
-            safe = path if not findings(path) and (path in PINNED or path in SINGLE_FILES or SOURCE.fullmatch(path)) else "[path withheld]"
+            safe = path if not findings(path) and (path in PINNED or path in RETIRED or path in SINGLE_FILES or SOURCE.fullmatch(path)) else "[path withheld]"
             label = f"{ref} {safe}"
             if mode not in (b"100644", b"100755") or (index and field3 != b"0"):
                 complain(label, "unmerged file, symlink or submodule")
@@ -168,7 +187,7 @@ def main() -> int:
                 rb"(?im)^[^\r\n]*(?:JAVA_HOME|ANDROID_HOME|ANDROID_SDK_ROOT)\s*=\s*[\"']?(?:[a-z]:[\\/]|\\\\)", payload
             ):
                 complain(label, "machine-specific JDK or SDK path")
-            for issue in inspect(path, payload):
+            for issue in inspect(path, payload, index=label.startswith("index ")):
                 complain(label, issue)
 
     print(f"{len(current)} staged paths, {len(commits)} commits, {len(seen)} file revisions, {problems} findings")

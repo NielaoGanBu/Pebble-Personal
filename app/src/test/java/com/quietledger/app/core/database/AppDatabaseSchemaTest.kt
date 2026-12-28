@@ -40,7 +40,7 @@ class AppDatabaseSchemaTest {
     @Test
     fun testSchemaVersionAndTablesAndSeedData() {
         val sqlite = db.openHelper.readableDatabase
-        assertEquals(10, sqlite.version)
+        assertEquals(11, sqlite.version)
 
         val tables = mutableSetOf<String>()
         sqlite.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->

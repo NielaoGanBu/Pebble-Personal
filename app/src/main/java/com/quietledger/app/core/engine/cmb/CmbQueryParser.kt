@@ -8,6 +8,24 @@ import java.time.MonthDay
 
 /** 招行公开无障碍节点的文档顺序。金额、日期和余额必须属于同一行，绝不继承相邻日期。 */
 object CmbQueryParser {
+    enum class Channel { UNKNOWN, WECHAT, TENPAY, ALIPAY, OTHER }
+
+    // 只识别开头的支付渠道，不能拿商户名里的“微信”当付款凭证。
+    fun paymentChannel(memo: String): Channel {
+        val prefix = channel.find(memo.trim())?.value ?: return Channel.UNKNOWN
+        val wechat = "微信支付" in prefix
+        val tenpay = "财付通" in prefix
+        val alipay = "支付宝" in prefix
+        val other = listOf("京东", "网银在线", "银联在线支付").any(prefix::contains)
+        return when {
+            (alipay || other) && (wechat || tenpay) -> Channel.OTHER
+            wechat -> Channel.WECHAT
+            tenpay -> Channel.TENPAY
+            alipay -> Channel.ALIPAY
+            other -> Channel.OTHER
+            else -> Channel.UNKNOWN
+        }
+    }
     private val card = Regex("""^招商银行一卡通(?:[(（][^()（）]{1,12}[)）])?[(（](\d{4})[)）](?:，?按钮)?$""")
     private val option = Regex("""卡片尾号\s*(\d{4})(?!\d)""")
     private val amount = Regex("""([+-]?)[￥¥]?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\.(\d{2})""")
@@ -32,7 +50,8 @@ object CmbQueryParser {
     }
     data class Query(val card: String, val rows: List<Row>, val incomplete: Int)
     data class Evidence(val key: Key, val time: LocalTime, val merchant: String,
-        val authorized: LocalDateTime? = null, val refund: Boolean = false, val peer: String = "")
+        val authorized: LocalDateTime? = null, val refund: Boolean = false, val peer: String = "",
+        val channel: Channel = Channel.UNKNOWN)
 
     private fun isOverseasPurchase(kind: String) = ("境外" in kind || "跨境" in kind) &&
         ("消费" in kind || "支付" in kind) && "手续费" !in kind && "退款" !in kind && "撤销" !in kind
@@ -78,7 +97,7 @@ object CmbQueryParser {
         return getOrNull(index + 1)?.trim()?.takeUnless { it in detailFields }.orEmpty()
     }
 
-    private fun merchant(text: String): String {
+    internal fun merchant(text: String): String {
         val clean = text.trim().replaceFirst(channel, "").trim()
         return clean.takeUnless { it in setOf("消费", "支付", "转账", "无", "--", "无备注", "暂无", "退款") ||
             it.matches(Regex("""[\d* ]{12,}""")) }.orEmpty()
@@ -98,7 +117,7 @@ object CmbQueryParser {
         val memo = labels.field("备注").ifBlank { labels.field("交易备注") }.ifBlank { labels.field("对方户名") }
         val peer = if (row.transfer) merchant(labels.field("对方户名").ifBlank { labels.field("交易对方") }) else ""
         val auth = if (row.overseasPurchase) authorization(labels.field("授权时间"), time) else null
-        return Evidence(row.key, time.toLocalTime(), merchant(memo), auth, row.refund, peer)
+        return Evidence(row.key, time.toLocalTime(), merchant(memo), auth, row.refund, peer, paymentChannel(memo))
     }
 
     private fun parseTime(text: String, latest: LocalDate): LocalDateTime? {
@@ -138,8 +157,9 @@ object CmbQueryParser {
             val auth = if (signed < 0 && isOverseasPurchase(kind))
                 authorization(block.field("授权时间"), stamp.withSecond(59)) else null
             val peer = block.field(if (signed > 0) "付款方" else "收款方")
-            Evidence(Key(card, stamp.toLocalDate(), signed), stamp.toLocalTime(), merchant(block.field("交易备注")),
-                auth, "退款" in kind || block[i] == "退款金额", peer)
+            val memo = block.field("交易备注")
+            Evidence(Key(card, stamp.toLocalDate(), signed), stamp.toLocalTime(), merchant(memo),
+                auth, "退款" in kind || block[i] == "退款金额", peer, paymentChannel(memo))
         }
     }
 }

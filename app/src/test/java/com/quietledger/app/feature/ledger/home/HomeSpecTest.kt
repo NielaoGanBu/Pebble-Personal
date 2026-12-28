@@ -185,7 +185,7 @@ class HomeSpecTest {
             WalletCardModel(1L, "招商银行卡", 326850L, "BANK_CARD", "储蓄卡 · 尾号 4601", false),
             WalletCardModel(2L, "微信零钱", 43218L, "WECHAT_BALANCE", "含零钱通", false),
             WalletCardModel(3L, "支付宝余额", 118000L, "ALIPAY_BALANCE", "含余额宝", false),
-            WalletCardModel(4L, "校园卡", 9655L, "CAMPUS_CARD", "上次同步 09:12", true),
+            WalletCardModel(4L, "校园卡", 9655L, "CAMPUS_CARD", "历史账户 · 手动维护", true),
         ),
         todayRows = listOf(
             TodayRowModel(1L, "食堂", "餐饮 · 校园卡", 1800L, TxType.EXPENSE, "dining", false),
@@ -197,7 +197,7 @@ class HomeSpecTest {
     @Test
     fun testHomeContentRendersWithoutNestedScrollCrash() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { QuietLedgerTheme { HomeContent(renderState(), {}, {}, {}, {}) } }
+        activity.setContent { QuietLedgerTheme { HomeContent(renderState(), {}, {}, {}) } }
         shadowOf(Looper.getMainLooper()).idle()
         val decor = activity.window.decorView
         decor.measure(
@@ -432,6 +432,36 @@ class HomeSpecTest {
         assertEquals("共 2 张 · 储蓄卡", HomePresenter.bankSummarySubtitle(emptyList(), 2))
     }
 
+    @Test fun historicalWalletRendersWithNoSyncButtonAndOtherButtonsStillWork() {
+        val bank = accounts.first().copy(bankName = "招商银行", cardLast4 = "1234", accountKey = "CMB_1234")
+        val input = listOf(bank) + accounts.drop(1)
+        val state = HomePresenter.present(input, emptyMap(), emptyList(), null, now, zone)
+        val clicks = mutableListOf<Long>()
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent {
+            QuietLedgerTheme {
+                WalletGrid(state.wallets, onWalletClick = {}, onSyncWallet = { clicks += it.accountId })
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        val decor = activity.window.decorView
+        val nodes = mutableListOf<SemanticsNode>()
+        fun visit(node: SemanticsNode) {
+            nodes += node
+            node.children.forEach(::visit)
+        }
+        visit(decor.allViews.filterIsInstance<ViewRootForTest>().first().semanticsOwner.rootSemanticsNode)
+        assertTrue(nodes.any { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "历史账户 · 手动维护" }
+        })
+        val buttons = nodes.filter {
+            "同步" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }
+        assertEquals(3, buttons.size)
+        buttons.forEach { it.config[SemanticsActions.OnClick].action!!.invoke() }
+        assertEquals(listOf(1L, 2L, 3L), clicks.sorted())
+    }
+
     @Test
     fun testPresenterKeepsFourEnabledAssetWallets() {
         val state = HomePresenter.present(accounts, mapOf("dining" to "餐饮"), emptyList(), null, now, zone)
@@ -439,7 +469,9 @@ class HomeSpecTest {
         assertEquals(1, state.wallets.count { it.isSavingsFund })
         assertEquals("净资产 = 资产 − 负债（不含已关闭账户及存款基金）", 326850L + 43218L + 118000L + 9655L - 5000L, state.netWorthCents)
         assertEquals("已连钱包数（不含存款基金）", 4, state.connectedWallets)
-        assertEquals("校园卡需内嵌同步", 1, state.wallets.count { it.isCampus })
+        val legacy = state.wallets.single { it.isCampus }
+        assertEquals("历史账户 · 手动维护", legacy.subtitle)
+        assertEquals(null, legacy.syncTarget)
         assertEquals("副标题取令牌示例", "储蓄卡 · 尾号 4601", HomePresenter.subtitleOf(
             accounts.first().copy(bankName = "储蓄卡", cardLast4 = "4601")
         ))
@@ -505,12 +537,9 @@ class HomeSpecTest {
             listOf("WECHAT_BALANCE"),
             seeds.filter { it.isEnabled }.map { it.accountKey },
         )
-        assertTrue(
-            "支付宝、校园卡与花呗默认关闭",
-            seeds.filter {
-                it.accountKey in setOf("ALIPAY_BALANCE", "NEU_CAMPUS", "ALIPAY_HUABEI")
-            }.all { !it.isEnabled },
-        )
+        assertTrue("新账本不预置旧版校园卡", seeds.none { it.type == AccountType.CAMPUS_CARD })
+        assertEquals(setOf("ALIPAY_BALANCE", "ALIPAY_HUABEI"),
+            seeds.filterNot { it.isEnabled }.map { it.accountKey }.toSet())
 
         val wechatOnly = listOf(account(2L, AccountType.WECHAT_BALANCE, 43218L))
         val emptyBankState = HomePresenter.present(wechatOnly, emptyMap(), emptyList(), null, now, zone)

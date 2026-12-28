@@ -9,8 +9,6 @@ import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.core.database.BankCardLookup
 import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.model.AccountType
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator
-import com.quietledger.app.feature.capture.ecard.CampusEcardSyncCoordinator.SyncOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -19,15 +17,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-/** 首页四个钱包对应的自动巡检入口。 */
+/** 主动同步只运行已启用的微信、支付宝与招行。 */
 enum class WalletSyncTarget(val label: String) {
     BANK_CARD("招商银行"),
     WECHAT("微信"),
     ALIPAY("支付宝"),
-    CAMPUS("校园卡"),
 }
 
-/** 校园卡在后台执行，需手动验证的招行放最后。 */
+/** 需要手动验证的招行放在最后。 */
 object WalletSyncCoordinator {
 
     const val SINGLE_STEP_TIMEOUT_MS = 22_000L
@@ -39,7 +36,7 @@ object WalletSyncCoordinator {
 
     const val NO_TARGETS = "当前没有开启可同步的钱包"
     val ONE_TAP_TARGETS = listOf(
-        WalletSyncTarget.CAMPUS, WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, WalletSyncTarget.BANK_CARD,
+        WalletSyncTarget.WECHAT, WalletSyncTarget.ALIPAY, WalletSyncTarget.BANK_CARD,
     )
 
     fun enabledTargets(accounts: List<AccountEntity>): List<WalletSyncTarget> =
@@ -47,7 +44,6 @@ object WalletSyncCoordinator {
             accounts.any { account ->
                 account.isEnabled && when (target) {
                     WalletSyncTarget.BANK_CARD -> BankCardLookup.isCmbBankCard(account)
-                    WalletSyncTarget.CAMPUS -> account.type == AccountType.CAMPUS_CARD
                     WalletSyncTarget.WECHAT -> account.type == AccountType.WECHAT_BALANCE
                     WalletSyncTarget.ALIPAY -> account.type == AccountType.ALIPAY_BALANCE
                 }
@@ -68,7 +64,6 @@ object WalletSyncCoordinator {
         val summary: String,
         val abortedByUserLeave: Boolean = false,
         val observedBalanceCents: Long? = null,
-        val needsCampusLogin: Boolean = false,
     )
 
     suspend fun syncAllSequential(
@@ -113,7 +108,6 @@ object WalletSyncCoordinator {
         trace.event("start", "target" to target.name, "timeoutMs" to timeoutMs, "deep" to deepSync)
         try {
             val result = when (target) {
-                WalletSyncTarget.CAMPUS -> campusResult(CampusEcardSyncCoordinator.syncWithContext(context, db))
                 WalletSyncTarget.WECHAT -> runWeChat(context, timeoutMs, deepSync)
                 WalletSyncTarget.ALIPAY -> if (db.accountDao().getEnabled().any { it.type == AccountType.ALIPAY_BALANCE }) {
                     runAlipay(context, timeoutMs, deepSync)
@@ -123,27 +117,11 @@ object WalletSyncCoordinator {
                 } else StepResult(target, false, summary = "未开启招商银行卡")
             }
             trace.event("end", "started" to result.started, "inserted" to result.inserted,
-                "userLeft" to result.abortedByUserLeave, "loginRequired" to result.needsCampusLogin)
+                "userLeft" to result.abortedByUserLeave)
             return result
         } catch (error: Throwable) {
             trace.event("failure", "exception" to error.javaClass.name)
             throw error
-        }
-    }
-
-    internal fun campusResult(outcome: SyncOutcome): StepResult {
-        val target = WalletSyncTarget.CAMPUS
-        return when (outcome) {
-            is SyncOutcome.Success -> StepResult(target, true, inserted = outcome.inserted,
-                summary = "校园卡：新增 ${outcome.inserted} 笔" +
-                    (if (outcome.failed > 0) "，${outcome.failed} 笔入账失败" else "") +
-                    (if (outcome.sessionSaveFailed) "，新会话未能安全保存，请重新绑定" else ""))
-            SyncOutcome.Disabled -> StepResult(target, false, summary = "校园卡已停用，已跳过同步")
-            SyncOutcome.NoCookie -> StepResult(target, false, summary = "校园卡：尚未绑定，请登录 WebVPN", needsCampusLogin = true)
-            SyncOutcome.AuthExpired -> StepResult(target, false, summary = "校园卡：登录已过期，请重新登录 WebVPN", needsCampusLogin = true)
-            is SyncOutcome.InvalidCredentials -> StepResult(target, false,
-                summary = "校园卡：登录失败，请检查账号和密码", needsCampusLogin = true)
-            is SyncOutcome.NetworkError -> StepResult(target, false, summary = "校园卡：网络请求失败，请检查网络后重试")
         }
     }
 

@@ -31,6 +31,9 @@ object AlipayCmbCrossMerger {
             card.name.contains(funding.bank) || (funding.bank == "招商银行" && BankCardLookup.isCmbBankCard(card))
     }
 
+    fun acceptsAlipay(tx: TransactionEntity) = tx.wechatBillKey == null &&
+        (tx.paymentChannel.isEmpty() || tx.paymentChannel == "UNKNOWN" || tx.paymentChannel == "ALIPAY")
+
     internal fun sameMerchant(first: String, second: String): Boolean {
         fun clean(name: String) = MerchantNormalizer.normalize(name.trim()
             .removePrefix("支付宝").removePrefix("支付寶").trimStart('-', '－', ' ', '：'))
@@ -168,7 +171,7 @@ object AlipayCmbCrossMerger {
         val candidates = db.transactionDao()
             .findByAmountWithin(amountCents, occurredAt - WINDOW_MS, occurredAt + WINDOW_MS)
             .filter { tx ->
-                cards.any { it.id == tx.accountId } && tx.alipayBillKey == null &&
+                cards.any { it.id == tx.accountId } && acceptsAlipay(tx) && tx.alipayBillKey == null &&
                     tx.refundOfTxId == null && tx.reviewStatus != ReviewStatus.IGNORED &&
                     (tx.type == TxType.EXPENSE || (tx.type == TxType.TRANSFER && tx.targetAccountId != alipayId)) &&
                     compatible(tx.merchantRaw, incomingMerchant, targetedCard)

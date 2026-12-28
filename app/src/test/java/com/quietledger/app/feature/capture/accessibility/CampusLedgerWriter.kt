@@ -6,10 +6,9 @@ import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.BankCardLookup
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.campus.CampusBillRecord
-import com.quietledger.app.core.engine.campus.CampusTransferRules
+import com.quietledger.app.core.engine.campus.LegacyCampusTransfers
 import com.quietledger.app.core.engine.classify.MerchantNormalizer
 import com.quietledger.app.core.engine.fusion.CaptureRole
-import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
@@ -18,7 +17,7 @@ import com.quietledger.app.feature.capture.CaptureSignal
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
 
 /**
- * RPA 抓取结果落库：
+ * 仅在单元测试中复现旧账本的入库规则，用于核对历史转账和备份。
  * - 消费（`-`）：`accountId = 校园卡`，扣减校园卡余额；
  * - 充值（`+` 且命中充值关键词 → TRANSFER）：在 ±5 分钟内查找 `CMB_4601` / `ALIPAY_BALANCE` 的唯一出账流水：
  *   - 若原出账流水已配对（`TRANSFER -> campus.id`），写去重留痕后直接跳过，绝不再加第二次余额；
@@ -101,7 +100,7 @@ object CampusLedgerWriter {
                     val traced = traceIfAbsent(
                         eventKind = EVENT_CAMPUS_RECHARGE_LINKED,
                         source = CaptureSource.NEU_CAMPUS_A11Y,
-                        packageName = PackageWhitelist.NEU_CAMPUS,
+                        packageName = "legacy.fixture",
                         amountCents = record.amountCents,
                         occurredAt = record.occurredAt,
                         sanitized = record.dedupHash,
@@ -145,7 +144,7 @@ object CampusLedgerWriter {
 
                 val signal = CaptureSignal(
                     source = CaptureSource.NEU_CAMPUS_A11Y,
-                    packageName = PackageWhitelist.NEU_CAMPUS,
+                    packageName = "legacy.fixture",
                     type = record.type,
                     amountCents = record.amountCents,
                     accountId = campus.id,
@@ -175,7 +174,7 @@ object CampusLedgerWriter {
         record: CampusBillRecord,
     ): TransactionEntity? {
         if (sourceAccountIds.isEmpty()) return null
-        val window = CampusTransferRules.RECHARGE_WINDOW_MS
+        val window = LegacyCampusTransfers.RECHARGE_WINDOW_MS
         val stored = db.transactionDao()
             .findByAmountWithin(record.amountCents, record.occurredAt - window, record.occurredAt + window)
             .filter {
@@ -185,11 +184,11 @@ object CampusLedgerWriter {
                     (it.type == TxType.EXPENSE || (it.type == TxType.TRANSFER && it.targetAccountId == campusId))
             }
         val byId = stored.associateBy { it.id }
-        val match = CampusTransferRules.matchRechargeCounterparts(
+        val match = LegacyCampusTransfers.matchRechargeCounterparts(
             SELF_ID,
             record.occurredAt,
             record.amountCents,
-            byId.values.map { CampusTransferRules.DebitCandidate(it.id, it.occurredAt, it.amountCents) },
+            byId.values.map { LegacyCampusTransfers.DebitCandidate(it.id, it.occurredAt, it.amountCents) },
             windowMs = window,
         ).singleOrNull() ?: return null
         return byId[match.debitTxId]

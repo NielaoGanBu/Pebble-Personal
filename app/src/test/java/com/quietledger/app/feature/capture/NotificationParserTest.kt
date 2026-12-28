@@ -65,22 +65,22 @@ class NotificationParserTest {
             "cn.com.spdb.mobilebank.per", "com.cebbank.mobile.cemb", "com.cib.cibmb",
             "cn.com.cmbc.newmbank", "com.cgbchina.xpt",
             "com.taobao.taobao", "com.jingdong.app.mall", "com.tencent.mm",
-            "com.eg.android.AlipayGphone", "com.sunyt.testdemo",
+            "com.eg.android.AlipayGphone",
             // 12-09 用户确认加入京东金融（只读退款 / 支付待确认两类推送）。
             "com.jd.jrapp"), PackageWhitelist.ALL)
     }
 
-    /** 白名单外一律 null；未列入本阶段的渠道（微信/支付宝/校园）也不产事件。 */
+    /** 白名单外一律忽略，包含已移除的旧来源。 */
     @Test fun testNonWhitelistedPackagesProduceNothing() {
         assertFalse(PackageWhitelist.isAllowed("")); assertFalse(PackageWhitelist.isAllowed(null))
-        for (pkg in listOf("com.android.mms", "com.tencent.mobileqq", "com.example.fake", "cmb.pb.fake", "com.unionpay")) {
+        for (pkg in listOf("com.android.mms", "com.tencent.mobileqq", "com.example.fake", "cmb.pb.fake", "com.unionpay", "com.sunyt.testdemo")) {
             assertFalse(pkg, PackageWhitelist.isAllowed(pkg))
             assertNull(pkg, PackageWhitelist.ecommerceSourceOf(pkg))
             assertNull(pkg, NotificationRouter.route(payload(pkg, text = CMB_TEXT)))
             assertTrue(pkg, CmbParser.parse(payload(pkg, text = CMB_TEXT)).isEmpty())
             assertNull(pkg, EcommerceParser.parse(payload(pkg, text = "恭喜您完成支付")))
         }
-        for (pkg in listOf(PackageWhitelist.WECHAT, PackageWhitelist.ALIPAY, PackageWhitelist.NEU_CAMPUS)) {
+        for (pkg in listOf(PackageWhitelist.WECHAT, PackageWhitelist.ALIPAY)) {
             assertNull(pkg, NotificationRouter.route(payload(pkg, text = "支付成功 ¥12.00")))
         }
     }

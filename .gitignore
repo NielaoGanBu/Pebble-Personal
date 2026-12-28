@@ -17,7 +17,6 @@
 !/06-savings.png
 !/Apache-2.0.txt
 !/Gradle-NOTICE.txt
-!/ONNX-Runtime.txt
 !/RELEASE_NOTES.md
 !/SHA256SUMS.txt
 !/pebble.svg
@@ -40,14 +39,13 @@
 !/app/src/main/res/**/*.xml
 !/app/src/debug/res/**/*.xml
 !/app/src/main/assets/rules/categories_v1.json
-!/app/src/main/assets/ocr/PP-OCRv6_det_small.onnx
-!/app/src/main/assets/ocr/PP-OCRv6_rec_small.onnx
 !/app/src/test/java/**/*.kt
 !/design/ui_tokens.json
 !/design/prototype.html
 !/fixtures/neu_campus/n[234].xml
 !/fixtures/neu_campus/records.json
 !/tools/check_public.py
+!/tools/check_offline_apk.py
 !/.github/ISSUE_TEMPLATE/*.md
 
 # Never recurse into local state, even if it looks like a source tree.

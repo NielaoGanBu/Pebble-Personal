@@ -64,6 +64,7 @@ class CmbAlipayCampusChainTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
             .allowMainThreadQueries()
             .addCallback(AppDatabase.SEED_CALLBACK)
+            .addCallback(com.quietledger.app.core.database.LegacyAccountFixture)
             .build()
         rulesJson = ctx.assets.open(QuietLedgerApp.RULES_ASSET).bufferedReader().use { it.readText() }
         runBlocking {
@@ -86,6 +87,130 @@ class CmbAlipayCampusChainTest {
     @After
     fun tearDown() {
         db.close()
+    }
+
+    @Test fun schoolDebitAndWalletTopUpInSameMinuteAreSeparate() = runBlocking {
+        verifySeparateTopUp(manual = false)
+    }
+
+    @Test fun unrelatedTopUpIsNotOfferedAsSchoolDebitInInbox() = runBlocking {
+        verifySeparateTopUp(manual = true)
+    }
+
+    private suspend fun verifySeparateTopUp(manual: Boolean) {
+        val accounts = db.accountDao()
+        val dao = db.transactionDao()
+        accounts.deleteById(accounts.findByAccountKey("NEU_CAMPUS")!!.id)
+        val card = accounts.findByAccountKey("CMB_4601")!!
+        val wallet = accounts.findByAccountKey("WECHAT_BALANCE")!!
+        val at = ts(2026, 11, 30, 9, 5)
+        // 已向零钱转入 11.88 元。15 秒后另一笔同额的学校扣款应单独记支出。
+        val transfer = TransactionEntity(
+            type = TxType.TRANSFER, accountId = card.id, targetAccountId = wallet.id,
+            merchantRaw = "微信零钱充值", merchantNormalized = "微信零钱充值", categoryId = "social_transfer",
+            amountCents = 1_188L, effectiveAmountCents = 0L, reviewStatus = ReviewStatus.USER_CONFIRMED,
+            dedupHash = "existing-topup", occurredAt = at, createdAt = at,
+        )
+        val original = dao.insert(transfer)
+        accounts.updateBalance(card.id, 8_812L, at)
+        accounts.updateBalance(wallet.id, 6_188L, at)
+        val school = scan(at + 15_000, "东北大学_充值_一卡通充值", "cmbq:independent-school", 1_188)
+            .copy(fromQuery = true, bankTime = at + 15_000)
+        if (manual) {
+            val review = SyncReviewEntity(school.dedupHash, card.id, school.amountCents, school.occurredAt,
+                school.merchantRaw, false, false, 0L)
+            dao.addReview(review)
+            assertTrue(CmbBillWriter.adjacentMatches(db, review).isEmpty())
+            assertFalse(CmbBillWriter.resolveDuplicate(db, review.dedupHash, original, rulesJson))
+            assertTrue(CmbBillWriter.resolveDuplicate(db, review.dedupHash, null, rulesJson))
+        }
+        repeat(2) { CmbBillWriter.writeBankRows(db, listOf(school), rulesJson, at + 60_000) }
+        assertEquals(2, dao.count())
+        val expense = dao.findBetween(0, Long.MAX_VALUE).single { it.type == TxType.EXPENSE }
+        assertEquals(1_188L, expense.effectiveAmountCents)
+        assertEquals(card.id, expense.accountId)
+        assertEquals(transfer.copy(id = original), dao.findById(original))
+        assertEquals(7_624L, accounts.findById(card.id)!!.balanceCents)
+        assertEquals(6_188L, accounts.findById(wallet.id)!!.balanceCents)
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun rescanningAnOldRechargeAfterDisablingTheAccountCannotDebitTheCardAgain() = runBlocking {
+        val accounts = db.accountDao()
+        val card = accounts.findByAccountKey("CMB_4601")!!
+        val legacy = accounts.findByAccountKey("NEU_CAMPUS")!!
+        val at = ts(2026, 11, 30, 9, 10)
+        accounts.updateBalance(card.id, 10_000L, at - 60_000)
+        accounts.updateBalance(legacy.id, 700L, at - 60_000)
+        val old = scan(at, "东北大学_充值_一卡通充值", "historical-transfer", 1_188)
+        CmbBillWriter.writeBankRows(db, listOf(old), rulesJson, at + 60_000)
+        val before = db.transactionDao().findBetween(0, Long.MAX_VALUE).single()
+        assertEquals(TxType.TRANSFER, before.type)
+        accounts.setEnabled(legacy.id, false)
+        val again = old.copy(dedupHash = "cmbq:historical-transfer", fromQuery = true, bankTime = at)
+        repeat(2) { CmbBillWriter.writeBankRows(db, listOf(again), rulesJson, at + 90_000) }
+        val after = db.transactionDao().findBetween(0, Long.MAX_VALUE).single()
+        assertEquals(before.id, after.id)
+        assertEquals(TxType.TRANSFER, after.type)
+        assertEquals(legacy.id, after.targetAccountId)
+        assertEquals(0L, after.effectiveAmountCents)
+        assertEquals(8_812L, accounts.findById(card.id)!!.balanceCents)
+        assertEquals(1_888L, accounts.findById(legacy.id)!!.balanceCents)
+        assertTrue(db.transactionDao().reviews().isEmpty())
+    }
+
+    @Test fun noLegacyAccountBankSchoolDebitIsSpendingEvenAfterAlipaySync() = runBlocking {
+        val accounts = db.accountDao()
+        accounts.deleteById(accounts.findByAccountKey("NEU_CAMPUS")!!.id)
+        val card = accounts.findByAccountKey("CMB_4601")!!
+        val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!
+        val at = ts(2026, 11, 30, 10, 0)
+        accounts.updateBalance(card.id, 10_000L, at - 60_000)
+        accounts.updateBalance(wallet.id, 5_000L, at - 60_000)
+        val merchant = "东北大学_充值_一卡通充值"
+        val bank = scan(at, merchant, "school-bank", 1_200L)
+        val bill = AlipayBillPageParser.Row(
+            merchantRaw = merchant, amountCents = 1_200L, isCredit = false, payStatus = "交易成功",
+            methodHint = "招商银行储蓄卡(4601)", categoryHint = "", occurredAt = at + 20_000L,
+            dedupHash = DedupHash.txHashWithSeq(at + 20_000L, 1_200L, merchant, 0),
+        )
+        repeat(3) {
+            CmbBillWriter.writeBankRows(db, listOf(bank), rulesJson, at + 60_000)
+            AlipayBillWriter.write(db, listOf(bill), rulesJson, at + 60_000)
+        }
+        val tx = db.transactionDao().findBetween(0L, Long.MAX_VALUE).single()
+        assertEquals(card.id, tx.accountId)
+        assertEquals(TxType.EXPENSE, tx.type)
+        assertEquals(1_200L, tx.effectiveAmountCents)
+        assertNull(tx.targetAccountId)
+        assertEquals(8_800L, accounts.findById(card.id)!!.balanceCents)
+        assertEquals(5_000L, accounts.findById(wallet.id)!!.balanceCents)
+        assertTrue(db.transactionDao().reviews().isEmpty())
+        assertEquals(4, accounts.count())
+        assertNull(accounts.findByAccountKey("NEU_CAMPUS"))
+    }
+
+    @Test fun alipayBalancePaymentCannotCreditAnInactiveSchoolWallet() = runBlocking {
+        val accounts = db.accountDao()
+        val legacy = accounts.findByAccountKey("NEU_CAMPUS")!!
+        val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!
+        val at = ts(2026, 11, 30, 11, 0)
+        accounts.updateBalance(wallet.id, 5_000L, at - 60_000)
+        accounts.updateBalance(legacy.id, 700L, at - 60_000)
+        accounts.setEnabled(legacy.id, false)
+        val bill = AlipayBillPageParser.Row(
+            merchantRaw = "校园卡充值", amountCents = 1_200L, isCredit = false, payStatus = "交易成功",
+            methodHint = "余额", categoryHint = "", occurredAt = at,
+            dedupHash = DedupHash.txHashWithSeq(at, 1_200L, "校园卡充值", 0),
+        )
+        repeat(2) { AlipayBillWriter.write(db, listOf(bill), rulesJson, at + 60_000) }
+        val tx = db.transactionDao().findBetween(0L, Long.MAX_VALUE).single()
+        assertEquals(wallet.id, tx.accountId)
+        assertEquals(TxType.EXPENSE, tx.type)
+        assertNull(tx.targetAccountId)
+        assertEquals(1_200L, tx.effectiveAmountCents)
+        assertEquals(3_800L, accounts.findById(wallet.id)!!.balanceCents)
+        assertEquals(700L, accounts.findById(legacy.id)!!.balanceCents)
     }
 
     @Test

@@ -8,11 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.quietledger.app.QuietLedgerApp
 import com.quietledger.app.core.database.AppDatabase
-import com.quietledger.app.core.engine.campus.CampusBillRecord
 import com.quietledger.app.core.engine.notify.PackageWhitelist
-import com.quietledger.app.core.engine.rpa.RpaConfig
-import com.quietledger.app.core.engine.rpa.RpaReason
-import com.quietledger.app.core.model.RpaState
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import org.junit.Assert.assertEquals
@@ -27,11 +23,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * 精简后的双无障碍服务回归测试：
- * 1. 服务 A（[SelectToSpeakService]）生命周期、非白名单包过滤、`preparePatrol` 与 `onUnbind`；
- * 2. 服务 B 纯 Kotlin 协调器（[CampusRpaCoordinator]）脱离真机的状态流转与护栏 2 测试。
- */
+/** 账单服务的生命周期、白名单、主动巡检与日常采集边界。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BillAccessibilityServicesTest {
@@ -55,109 +47,6 @@ class BillAccessibilityServicesTest {
         assertNull(SelectToSpeakService.billCurrent)
         assertNull(service.onPatrolFinished)
         controller.destroy()
-    }
-
-    @Test
-    fun testCampusRpaCoordinatorDrivesStateAndAbortsOnBackWithoutDevice() {
-        var finished: CampusRpaCoordinator.PatrolResult? = null
-        var launched = false
-        var activeRootPkg: String? = "com.quietledger.app"
-        val coordinator = CampusRpaCoordinator(object : CampusRpaCoordinator.Host {
-            override fun nowElapsedMs(): Long = 1_000L
-            override fun schedule(delayMs: Long, block: () -> Unit) = Unit
-            override fun cancelScheduled() = Unit
-            override fun launchTarget(): Boolean {
-                launched = true
-                return true
-            }
-            override fun readActiveRootPackage(): String? = activeRootPkg
-            override fun readActiveTexts(): List<String> = emptyList()
-            override fun tryClick(texts: List<String>): Boolean = false
-            override fun scrollDown(fraction: Float) = Unit
-            override fun performBack() = Unit
-            override fun notifyUser(message: String) = Unit
-            override fun flushRecords(
-                records: List<CampusBillRecord>,
-                reasonCode: String,
-                onDone: (CampusRpaCoordinator.PatrolResult) -> Unit,
-            ) {
-                onDone(CampusRpaCoordinator.PatrolResult(reasonCode, 0, 0, records.size))
-            }
-        })
-        coordinator.onPatrolFinished = { finished = it }
-
-        assertTrue(coordinator.startPatrol())
-        assertTrue(launched)
-        assertEquals(RpaState.LAUNCHING, coordinator.currentState)
-
-        activeRootPkg = RpaConfig.TARGET_PACKAGE
-        coordinator.onAccessibilityEvent(
-            packageName = RpaConfig.TARGET_PACKAGE,
-            isWindowStateChanged = true,
-            rootPackage = RpaConfig.TARGET_PACKAGE,
-            texts = listOf("智慧东大"),
-        )
-        assertEquals(RpaState.NAVIGATING_TO_ENTRY, coordinator.currentState)
-
-        coordinator.onBackKeyPressed()
-        assertFalse(coordinator.isRunning)
-        assertEquals(RpaReason.USER_LEFT.code, finished?.reason)
-    }
-
-    @Test
-    fun testCampusRpaCoordinatorScrapesSmallNodeCountDecemberPageAndSkipsToBillsWhenAlreadyOpen() {
-        var finished: CampusRpaCoordinator.PatrolResult? = null
-        var elapsed = 1_000L
-        var seq = 0L
-        data class ScheduledTask(val fireAt: Long, val id: Long, val block: () -> Unit)
-        val queue = java.util.PriorityQueue<ScheduledTask>(
-            compareBy<ScheduledTask> { it.fireAt }.thenBy { it.id }
-        )
-        // 模拟列表节点（仅 8 个文本节点 < 20，且 App 已直接停留在交易明细页）
-        val dec1Texts = listOf(
-            "交易明细",
-            "12月",
-            "筛选",
-            "受网络延迟或系统同步时效影响，交易明细可能短暂延迟显示，实际消费以账户实际扣款为准。",
-            "餐费支出-星禾食堂甲档",
-            "创建时间: 2024-12-01 17:41:00\n支付时间: 2024-12-01 17:41:00",
-            "-18.75元",
-        )
-        val coordinator = CampusRpaCoordinator(object : CampusRpaCoordinator.Host {
-            override fun nowElapsedMs(): Long = elapsed
-            override fun schedule(delayMs: Long, block: () -> Unit) {
-                queue.add(ScheduledTask(elapsed + delayMs, seq++, block))
-            }
-            override fun cancelScheduled() = queue.clear()
-            override fun launchTarget(): Boolean = true
-            override fun readActiveRootPackage(): String = RpaConfig.TARGET_PACKAGE
-            override fun readActiveTexts(): List<String> = dec1Texts
-            override fun tryClick(texts: List<String>): Boolean = false
-            override fun scrollDown(fraction: Float) = Unit
-            override fun performBack() = Unit
-            override fun notifyUser(message: String) = Unit
-            override fun flushRecords(
-                records: List<CampusBillRecord>,
-                reasonCode: String,
-                onDone: (CampusRpaCoordinator.PatrolResult) -> Unit,
-            ) {
-                onDone(CampusRpaCoordinator.PatrolResult(reasonCode, records.size, 0, records.size))
-            }
-        })
-        coordinator.onPatrolFinished = { finished = it }
-
-        assertTrue(coordinator.startPatrol())
-        // 按调度时间顺序推进虚拟时钟，模拟完成首屏与翻页采集后自动结束
-        var guard = 0
-        while (queue.isNotEmpty() && coordinator.isRunning && guard++ < 80) {
-            val next = queue.poll() ?: break
-            elapsed = maxOf(elapsed, next.fireAt)
-            next.block.invoke()
-        }
-        assertFalse(coordinator.isRunning)
-        assertNotNull(finished)
-        assertEquals(1, finished?.scraped)
-        assertEquals(RpaReason.COMPLETED.code, finished?.reason)
     }
 
     @Test

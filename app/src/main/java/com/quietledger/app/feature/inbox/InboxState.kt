@@ -9,6 +9,7 @@ import com.quietledger.app.feature.capture.CmbNotificationGuard
 import com.quietledger.app.feature.capture.AccountRefundLedger
 import com.quietledger.app.feature.ledger.ledger.RefundOption
 import com.quietledger.app.feature.capture.WalletNotificationGuard
+import com.quietledger.app.feature.capture.WeChatCmbMatcher
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.feature.capture.accessibility.SyncTrace
 import com.quietledger.app.core.database.entity.*
@@ -65,6 +66,7 @@ data class DuplicateCard(
     val alipay: Boolean = false,
     val fundingAccounts: List<Pair<Long, String>> = emptyList(),
     val accountReview: Boolean = alipay,
+    val wechatFunding: Boolean = false,
 )
 
 data class InboxUiState(
@@ -502,9 +504,11 @@ class InboxViewModel(
                     Money.formatSigned(review.amountCents, TxType.INCOME), emptyList(), refund = true, refundCents = review.amountCents)
             }
             val wallet = WalletNotificationGuard.owns(review.dedupHash)
+            val wechatFunding = review.fundingHint == WeChatCmbMatcher.BILL_REVIEW ||
+                review.fundingHint == WeChatCmbMatcher.CARD_REVIEW
             val bank = BankNotificationLedger.owns(review.dedupHash)
             val notice = bank || wallet || CmbNotificationGuard.isNotice(review)
-            val format = if (notice) DateTimeFormatter.ofPattern("M月d日 HH:mm:ss", Locale.SIMPLIFIED_CHINESE) else fmt
+            val format = if (notice || wechatFunding) DateTimeFormatter.ofPattern("M月d日 HH:mm:ss", Locale.SIMPLIFIED_CHINESE) else fmt
             fun stamp(at: Long) = format.format(Instant.ofEpochMilli(at).atZone(zone))
             if (AlipayBillReview.owns(review.dedupHash)) {
                 fun name(a: AccountEntity) = listOfNotNull(a.name, a.cardLast4?.takeUnless(a.name::contains)).joinToString(" ")
@@ -525,11 +529,13 @@ class InboxViewModel(
             }
             val matches = candidates.map { original ->
                 val name = original.itemTitle.ifBlank { original.merchantRaw }.ifBlank { "待分类" }
-                val accountLabel = if ((bank || wallet) && review.accountId != original.accountId)
+                val accountLabel = if ((bank || wallet || wechatFunding) && review.accountId != original.accountId)
                     accountEntities.find { it.id == original.accountId }?.name?.plus(" · ").orEmpty() else ""
                 original.id to accountLabel + stamp(original.occurredAt) + " · $name"
             }
             val label = when {
+                wechatFunding && wallet -> "微信账单"
+                wechatFunding -> "微信支付"
                 WalletNotificationGuard.isPage(review.dedupHash) -> "付款成功页"
                 notice -> "通知"
                 matches.isEmpty() -> "推测"
@@ -555,7 +561,8 @@ class InboxViewModel(
             val title = review.merchantRaw.ifBlank { source + if (review.isCredit) "入账" else "扣款" }
             DuplicateCard(review.dedupHash, title,
                 "${account?.name.orEmpty()} ${account?.cardLast4.orEmpty()} · $label ${stamp(review.occurredAt)}",
-                Money.formatSigned(review.amountCents, if (review.isCredit) TxType.INCOME else TxType.EXPENSE), matches, bankQuery = !notice)
+                Money.formatSigned(review.amountCents, if (review.isCredit) TxType.INCOME else TxType.EXPENSE), matches,
+                bankQuery = !notice, wechatFunding = wechatFunding)
         }
         return base.copy(cards = cards, duplicates = conflicts, pendingCount = cards.size + conflicts.size)
     }

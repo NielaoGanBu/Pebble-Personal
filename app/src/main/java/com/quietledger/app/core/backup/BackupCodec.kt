@@ -50,14 +50,16 @@ object BackupCodec {
     /** 可选列：导出时一并写出；读取旧版（v1/v2）备份缺该列时回落默认值以保持向后兼容。 */
     val OPTIONAL_COLUMNS: Map<String, List<String>> = mapOf(
         "transactions" to listOf("merged_roles_mask", "exclude_from_budget", "exclude_from_stats", "balance_applied",
-            "monthly_spread", "budget_locked", "sync_kind", "sync_previous", "alipay_bill_key"),
+            "monthly_spread", "budget_locked", "sync_kind", "sync_previous", "alipay_bill_key",
+            "payment_channel", "wechat_bill_key", "cmb_bill_key"),
         "sync_reviews" to listOf("funding_hint"),
         "merchant_memory" to listOf("display_alias", "raw_sample", "account_id", "tx_type"),
         "aa_receivables" to listOf("headcount"),
     )
 
     fun optionalDefault(table: String, column: String): Any? = when {
-        table == "transactions" && column == "alipay_bill_key" -> null
+        table == "transactions" && column in listOf("alipay_bill_key", "wechat_bill_key", "cmb_bill_key") -> null
+        table == "transactions" && column == "payment_channel" -> ""
         table == "sync_reviews" && column == "funding_hint" -> ""
         table == "transactions" && (column == "sync_kind" || column == "sync_previous") -> ""
         table == "merchant_memory" && (column == "display_alias" || column == "raw_sample" || column == "tx_type") -> ""
@@ -140,7 +142,7 @@ object BackupCodec {
             } else {
                 when (val value = row.opt(column)) {
                     null, JSONObject.NULL -> fallback
-                    is String -> if (fallback is String || column == "alipay_bill_key") value else return null
+                    is String -> if (fallback is String || fallback == null) value else return null
                     is Int -> if (fallback is Long) value.toLong() else return null
                     is Long -> if (fallback is Long) value else return null
                     else -> return null

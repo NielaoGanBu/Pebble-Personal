@@ -19,7 +19,7 @@ class DomainModelsTest {
         assertEquals(5, AccountType.entries.size)
         assertEquals(13, CaptureSource.entries.size)
         assertEquals(6, SignalSource.entries.size)
-        assertEquals(9, RpaState.entries.size)
+        assertEquals(AccountType.CAMPUS_CARD, AccountType.valueOf("CAMPUS_CARD"))
         assertEquals("NEU_CAMPUS_A11Y", CaptureSource.NEU_CAMPUS_A11Y.name)
     }
 

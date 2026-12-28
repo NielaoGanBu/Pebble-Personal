@@ -126,9 +126,9 @@ class CampusBillParserTest {
     /** 充值只与 ±120s 内**同金额**出账配对；反向用例构造「同窗口不同金额」证伪「任意金额都配对」。 */
     @Test
     fun testRechargePairsWithDebitWithinTransferWindow() {
-        fun debit(id: Long, at: Long, cents: Long) = CampusTransferRules.DebitCandidate(id, at, cents)
-        fun match(candidates: List<CampusTransferRules.DebitCandidate>) =
-            CampusTransferRules.matchRechargeCounterparts(7L, RECHARGE_AT, 10_000L, candidates)
+        fun debit(id: Long, at: Long, cents: Long) = LegacyCampusTransfers.DebitCandidate(id, at, cents)
+        fun match(candidates: List<LegacyCampusTransfers.DebitCandidate>) =
+            LegacyCampusTransfers.matchRechargeCounterparts(7L, RECHARGE_AT, 10_000L, candidates)
         val match = match(
             listOf(
                 debit(11L, RECHARGE_AT - 301_000L, 10_000L), debit(12L, RECHARGE_AT - 90_000L, 10_000L),

@@ -45,10 +45,10 @@ class CapturePermissionsTest {
         )
     }
 
-    // 不能写成 `private val campusComponent() = "${appContext.packageName}/..."`：属性初始化器在**构造函数**里求值，
+    // 不能写成 `private val paymentComponent() = "${appContext.packageName}/..."`：属性初始化器在**构造函数**里求值，
     // 那时 @Before 还没执行，会抛 UninitializedPropertyAccessException。必须延迟到方法里算。
-    private fun campusComponent(): String =
-        "${appContext.packageName}/${com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java.name}"
+    private fun paymentComponent(): String =
+        "${appContext.packageName}/${com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java.name}"
 
     private fun listenerComponent(): String =
         "${appContext.packageName}/${com.quietledger.app.feature.capture.LedgerNotificationListener::class.java.name}"
@@ -66,13 +66,13 @@ class CapturePermissionsTest {
     @Test
     fun testServiceOnButMasterOffIsBlocked() {
         Settings.Secure.putString(
-            appContext.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, campusComponent(),
+            appContext.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, paymentComponent(),
         )
         // 总开关仍为 0。
         assertEquals(CapturePermissions.State.BLOCKED_BY_MASTER,
-            CapturePermissions.stateOf(appContext, CapturePermissions.Item.CAMPUS, masterEnabled = false))
+            CapturePermissions.stateOf(appContext, CapturePermissions.Item.PAYMENT, masterEnabled = false))
         val snap = CapturePermissions.snapshot(appContext)
-        val entry = snap.entries.first { it.item == CapturePermissions.Item.CAMPUS }
+        val entry = snap.entries.first { it.item == CapturePermissions.Item.PAYMENT }
         assertEquals(CapturePermissions.State.BLOCKED_BY_MASTER, entry.state)
         assertFalse("总开关关着时不能算生效", entry.isEffective)
         assertEquals(0, snap.effectiveCount)
@@ -80,27 +80,27 @@ class CapturePermissionsTest {
 
     @Test
     fun testServiceOnAndMasterOnIsEnabled() {
-        enableA11y(campusComponent())
+        enableA11y(paymentComponent())
         assertEquals(
             CapturePermissions.State.ENABLED,
-            CapturePermissions.stateOf(appContext, CapturePermissions.Item.CAMPUS, connected = { true }),
+            CapturePermissions.stateOf(appContext, CapturePermissions.Item.PAYMENT, connected = { true }),
         )
         assertTrue(
             CapturePermissions.snapshot(appContext, connected = { true })
-                .entries.first { it.item == CapturePermissions.Item.CAMPUS }.isEffective,
+                .entries.first { it.item == CapturePermissions.Item.PAYMENT }.isEffective,
         )
     }
 
     /** 验收 1：设置列表中存在且总开关已开，但进程内未连上 → `ENABLED_BUT_NOT_RUNNING` 且不计入生效。 */
     @Test
     fun testServiceEnabledButNotConnectedReturnsNotRunning() {
-        enableA11y(campusComponent())
+        enableA11y(paymentComponent())
         assertEquals(
             CapturePermissions.State.ENABLED_BUT_NOT_RUNNING,
-            CapturePermissions.stateOf(appContext, CapturePermissions.Item.CAMPUS, connected = { false }),
+            CapturePermissions.stateOf(appContext, CapturePermissions.Item.PAYMENT, connected = { false }),
         )
         val snap = CapturePermissions.snapshot(appContext, connected = { false })
-        val entry = snap.entries.first { it.item == CapturePermissions.Item.CAMPUS }
+        val entry = snap.entries.first { it.item == CapturePermissions.Item.PAYMENT }
         assertEquals(CapturePermissions.State.ENABLED_BUT_NOT_RUNNING, entry.state)
         assertFalse("授权在但未连上时不得算生效", entry.isEffective)
         assertEquals(0, snap.effectiveCount)
@@ -110,10 +110,10 @@ class CapturePermissionsTest {
     /** 验收 2（反向）：设置列表中存在且注入已连接 → 返回 `ENABLED`（防止修过头）。 */
     @Test
     fun testServiceEnabledAndConnectedReturnsEnabled() {
-        enableA11y(campusComponent())
+        enableA11y(paymentComponent())
         Settings.Secure.putString(appContext.contentResolver, "enabled_notification_listeners", listenerComponent())
-        val snap = CapturePermissions.snapshot(appContext, connected = { it == CapturePermissions.Item.CAMPUS })
-        assertEquals(CapturePermissions.State.ENABLED, snap.entries.first { it.item == CapturePermissions.Item.CAMPUS }.state)
+        val snap = CapturePermissions.snapshot(appContext, connected = { it == CapturePermissions.Item.PAYMENT })
+        assertEquals(CapturePermissions.State.ENABLED, snap.entries.first { it.item == CapturePermissions.Item.PAYMENT }.state)
         assertEquals(2, snap.effectiveCount)
     }
 
@@ -123,7 +123,7 @@ class CapturePermissionsTest {
         Settings.Secure.putInt(appContext.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         assertEquals(
             CapturePermissions.State.DISABLED,
-            CapturePermissions.stateOf(appContext, CapturePermissions.Item.CAMPUS, connected = { true }),
+            CapturePermissions.stateOf(appContext, CapturePermissions.Item.PAYMENT, connected = { true }),
         )
     }
 
@@ -156,11 +156,7 @@ class CapturePermissionsTest {
     fun testHomeWarningBannerRespectsGraceAndGuidesReToggle() {
         Settings.Secure.putInt(appContext.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(appContext.contentResolver, "enabled_notification_listeners", listenerComponent())
-        val two = listOf(
-            com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java.name,
-            com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java.name,
-        ).joinToString(":") { "${appContext.packageName}/$it" }
-        Settings.Secure.putString(appContext.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, two)
+        enableA11y(paymentComponent())
 
         val disconnectedSnap = CapturePermissions.snapshot(appContext, connected = { false })
         assertEquals(null, CapturePermissions.warningText(appContext, withinGrace = true, snap = disconnectedSnap))
@@ -184,11 +180,11 @@ class CapturePermissionsTest {
         Settings.Secure.putInt(appContext.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(
             appContext.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            "com.quietledger.app.fake/${com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java.name}",
+            "com.quietledger.app.fake/${com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java.name}",
         )
         assertFalse(
             "相似包名不能判成已启用",
-            CapturePermissions.isServiceEnabled(appContext, com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java,
+            CapturePermissions.isServiceEnabled(appContext, com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java,
             ),
         )
     }
@@ -196,8 +192,8 @@ class CapturePermissionsTest {
     /** 系统把列表存成多段冒号分隔时也要能逐项命中。 */
     @Test
     fun testParsesMultiSegmentList() {
-        enableA11y(campusComponent())
-        assertTrue(CapturePermissions.isServiceEnabled(appContext, com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java,
+        enableA11y(paymentComponent())
+        assertTrue(CapturePermissions.isServiceEnabled(appContext, com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java,
         ))
     }
 
@@ -208,19 +204,16 @@ class CapturePermissionsTest {
             CapturePermissions.settingsAction(CapturePermissions.Item.NOTIFICATION))
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS,
             CapturePermissions.settingsAction(CapturePermissions.Item.PAYMENT))
-        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS,
-            CapturePermissions.settingsAction(CapturePermissions.Item.CAMPUS))
     }
 
-    /** 三项齐备且顺序固定（通知使用权在前，两个无障碍服务在后）。 */
+    /** 两项齐备且顺序固定（通知使用权在前，账单读取在后）。 */
     @Test
-    fun testSnapshotHasThreeEntriesInOrder() {
+    fun testSnapshotHasTwoEntriesInOrder() {
         val items = CapturePermissions.snapshot(appContext).entries.map { it.item }
         assertEquals(
             listOf(
                 CapturePermissions.Item.NOTIFICATION,
                 CapturePermissions.Item.PAYMENT,
-                CapturePermissions.Item.CAMPUS,
             ),
             items,
         )
@@ -228,18 +221,12 @@ class CapturePermissionsTest {
 
     /** 全部开启时 `allEffective` 才为真。 */
     @Test
-    fun testAllEffectiveRequiresAllThree() {
+    fun testAllEffectiveRequiresAllTwo() {
         Settings.Secure.putInt(appContext.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(appContext.contentResolver, "enabled_notification_listeners", listenerComponent())
-        val two = listOf(
-            com.quietledger.app.feature.capture.accessibility.CampusAccessibilityService::class.java.name,
-            com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java.name,
-        ).joinToString(":") { "${appContext.packageName}/$it" }
-        Settings.Secure.putString(
-            appContext.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, two,
-        )
+        enableA11y(paymentComponent())
         val snap = CapturePermissions.snapshot(appContext, connected = { true })
-        assertEquals(3, snap.effectiveCount)
+        assertEquals(2, snap.effectiveCount)
         assertTrue(snap.allEffective)
     }
 }

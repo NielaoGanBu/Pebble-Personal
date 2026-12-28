@@ -44,6 +44,10 @@ class QuietLedgerApp : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+        // 只撤销旧版的联网任务，保留本地提醒、备份与清理排程。
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            com.quietledger.app.core.work.OfflineUpgrade.run(this@QuietLedgerApp)
+        }
         // 统一装配采集桥接与分类规则：确保通知监听掉线时，无障碍旁听与巡检依然有库可写、有规则可分。
         runCatching {
             LedgerCaptureBridge.install(database)
@@ -61,9 +65,6 @@ class QuietLedgerApp : Application() {
         // 每晚 21:30 本地低打扰提醒排程
         runCatching { com.quietledger.app.core.work.EveningReviewReminderWorker.syncSchedule(this) }
             .onFailure { Log.w(TAG, "evening reminder schedule failed: ${it.javaClass.simpleName}") }
-        // 东北大学校园卡 WebVPN 每 30 分钟同步与会话按需自动续签
-        runCatching { com.quietledger.app.core.work.CampusEcardSyncWorker.schedule(this) }
-            .onFailure { Log.w(TAG, "campus ecard sync schedule failed: ${it.javaClass.simpleName}") }
         // 主账本自动备份：同步周期排程，并在冷启动时补跑因系统限制错过的计划窗口
         runCatching { com.quietledger.app.core.work.AutoBackupWorker.syncSchedule(this) }
             .onFailure { Log.w(TAG, "auto backup schedule failed: ${it.javaClass.simpleName}") }

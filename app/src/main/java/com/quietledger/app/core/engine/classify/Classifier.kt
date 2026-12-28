@@ -53,7 +53,7 @@ class Classifier(
         const val UNCATEGORIZED = "uncategorized"
         const val CATEGORY_DINING = "dining"
 
-        /** 校园卡三餐窗口（北京时间，左闭右开），与阶段 3 `CampusTimeParser.PAGE_ZONE` 同口径。 */
+        /** 三餐窗口（北京时间，左闭右开），兼容历史账单。 */
         val CAMPUS_ZONE: ZoneOffset = ZoneOffset.ofHours(8)
         val MEAL_WINDOWS: List<IntRange> = listOf(6..9, 11..13, 17..19)
 

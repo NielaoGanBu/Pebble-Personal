@@ -12,20 +12,8 @@ class RootBackActionTest {
     @Test
     fun secondaryPagesWinOverTabBack() {
         assertEquals(
-            MainBackAction.CloseCampusLogin,
-            resolveRootBackAction(
-                showCampusLogin = true,
-                showCapturePermissions = true,
-                showMerchantMemory = true,
-                currentTab = AppTab.LEDGER,
-                lastHomeBackAtMs = 0L,
-                nowMs = 1_000L,
-            ),
-        )
-        assertEquals(
             MainBackAction.CloseCapturePermissions,
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = true,
                 showMerchantMemory = true,
                 currentTab = AppTab.LEDGER,
@@ -36,7 +24,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.CloseMerchantMemory,
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = true,
                 currentTab = AppTab.LEDGER,
@@ -51,7 +38,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.BackToHome,
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.LEDGER,
@@ -66,7 +52,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.PromptExitAgain(1_000L),
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.HOME,
@@ -81,7 +66,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.ExitApp,
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.HOME,
@@ -93,7 +77,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.ExitApp,
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.HOME,
@@ -108,7 +91,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.PromptExitAgain(3_001L),
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.HOME,
@@ -124,7 +106,6 @@ class RootBackActionTest {
         assertEquals(
             MainBackAction.PromptExitAgain(500L),
             resolveRootBackAction(
-                showCampusLogin = false,
                 showCapturePermissions = false,
                 showMerchantMemory = false,
                 currentTab = AppTab.HOME,

@@ -3,6 +3,9 @@
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.BankCardLookup
 import com.quietledger.app.core.database.entity.PendingSignalEntity
+import com.quietledger.app.core.database.entity.SyncReviewEntity
+import com.quietledger.app.core.engine.cmb.CmbQueryParser
+import com.quietledger.app.core.engine.cmb.CmbQueryParser.Channel
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.campus.CampusTransferRules
 import com.quietledger.app.core.engine.classify.Classification
@@ -93,14 +96,24 @@ object CmbCaptureCoordinator {
         dedupHash: String,
     ): Outcome {
         val matched = matchSignal(db, event)
-        val merchant = event.merchantRaw.ifBlank { matched?.hint.orEmpty() }
+        val channel = CmbQueryParser.paymentChannel(event.merchantRaw)
+        val wechat = channel == Channel.WECHAT || channel == Channel.TENPAY
+        val merchant = if (wechat) CmbQueryParser.merchant(event.merchantRaw)
+            else event.merchantRaw.ifBlank { matched?.hint.orEmpty() }
         val verdict = classify(db, rulesJson, merchant, event, accountId)
-        val campusAccount = campusTarget(db, merchant)
+        val campusAccount = if (channel == Channel.WECHAT && WeChatCmbMatcher.isCampusSale(merchant)) null
+            else campusTarget(db, merchant)
         val txType = if (campusAccount != null) TxType.TRANSFER else TxType.EXPENSE
         val targetAccountId = campusAccount?.id
 
-        // 模块 2 方向 A：招行后到，±2 分钟内若 ALIPAY_BALANCE 已有同金额 EXPENSE，原地迁移至 CMB_4601 并回滚支付宝余额
-        if (txType == TxType.EXPENSE || txType == TxType.TRANSFER) {
+        // 招行先按明确的支付渠道匹配。微信回执不能进入支付宝配对或仅凭同额的兜底。
+        if (wechat) {
+            val review = SyncReviewEntity(dedupHash, accountId, event.amountCents, event.occurredAt, merchant,
+                false, false, 0L, fundingHint = WeChatCmbMatcher.CARD_REVIEW)
+            WeChatCmbMatcher.incomingCard(db, review, channel, true, targetAccountId)?.let { id ->
+                return if (id > 0) Outcome(id, deduplicated = true) else Outcome(skippedReason = "微信付款待核对")
+            }
+        } else if (channel == Channel.UNKNOWN || channel == Channel.ALIPAY) {
             AlipayCmbCrossMerger.tryMergeCmbIncomingInTx(
                 db = db,
                 cmbAccountId = accountId,
@@ -128,7 +141,7 @@ object CmbCaptureCoordinator {
             cardLast4 = event.cardLast4,
             mergedRolesMask = CaptureRole.BANK_NOTIFY.bit,
         )
-        CrossSourceMerger.tryMergeInTx(
+        if (channel == Channel.UNKNOWN) CrossSourceMerger.tryMergeInTx(
             db = db,
             incoming = incomingFusion,
             rulesJson = rulesJson,
@@ -163,6 +176,7 @@ object CmbCaptureCoordinator {
             occurredAt = event.occurredAt,
             createdAt = event.occurredAt.coerceAtMost(nowMillis.coerceAtLeast(0L)),
             mergedRolesMask = CaptureRole.BANK_NOTIFY.bit,
+            paymentChannel = if (channel == Channel.UNKNOWN) "" else channel.name,
         )
         val id = db.transactionDao().insert(entity)
         // 余额原子扣减；`balance_cents IS NULL` 不命中（只记流水，不把「未校准」当 0）。

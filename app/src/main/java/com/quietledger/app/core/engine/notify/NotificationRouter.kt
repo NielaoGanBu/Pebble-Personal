@@ -16,7 +16,7 @@ object NotificationRouter {
         if (payload.packageName in PackageWhitelist.ECOMMERCE_PACKAGES) {
             return listOfNotNull(EcommerceParser.parse(payload))
         }
-        // 云闪付 / 微信 / 支付宝 / 智慧东大留待后续阶段，本阶段不产出事件。
+        // 云闪付 / 微信 / 支付宝留待后续阶段，本阶段不产出事件。
         return emptyList()
     }
 

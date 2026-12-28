@@ -8,9 +8,7 @@ import com.quietledger.app.core.model.AccountType
 /**
  * 首启种子数据（SPEC §6）。
  *
- * 四张资产钱包默认启用、`balanceCents = null`（未校准，先不参与净资产口径）；花呗是负债账户，
- * 默认关闭，Phase 4 才由用户主动开启。`ALIPAY_HUABEI` 的 `type` 与 `accountKey` 刻意同名，
- * 保证 `findByTypeAndKey` 与 `findByAccountKey` 都能稳定命中。
+ * 仅默认启用微信零钱。旧账本中的其他账户随原库和备份保留，不给新用户创建。
  */
 object SeedData {
 
@@ -30,7 +28,7 @@ object SeedData {
         CategoryEntity(CATEGORY_UNCATEGORIZED, "待分类", "help_circle", 99, true)
     )
 
-    /** 四个默认种子账户：仅启用微信零钱；支付宝余额、校园卡与花呗默认关闭，银行卡由用户按需自行添加。 */
+    /** 银行卡由用户自行添加。 */
     fun accounts(): List<AccountEntity> = listOf(
         AccountEntity(
             name = "微信零钱", type = AccountType.WECHAT_BALANCE, kind = AccountKind.ASSET,
@@ -39,10 +37,6 @@ object SeedData {
         AccountEntity(
             name = "支付宝余额", type = AccountType.ALIPAY_BALANCE, kind = AccountKind.ASSET,
             accountKey = "ALIPAY_BALANCE", isEnabled = false,
-        ),
-        AccountEntity(
-            name = "校园卡", type = AccountType.CAMPUS_CARD, kind = AccountKind.ASSET,
-            accountKey = "NEU_CAMPUS", isEnabled = false,
         ),
         AccountEntity(
             name = "支付宝花呗", type = AccountType.ALIPAY_HUABEI, kind = AccountKind.LIABILITY,
