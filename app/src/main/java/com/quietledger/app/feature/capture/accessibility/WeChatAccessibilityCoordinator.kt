@@ -266,30 +266,44 @@ object WeChatAccessibilityCoordinator {
             val results = arrayOfNulls<WeChatA11yResult>(rows.size)
             val socialMinutes = rows.filter { WeChatOutgoing.isSocial(it.kind) }
                 .mapTo(mutableSetOf()) { Triple(it.kind, it.amountCents, it.occurredAt / 60_000L) }
-            for (index in rows.indices.sortedBy { rows[it].kind == PaymentKind.REFUND }) {
+            // 先让退还标记占住已冲销的转账，避免同一分钟新露出的普通行先取走它。
+            val order = rows.indices.sortedBy {
+                when {
+                    rows[it].kind == PaymentKind.REFUND -> 2
+                    rows[it].kind == PaymentKind.TRANSFER_OUT && rows[it].refunded -> 0
+                    else -> 1
+                }
+            }
+            for (index in order) {
                 val row = rows[index]
                 val sequence = row.dedupHash.substringAfterLast('#', "0").toIntOrNull() ?: 0
                 audit.event("input", "fingerprint" to row.dedupHash.take(20), "sequence" to sequence,
                     "occurredAt" to row.occurredAt,
                     "cents" to row.amountCents, "kind" to row.kind.name, "refunded" to row.refunded)
-                val unique = row.kind == PaymentKind.PAYMENT && page.none { other ->
-                    other !== row && other.kind == row.kind && other.amountCents == row.amountCents &&
-                        other.occurredAt / 60_000L == row.occurredAt / 60_000L &&
-                        WeChatCmbMatcher.sameShop(row.title, other.title)
+                val transferReturn = WeChatTransferRules.isUnnamedReturn(row)
+                val result = if (transferReturn) {
+                    val original = WeChatTransferRules.markedTransferIndex(rows, row)
+                    recordTransferReturn(db, row, original?.let { results[it]?.txId })
+                } else {
+                    recordBill(db, row, matchedOrInsertedIds, audit, socialMinutes, page)
                 }
-                results[index] = recordBill(db, row, matchedOrInsertedIds, audit, socialMinutes, unique).also { result ->
-                    if (row.kind == PaymentKind.PAYMENT && result.txId > 0) {
-                        val tx = db.transactionDao().findById(result.txId)
-                        if (tx != null && tx.wechatBillKey == null && tx.accountId == wechatAccount(db)?.id &&
-                            tx.type == TxType.EXPENSE && tx.reviewStatus != ReviewStatus.IGNORED) {
-                            check(db.transactionDao().linkPayment(tx.id, tx.paymentChannel, wechatKey = row.dedupHash) == 1)
-                        }
+                results[index] = result
+                if (row.kind == PaymentKind.REFUND && result.txId > 0L) matchedOrInsertedIds += result.txId
+                if (row.kind == PaymentKind.PAYMENT && result.txId > 0) {
+                    val tx = db.transactionDao().findById(result.txId)
+                    if (tx != null && tx.wechatBillKey == null && tx.accountId == wechatAccount(db)?.id &&
+                        tx.type == TxType.EXPENSE && tx.reviewStatus != ReviewStatus.IGNORED) {
+                        check(db.transactionDao().linkPayment(tx.id, tx.paymentChannel, wechatKey = row.dedupHash) == 1)
                     }
-                    audit.event("decision", "fingerprint" to row.dedupHash.take(20), "sequence" to sequence,
-                        "created" to result.created,
-                        "tx" to result.txId, "refundOf" to result.refundedOriginId,
-                        "reason" to if (row.kind == PaymentKind.REFUND) "refund" else result.reason)
                 }
+                audit.event("decision", "fingerprint" to row.dedupHash.take(20), "sequence" to sequence,
+                    "created" to result.created,
+                    "tx" to result.txId, "refundOf" to result.refundedOriginId,
+                    "reason" to when {
+                        transferReturn -> result.reason.ifEmpty { "转账退还已关联" }
+                        row.kind == PaymentKind.REFUND -> "refund"
+                        else -> result.reason
+                    })
             }
             val ordered = results.requireNoNulls().toList()
             rows.forEachIndexed { index, row ->
@@ -459,12 +473,11 @@ object WeChatAccessibilityCoordinator {
         matchedOrInsertedIds: MutableSet<Long>,
         audit: SyncTrace,
         socialMinutes: Set<Triple<PaymentKind, Long, Long>>,
-        unique: Boolean,
+        page: List<WeChatBillRow>,
     ): WeChatA11yResult {
         val account = wechatAccount(db) ?: return WeChatA11yResult(reason = "微信零钱账户未启用，无法补录")
         if (row.kind == PaymentKind.REFUND) {
             return applyRefund(db, account, row.amountCents, row.title, row.occurredAt, row.dedupHash)
-                .also { if (it.txId > 0L) matchedOrInsertedIds += it.txId }
         }
         if (row.kind == PaymentKind.PAYMENT) {
             db.transactionDao().findByWechatBill(row.dedupHash)?.let {
@@ -485,7 +498,11 @@ object WeChatAccessibilityCoordinator {
             // 同屏已有属于另一分钟的流水，不能拿它补当前分钟的第 2 笔，再按指纹复用一次。
             val otherMinute = it.occurredAt / 60_000L
             val reserved = otherMinute != minute && Triple(row.kind, row.amountCents, otherMinute) in socialMinutes
-            !reserved && it.id !in matchedOrInsertedIds && it.wechatBillKey == null &&
+            // 已在另一屏按微信账单时间入库的转账，不能借给相邻分钟。通知和收银台仍用原配对窗口。
+            val otherBill = row.kind == PaymentKind.TRANSFER_OUT && otherMinute != minute &&
+                it.occurredAt % 60_000L == 0L && it.dedupHash.substringBefore('#') ==
+                    DedupHash.txHash(it.occurredAt, row.amountCents, row.title)
+            !reserved && !otherBill && it.id !in matchedOrInsertedIds && it.wechatBillKey == null &&
                 it.refundOfTxId == null && it.reviewStatus != ReviewStatus.IGNORED &&
                 (it.type == TxType.TRANSFER || evidence?.canPairBill(it, row.kind, row.title, minute) != false) &&
                 matchesDirectionalWalletTx(it, account.id, row.kind.type)
@@ -499,21 +516,35 @@ object WeChatAccessibilityCoordinator {
         if (audit.enabled) audit.event("candidates", "account" to account.id, "windowMs" to BILL_MATCH_WINDOW_MS,
             "ids" to candidates.joinToString(",") { it.id.toString() }, "alreadyUsed" to matchedOrInsertedIds.size)
         // 1. 优先匹配商户名相同者 → 幂等跳过
-        candidates
+        val exactMatches = candidates
+            .filter { it.merchantNormalized == normalized || it.merchantRaw == row.title }
             .sortedWith(
                 compareBy<TransactionEntity>(
                     { if (it.type == row.kind.type) 0 else 1 },
+                    { if (row.kind == PaymentKind.TRANSFER_OUT && it.dedupHash == row.dedupHash) 0 else 1 },
                     { kotlin.math.abs(it.occurredAt - row.occurredAt) },
                     { it.id },
                 ),
             )
-            .firstOrNull { it.merchantNormalized == normalized || it.merchantRaw == row.title }
-            ?.let { exact ->
-                matchedOrInsertedIds += exact.id
-                return WeChatA11yResult(exact.id, reason = "第 1/2 层已覆盖，无需补录")
+        // 同人同分同额的两笔转账，滚动后可能只剩带退还标记的那一行，屏内序号会变化。
+        val sameState = if (row.kind == PaymentKind.TRANSFER_OUT && exactMatches.size > 1) {
+            exactMatches.firstOrNull { tx ->
+                if (tx.type != TxType.EXPENSE || tx.occurredAt / 60_000L != minute) return@firstOrNull false
+                val paidBack = tx.effectiveAmountCents == 0L ||
+                    db.transactionDao().findRefundsOf(tx.id).sumOf { it.amountCents } >= tx.amountCents
+                paidBack == row.refunded
             }
+        } else null
+        (sameState ?: exactMatches.firstOrNull())?.let { exact ->
+            matchedOrInsertedIds += exact.id
+            return WeChatA11yResult(exact.id, reason = "第 1/2 层已覆盖，无需补录")
+        }
 
         if (row.kind == PaymentKind.PAYMENT) {
+            val unique = page.none { other ->
+                other !== row && other.kind == row.kind && other.amountCents == row.amountCents &&
+                    other.occurredAt / 60_000L == minute && WeChatCmbMatcher.sameShop(row.title, other.title)
+            }
             WeChatCmbMatcher.incomingBill(db, account.id, row, unique)?.let { id ->
                 if (id > 0) matchedOrInsertedIds += id
                 return WeChatA11yResult(id, reason = if (id > 0) "招行微信支付已关联" else "微信付款待核对")
@@ -554,12 +585,22 @@ object WeChatAccessibilityCoordinator {
             return WeChatA11yResult(pairCandidate.id, created = false, reason = "权威对账：原地升级商户名")
         }
 
-        db.transactionDao().findByDedupHash(row.dedupHash)?.let {
-            matchedOrInsertedIds += it.id
-            audit.event("known", "tx" to it.id)
-            return WeChatA11yResult(it.id)
+        val known = db.transactionDao().findByDedupHash(row.dedupHash)
+        // 先看到一笔已退还转账，翻页后同名同额的另一笔可能排在它前面。只使用这一屏
+        // 确实存在且尚未入账的同组序号，不能凭空增加一笔，也不能两行复用一个原单。
+        val spare = if (known != null && known.id in matchedOrInsertedIds && row.kind == PaymentKind.TRANSFER_OUT) {
+            page.firstOrNull {
+                it.kind == row.kind && it.title == row.title && it.amountCents == row.amountCents &&
+                    it.occurredAt == row.occurredAt && it.dedupHash != row.dedupHash &&
+                    db.transactionDao().findByDedupHash(it.dedupHash) == null
+            }
+        } else null
+        if (known != null && spare == null) {
+            matchedOrInsertedIds += known.id
+            audit.event("known", "tx" to known.id)
+            return WeChatA11yResult(known.id)
         }
-        val tx = SingleSourceLedger.recordInTx(db, row.toIntent(), dedupHashOverride = row.dedupHash)
+        val tx = SingleSourceLedger.recordInTx(db, row.toIntent(), dedupHashOverride = spare?.dedupHash ?: row.dedupHash)
             ?: return WeChatA11yResult(reason = "指纹已存在或账户不可用")
         matchedOrInsertedIds += tx.id
         // 只有出现独立的新流水，才解除同分钟、同类型、同对象的唯一待核对项。
@@ -654,6 +695,29 @@ object WeChatAccessibilityCoordinator {
         applyRefund(db, account, event.amountCents, event.title, event.occurredAt,
             DedupHash.txHash(event.occurredAt, event.amountCents, "${event.title}#过期退还"))
 
+    /** 无收款人的退还行不能拿「转账」当商户搜索整本账。没有唯一原单时保留原单标记兜底。 */
+    private suspend fun recordTransferReturn(
+        db: AppDatabase, row: WeChatBillRow, originId: Long?,
+    ): WeChatA11yResult {
+        val origin = originId?.let { db.transactionDao().findById(it) }
+            ?: return WeChatA11yResult(reason = "转账退款缺少唯一退还标记")
+        val account = wechatAccount(db)
+        if (account == null || origin.accountId != account.id || origin.type != TxType.EXPENSE ||
+            origin.reviewStatus == ReviewStatus.IGNORED || origin.amountCents != row.amountCents) {
+            return WeChatA11yResult(reason = "退还标记与原支出不符")
+        }
+        // 已有部分退款时只让原单补差额。AA 待确认和跨月退款也占用可退额度。
+        val prior = db.transactionDao().findRefundsOf(origin.id)
+        if (prior.isNotEmpty()) {
+            val known = prior.singleOrNull { it.amountCents == row.amountCents }
+            return WeChatA11yResult(known?.id ?: 0L, reason = "原转账已有退款")
+        }
+        if (origin.aaReceivableId == null && origin.effectiveAmountCents < row.amountCents) {
+            return WeChatA11yResult(reason = "原转账仅按剩余可退额处理")
+        }
+        return applyRefund(db, account, row.amountCents, row.title, row.occurredAt, row.dedupHash, origin.id)
+    }
+
     /**
      * 退款 / 退回入口（退款页、账单页退款行）：统一走 [AccountRefundLedger] 按微信账户配对。
      * 账单页退款行标题形如「京东商城平台商户-退款」，与原支出「京东」不完全相同，按去掉退款字样后的
@@ -661,16 +725,21 @@ object WeChatAccessibilityCoordinator {
      * 没配上的不写待核对记录：账单页每次打开都会重放历史行。
      */
     private suspend fun applyRefund(
-        db: AppDatabase, account: AccountEntity, amountCents: Long, title: String, at: Long, hash: String
+        db: AppDatabase, account: AccountEntity, amountCents: Long, title: String, at: Long, hash: String,
+        anchorOriginId: Long? = null,
     ): WeChatA11yResult {
         val merchant = AccountRefundRules.stripRefundWords(title)
         val request = AccountRefundLedger.Request(
             accountId = account.id, amountCents = amountCents, occurredAt = at, title = title,
             merchantHint = merchant, dedupHash = hash,
             captureSource = CaptureSource.WECHAT_A11Y, packageName = PackageWhitelist.WECHAT, reportUnmatched = false,
+            anchorOriginId = anchorOriginId,
         )
-        val nearby = db.transactionDao().findBetween(at - TimeWindows.refundWindowMs(), at + RefundRules.DIRECTION_TOLERANCE_MS)
-        val result = WeChatCmbMatcher.cardRefund(db, nearby, request) ?: AccountRefundLedger.recordInTx(db, request)
+        val cardRefund = if (anchorOriginId == null) {
+            val nearby = db.transactionDao().findBetween(at - TimeWindows.refundWindowMs(), at + RefundRules.DIRECTION_TOLERANCE_MS)
+            WeChatCmbMatcher.cardRefund(db, nearby, request)
+        } else null
+        val result = cardRefund ?: AccountRefundLedger.recordInTx(db, request)
         return when (result) {
             is AccountRefundLedger.Result.Linked -> {
                 trace(db, EVENT_EXPIRED_REFUND, amountCents, result.refundTxId, at)
@@ -701,12 +770,14 @@ object WeChatAccessibilityCoordinator {
         val remaining = if (origin.aaReceivableId != null) unrefunded else minOf(origin.effectiveAmountCents, unrefunded)
         if (remaining <= 0L) return
         val title = "${row.title}-退款"
+        // 同名同分同额原单也能分别退还。原单指纹在翻页或只显示其中一条时保持不变。
+        val markSource = if (row.kind == PaymentKind.TRANSFER_OUT) origin.dedupHash else row.title
         AccountRefundLedger.recordInTx(
             db,
             AccountRefundLedger.Request(
                 accountId = account.id, amountCents = remaining, occurredAt = origin.occurredAt, title = title,
                 merchantHint = row.title,
-                dedupHash = DedupHash.txHash(origin.occurredAt, remaining, "${row.title}#账单退款标记"),
+                dedupHash = DedupHash.txHash(origin.occurredAt, remaining, "$markSource#账单退款标记"),
                 captureSource = CaptureSource.WECHAT_A11Y, packageName = PackageWhitelist.WECHAT,
                 reportUnmatched = false, anchorOriginId = origin.id,
             ),

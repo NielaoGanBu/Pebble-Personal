@@ -43,11 +43,18 @@ object WeChatBillRowParser {
      */
     private val ROW = Regex(
         "^(?<merchant>.+?),(?<month>\\d{1,2})月(?<day>\\d{1,2})日" +
-            "(?<hour>\\d{1,2})点(?<minute>\\d{1,2})分" +
+            "(?<hour>\\d{1,2})[点點](?<minute>\\d{1,2})分" +
             ",(?<dir>支出|收入)(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)元" +
-            "(?<refundMark>,(?:已全額退款|已全额退款|已退款|已全額退還))?" +
+            "(?:,(?<status>[^,]*))?" +
             "(?:,.*)?$",
     )
+
+    private val fullRefund = Regex("已退款|已全[额額](?:退款|退[还還])")
+    private val transferReturned = Regex("[对對]方已退[还還]")
+
+    /** 只认完整的已完成状态。好友昵称、操作提示、部分退还或退款中都不能冲销全额。 */
+    internal fun isRefundStatus(text: String, kind: PaymentKind): Boolean =
+        fullRefund.matches(text) || (kind == PaymentKind.TRANSFER_OUT && transferReturned.matches(text))
 
     /** 页面顶部汇总：`支出￥312.45` / `收入￥154.80`，用于校验月度合计。 */
     private val SUMMARY = Regex("^(支出|收入)[¥￥]([0-9][0-9,]*(?:\\.[0-9]{1,2})?)$")
@@ -119,9 +126,8 @@ object WeChatBillRowParser {
         // 转账/红包的收付方向在标题上无差别（「转账-转给X」与「转账-来自X」才是差别），
         // 而页面已经明确写了「支出」或「收入」，比猜关键词可靠得多。
         val kind = kindOf(merchant, isCredit)
-        // 「已全額退款」标记只在支出行上有意义：收入行的钱本来就在手里，没有可冲销的对象。
-        val refundMark = m.groups["refundMark"]?.value.orEmpty()
-        val refunded = !isCredit && refundMark.isNotBlank()
+        val status = m.groups["status"]?.value.orEmpty().trim()
+        val refunded = !isCredit && isRefundStatus(status, kind)
         return WeChatBillRow(merchant, kind, cents, occurredAt, refunded)
     }
 

@@ -22,11 +22,11 @@ class WeChatAccessibilityHandler {
 
     private var lastSignature: String = ""
     private var lastChatTitle: String? = null
-    private val seenBillHashes = mutableSetOf<String>()
+    private val seenBillStates = mutableSetOf<Pair<String, Boolean>>()
 
     fun onWindowStateChanged() {
         lastSignature = ""
-        seenBillHashes.clear()
+        seenBillStates.clear()
     }
 
     suspend fun handleScreen(
@@ -49,10 +49,11 @@ class WeChatAccessibilityHandler {
         if (texts.isEmpty()) return ScreenCaptureStats(0, 0)
         val rowPage = WeChatBillRowParser.parseNodeRows(texts, nowMillis, zone)
         if (rowPage.summaryExpenseCents != null || rowPage.summaryIncomeCents != null || rowPage.rows.size >= 2) {
-            val fresh = rowPage.rows.filter { seenBillHashes.add(it.dedupHash) }
-            SyncTrace("wechat_screen").event("parsed", "rows" to rowPage.rows.size, "fresh" to fresh.size,
+            // 同一笔转账可在页面停留期间退还。状态更新要重读整页，入库指纹仍沿用原单。
+            val fresh = rowPage.rows.count { seenBillStates.add(it.dedupHash to it.refunded) }
+            SyncTrace("wechat_screen").event("parsed", "rows" to rowPage.rows.size, "fresh" to fresh,
                 "scrolled" to isScrolled, "pageAt" to nowMillis)
-            val created = if (fresh.isEmpty()) {
+            val created = if (fresh == 0) {
                 0
             } else {
                 // 滚动后第一次看见第 2 笔时，第 1 笔仍要占住原单，不能让新增行再次匹配它。

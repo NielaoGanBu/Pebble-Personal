@@ -1,16 +1,36 @@
 package com.quietledger.app.core.engine.wechat
 
 import com.quietledger.app.core.engine.ledger.RefundRules
+import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.*
 
 /**
- * SPEC §3.3 的两条收尾规则，纯函数：
+ * 微信转账退还与 AA 回款预选规则：
  * 1. 24 小时未领退回 → 复用 §4.2 的 7 天冲销，原支出净额归零、退回行不计净收入；
  * 2. 收到转账/红包金额与 7 天内某笔 `remainingCents` 完全相等 → 只返回**预选**标记，绝不自动绑定。
+ * 3. 没有收款人的转账退款只认已标记退还的原单。
  */
 object WeChatTransferRules {
 
     const val EXPIRE_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+
+    private val unnamedReturn = Regex("(?:微信)?转账\\s*[-－—]?\\s*退款")
+
+    internal fun isUnnamedReturn(row: WeChatBillRow): Boolean =
+        row.kind == PaymentKind.REFUND && unnamedReturn.matches(WeChatTextNormalizer.toSimplified(row.title))
+
+    /** 「转账-退款」不含收款人。仅在双方都唯一时用独立行的退款时间，否则由各笔原单的标记分别冲销。 */
+    internal fun markedTransferIndex(rows: List<WeChatBillRow>, refund: WeChatBillRow): Int? {
+        fun canPair(sent: WeChatBillRow, credit: WeChatBillRow) =
+            sent.amountCents == credit.amountCents && credit.occurredAt - sent.occurredAt in 0..EXPIRE_WINDOW_MS
+
+        val origin = rows.indices.singleOrNull { i ->
+            val row = rows[i]
+            row.kind == PaymentKind.TRANSFER_OUT && row.refunded && canPair(row, refund)
+        } ?: return null
+        val matchingCredits = rows.count { isUnnamedReturn(it) && canPair(rows[origin], it) }
+        return origin.takeIf { matchingCredits == 1 }
+    }
 
     fun linkExpired(refund: Transaction, origins: List<Transaction>): RefundRules.Outcome =
         RefundRules.linkRefund(refund, origins, EXPIRE_WINDOW_MS)

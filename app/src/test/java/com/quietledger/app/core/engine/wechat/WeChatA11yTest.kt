@@ -14,6 +14,8 @@ import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import com.quietledger.app.feature.capture.SingleSourceLedger
 import com.quietledger.app.feature.capture.accessibility.WeChatA11yCollector
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
+import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityHandler
+import com.quietledger.app.feature.capture.accessibility.WeChatNavNavigator
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -663,6 +665,59 @@ class WeChatA11yTest {
         assertFalse(creditDedup.single().created)
         assertEquals(inboundTransferId, creditDedup.single().txId)
         assertEquals(beforeWx, balance())
+    }
+
+    @Test fun testStatsEntryOnWeChatBillListStillSyncsOnceAcrossLanguages() = runBlocking {
+        seed(10_000L)
+        val rows = listOf(
+            "支出￥8.00", "收入￥0.00",
+            "示例书店,1月5日11点15分,支出5.00元,按钮。点按两次并按住可长按",
+            "示例茶铺,1月5日10点2分,支出3.00元,按钮。",
+        )
+        val headers = listOf(
+            listOf("账单", "筛选交易", "查找交易", "收支统计"),
+            listOf("账单", "收支统计,按钮。点按两次即可激活"),
+            listOf("賬單", "統計"),
+        )
+        headers.forEachIndexed { index, header ->
+            val page = header + rows
+            assertTrue(WeChatNavNavigator.isBillPage(page, noon))
+            assertNull(WeChatNavNavigator.nextTarget(page, noon))
+            assertFalse(WeChatBillParser.isReportOrStatsPage(page))
+            val stats = WeChatAccessibilityHandler().handleScreenWithStats(db, page, noon, noon - 500L, false)
+            assertEquals(2, stats.parsedRows)
+            assertEquals(if (index == 0) 2 else 0, stats.inserted)
+            assertEquals(2, db.transactionDao().count())
+            assertEquals(9_200L, balance())
+        }
+    }
+
+    @Test fun testStatsEntryOnFlatBillListKeepsOnlyTimedTransactions() {
+        val page = listOf("账单", "收支统计", "全部交易", "今天 11:20", "示例书店", "-5.00")
+        assertTrue(WeChatNavNavigator.isBillPage(page, noon))
+        val row = WeChatBillParser.parseNodes(page, noon).single()
+        assertEquals("示例书店", row.title)
+        assertEquals(500L, row.amountCents)
+    }
+
+    @Test fun testStatsEntryCannotOverrideReportOrChatGuards() {
+        val summary = listOf("账单", "收支统计", "支出￥8.00", "收入￥0.00")
+        val rows = listOf("示例书店,1月5日11点15分,支出5.00元", "示例茶铺,1月5日10点2分,支出3.00元")
+        val reports = listOf(
+            summary,
+            summary + "全部交易",
+            summary + "全部交易" + "¥8.00",
+            summary + listOf("全部交易", "更新于 11:20", "餐饮", "¥8.00"),
+            summary + "月账单" + rows,
+            summary + "支出排行榜" + rows,
+            summary + "年度账单" + rows,
+        )
+        for (page in reports) {
+            assertTrue(WeChatBillParser.isReportOrStatsPage(page))
+            assertFalse(WeChatNavNavigator.isBillPage(page, noon))
+            assertTrue(WeChatBillParser.parseNodes(page, noon).isEmpty())
+        }
+        assertFalse(WeChatNavNavigator.isBillPage(summary + "Weixin Pay" + rows, noon))
     }
 
     /** 回归：微信月账单/年度账单统计与排行榜页面（含繁简体、无时间汇总金额与 1~10 排行序号）绝不误抓为流水。 */
