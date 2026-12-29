@@ -1,7 +1,5 @@
 package com.quietledger.app
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -91,8 +89,8 @@ fun AppRoot(
     var showCsvImportSheet by rememberSaveable { mutableStateOf(false) }
     var showAutoBackupSheet by rememberSaveable { mutableStateOf(false) }
     var showLedgerSearch by rememberSaveable { mutableStateOf(false) }
-    val pickAutoBackupFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) settingsViewModel.onAutoBackupFolderPicked(uri)
+    LaunchedEffect(context.applicationContext) {
+        com.quietledger.app.core.work.AutoBackupRunner.reconcilePermissions(context.applicationContext)
     }
     var ledgerSubTab by rememberSaveable { mutableStateOf(LedgerSubTab.DETAILS) }
     val openCapture: () -> Unit = {
@@ -361,19 +359,8 @@ fun AppRoot(
                             AutoBackupSheet(
                                 config = settingsState.autoBackup,
                                 isRunning = settingsState.autoBackupRunning,
-                                onPickFolder = { pickAutoBackupFolder.launch(null) },
                                 onRunNow = settingsViewModel::runAutoBackupNow,
-                                onSave = { enabled, interval, customDays, hour, minute, retentionCount ->
-                                    settingsViewModel.saveAutoBackupConfig(
-                                        enabled = enabled,
-                                        interval = interval,
-                                        customDays = customDays,
-                                        hour = hour,
-                                        minute = minute,
-                                        retentionCount = retentionCount,
-                                    )
-                                    showAutoBackupSheet = false
-                                },
+                                onSave = settingsViewModel::saveAutoBackupConfig,
                                 onDismiss = { showAutoBackupSheet = false },
                             )
                         }

@@ -55,7 +55,10 @@ internal class WeChatDetailReader(private val waitFrame: suspend () -> Unit = { 
         service: AccessibilityService, page: List<WeChatBillRow>, row: WeChatBillRow, at: Long, active: () -> Boolean,
     ): Visit {
         fun root(): AccessibilityNodeInfo? = if (!active()) null else runCatching {
-            service.rootInActiveWindow?.takeIf { it.packageName?.toString() == PackageWhitelist.WECHAT }
+            service.rootInActiveWindow?.takeIf {
+                AccessibilityNodes.readableRoot(it, PackageWhitelist.WECHAT) &&
+                    AccessibilityNodes.ownsFocus(service, it.windowId, allowMissing = true)
+            }
         }.getOrNull()
         fun texts(node: AccessibilityNodeInfo) = AccessibilityNodes.collectLabels(node, 40, 2500)
         val current = root() ?: return Visit(false)

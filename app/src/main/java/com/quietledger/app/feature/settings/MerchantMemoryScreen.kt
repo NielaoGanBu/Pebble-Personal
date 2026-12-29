@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.database.entity.CategoryEntity
 import com.quietledger.app.core.database.entity.MerchantMemoryEntity
+import com.quietledger.app.core.privacy.SensitiveText
 import com.quietledger.app.core.ui.theme.ColorTokens
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerCard
@@ -119,7 +120,7 @@ internal fun scopeBadgeLabel(
     return "$accLabel · $typeLabel"
 }
 
-/** 纯筛选工具：自动忽略转账记忆，同时匹配原商户名、别名、分类名、付款账户名与交易类型。 */
+/** 不读取历史样本作为展示或搜索文本。 */
 internal fun filterMerchantMemories(
     memories: List<MerchantMemoryEntity>,
     query: String,
@@ -140,8 +141,7 @@ internal fun filterMerchantMemories(
             accountLabels[mem.accountId].orEmpty()
         }
         val typeLabel = txTypeDisplayName(mem.txType)
-        mem.rawSample.contains(trimmed, ignoreCase = true) ||
-            mem.merchantNormalized.contains(trimmed, ignoreCase = true) ||
+        mem.merchantNormalized.contains(trimmed, ignoreCase = true) ||
             mem.displayAlias.contains(trimmed, ignoreCase = true) ||
             catName.contains(trimmed, ignoreCase = true) ||
             accLabel.contains(trimmed, ignoreCase = true) ||
@@ -154,7 +154,7 @@ internal fun filterMerchantMemories(
  * 「商户记忆」管理页（方案 C：紧凑单行 + 平滑手风琴单开折叠展开）：
  * - 按 `(merchantNormalized, accountId, txType)` 展示与管理独立记忆；
  * - 收起态仅单行呈现主标题、别名徽标、渠道/类型微胶囊、命中次数、分类胶囊与展开箭头；
- * - 展开态平铺完整原始商户摘要（绝不截断）与底部「修改别名 / 删除记忆」操作区，同时保留左滑删与批量多选。
+ * - 展开态展示商户匹配名称与底部「修改别名 / 删除记忆」操作区，同时保留左滑删与批量多选。
  */
 @Composable
 fun MerchantMemoryScreen(
@@ -183,7 +183,10 @@ fun MerchantMemoryScreen(
     val scopedMemories = remember(memories) {
         memories.filter {
             it.txType != com.quietledger.app.core.model.TxType.TRANSFER.name &&
-                it.categoryId != "social_transfer"
+                it.categoryId != "social_transfer" &&
+                !SensitiveText.isSensitive(it.merchantNormalized) && !SensitiveText.isSensitive(it.rawSample)
+        }.map {
+            it.copy(rawSample = "", displayAlias = it.displayAlias.takeUnless(SensitiveText::isSensitive).orEmpty())
         }
     }
     val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
@@ -414,7 +417,7 @@ fun MerchantMemoryScreen(
 
     editingCategoryTarget?.let { target ->
         CategoryPickerDialog(
-            merchantName = target.displayAlias.ifBlank { target.rawSample }.ifBlank { target.merchantNormalized },
+            merchantName = target.displayAlias.ifBlank { target.merchantNormalized },
             currentCategoryId = target.categoryId,
             categories = categories,
             onSelect = { catId ->
@@ -427,7 +430,7 @@ fun MerchantMemoryScreen(
 
     editingAliasTarget?.let { target ->
         AliasEditDialog(
-            rawMerchant = target.rawSample.ifBlank { target.merchantNormalized },
+            rawMerchant = target.merchantNormalized,
             initialAlias = target.displayAlias,
             onSave = { alias ->
                 onUpdateAlias(target, alias)
@@ -438,7 +441,7 @@ fun MerchantMemoryScreen(
     }
 
     deletingTarget?.let { target ->
-        val rawLabel = target.rawSample.ifBlank { target.merchantNormalized }
+        val rawLabel = target.merchantNormalized
         val scopeLabel = scopeBadgeLabel(target, accountLabels)
         val displayName = if (target.displayAlias.isNotBlank()) {
             "$rawLabel（${target.displayAlias}）"
@@ -625,7 +628,7 @@ private fun MerchantMemoryAccordionCard(
     val pillBorder = if (isDark) colors.red.copy(alpha = 0.30f) else Color(0x3DD1433A)
     val pillFg = if (isDark) colors.red else Color(0xFFD1433A)
 
-    val rawLabel = memory.rawSample.ifBlank { memory.merchantNormalized }
+    val rawLabel = memory.merchantNormalized
     val hasAlias = memory.displayAlias.isNotBlank()
     val primaryTitle = if (hasAlias) memory.displayAlias else rawLabel
 
@@ -768,7 +771,7 @@ private fun MerchantMemoryAccordionCard(
                                 )
                             }
                             QuietLedgerText(
-                                "已命中 ${memory.hitCount} 次",
+                                if (memory.hitCount == 0) "自动收录" else "已命中 ${memory.hitCount} 次",
                                 token = TypeTokens.caption2,
                                 color = colors.labelTertiary,
                                 maxLines = 1,
@@ -895,7 +898,7 @@ private fun MerchantMemoryAccordionCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         QuietLedgerText(
-                            "原始商户摘要（对账保留）",
+                            "用于匹配账单的商户名",
                             token = TypeTokens.caption2,
                             color = colors.labelSecondary,
                             tabular = false,
@@ -1051,7 +1054,7 @@ private fun AliasEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuietLedgerText(
-                    "原摘要：$rawMerchant",
+                    "商户名：$rawMerchant",
                     token = TypeTokens.footnote,
                     color = colors.labelSecondary,
                     tabular = false,

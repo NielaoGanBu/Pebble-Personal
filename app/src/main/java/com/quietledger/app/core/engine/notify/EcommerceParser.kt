@@ -20,7 +20,7 @@ object EcommerceParser {
     fun parse(payload: NotificationPayload): NotifyEvent.EcommerceSignal? {
         val source = PackageWhitelist.ecommerceSourceOf(payload.packageName) ?: return null
         val text = payload.combinedText
-        if (text.isBlank() || payload.postTime <= 0L) return null
+        if (text.isBlank() || payload.postTime <= 0L || payload.isSensitive) return null
         val keywords = PAY_KEYWORDS[source] ?: return null
         if (keywords.none { text.contains(it) }) return null
         val hint = SignalHints.hintOf(source)

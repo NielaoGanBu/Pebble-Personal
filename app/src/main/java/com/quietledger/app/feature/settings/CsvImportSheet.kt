@@ -27,10 +27,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,8 +51,32 @@ import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.feature.ledger.common.GlyphKind
 import com.quietledger.app.feature.ledger.common.LedgerGlyph
 import com.quietledger.app.feature.ledger.common.QuietCloseHitArea
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+// 提供方和解析器的异常可能包含完整 URI 或账单原文。只向界面返回固定提示。
+internal fun readCsvForImport(onShowHint: (String) -> Unit, open: () -> InputStream?): String? =
+    try {
+        open()?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        onShowHint("读取 CSV 文件失败，请检查文件和读取权限")
+        null
+    }
+
+internal suspend fun previewCsvForImport(
+    csvText: String,
+    onPreview: suspend (String) -> CsvImportPreview,
+): CsvImportPreview = try {
+    withContext(Dispatchers.IO) { onPreview(csvText) }
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    CsvImportPreview(headerError = "解析 CSV 失败，请检查表头和文件格式")
+}
 
 /**
  * 增量导入账单（支持 AI 整理标准 CSV）底部面板：
@@ -72,41 +98,22 @@ fun CsvImportSheet(
     val accent = colors.blue
     val accentSoft = colors.blue.copy(alpha = 0.12f)
 
+    // 只在面板的当前组合中保留正文，输入框也不向系统保存状态注册内容。
     var csvText by remember { mutableStateOf("") }
     var updateBalance by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(CsvImportPreview()) }
-    var previewError by remember { mutableStateOf<String?>(null) }
+    val previewError = preview.headerError
     var importing by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    stream.readBytes().toString(Charsets.UTF_8)
-                }.orEmpty()
-            }.onSuccess { content ->
-                csvText = content
-            }.onFailure { err ->
-                onShowHint("读取 CSV 文件失败：${err.message ?: "未知错误"}")
-            }
+            readCsvForImport(onShowHint) { context.contentResolver.openInputStream(uri) }
+                ?.let { csvText = it }
         }
     }
 
     LaunchedEffect(csvText) {
-        if (csvText.isBlank()) {
-            preview = CsvImportPreview()
-            previewError = null
-        } else {
-            runCatching {
-                withContext(Dispatchers.IO) { onPreview(csvText) }
-            }.onSuccess { p ->
-                preview = p
-                previewError = p.headerError
-            }.onFailure { err ->
-                preview = CsvImportPreview()
-                previewError = err.message ?: "解析失败"
-            }
-        }
+        preview = if (csvText.isBlank()) CsvImportPreview() else previewCsvForImport(csvText, onPreview)
     }
 
     ModalBottomSheet(
@@ -193,13 +200,15 @@ fun CsvImportSheet(
                             tabular = false,
                         )
                     }
-                    BasicTextField(
-                        value = csvText,
-                        onValueChange = { csvText = it },
-                        textStyle = TypeTokens.mono.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(accent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                    )
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                        BasicTextField(
+                            value = csvText,
+                            onValueChange = { csvText = it },
+                            textStyle = TypeTokens.mono.style.copy(color = colors.label),
+                            cursorBrush = SolidColor(accent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        )
+                    }
                 }
 
                 // 3. 预览统计条
@@ -212,11 +221,8 @@ fun CsvImportSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         QuietLedgerText(
-                            text = if (hasErr) {
-                                previewError!!
-                            } else {
-                                "识别有效流水 ${preview.validCount} 条，预计新增 ${preview.newCount} 条，自动跳过重复 ${preview.duplicateCount} 条，格式异常 ${preview.invalidCount} 条"
-                            },
+                            text = previewError ?:
+                                "识别有效流水 ${preview.validCount} 条，预计新增 ${preview.newCount} 条，自动跳过重复 ${preview.duplicateCount} 条，格式异常 ${preview.invalidCount} 条",
                             token = TypeTokens.footnote.copy(weight = 600),
                             color = if (hasErr) colors.red else accent,
                         )

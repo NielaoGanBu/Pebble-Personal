@@ -3,6 +3,7 @@ package com.google.android.accessibility.selecttospeak
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -14,6 +15,7 @@ import com.quietledger.app.core.engine.payment.AlipayBillPageParser
 import com.quietledger.app.core.engine.wechat.WeChatBillParser
 import com.quietledger.app.core.engine.wechat.WeChatTextNormalizer
 import com.quietledger.app.core.engine.wechat.WeChatWalletBalanceParser
+import com.quietledger.app.core.privacy.SensitiveText
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import com.quietledger.app.feature.capture.accessibility.AccessibilityNodes
 import com.quietledger.app.feature.capture.accessibility.AlipayPatrol
@@ -319,11 +321,12 @@ class SelectToSpeakService : AccessibilityService() {
             return
         }
         if (pkg == PackageWhitelist.WECHAT && wechatDetails?.busy == true) return
+        if (event.isPassword || (Build.VERSION.SDK_INT >= 34 && event.isAccessibilityDataSensitive)) return
         val eventType = event.eventType
         if (eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
             if (pkg == PackageWhitelist.WECHAT) {
                 val toastTexts = event.text.orEmpty().mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }
-                if (toastTexts.isNotEmpty()) {
+                if (toastTexts.isNotEmpty() && !SensitiveText.isSensitive(toastTexts.joinToString("\n"))) {
                     val db = LedgerCaptureBridge.databaseOrNull() ?: return
                     val now = System.currentTimeMillis()
                     dispatchWeChat {
@@ -352,7 +355,8 @@ class SelectToSpeakService : AccessibilityService() {
         val isScrolled = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
         lastContentAt = System.currentTimeMillis()
         pendingScan?.let(handler::removeCallbacks)
-        val task = Runnable { dispatchCapture(pkg, isScrolled) }
+        val window = event.windowId
+        val task = Runnable { dispatchCapture(pkg, isScrolled, window) }
         pendingScan = task
         val delayMs = if (pkg == PackageWhitelist.WECHAT &&
             autoNavigatePackage != PackageWhitelist.WECHAT &&
@@ -365,7 +369,7 @@ class SelectToSpeakService : AccessibilityService() {
         handler.postDelayed(task, delayMs)
     }
 
-    private fun dispatchCapture(pkg: String, isScrolled: Boolean) {
+    private fun dispatchCapture(pkg: String, isScrolled: Boolean, eventWindow: Int? = null) {
         val root = runCatching { rootInActiveWindow }.getOrNull()
         val rootPkg = runCatching { root?.packageName?.toString() }.getOrNull()
         val expectedPkg = patrolExpectedPackage
@@ -377,7 +381,7 @@ class SelectToSpeakService : AccessibilityService() {
                 return
             }
         }
-        if (rootPkg != null && rootPkg != pkg) return
+        if (root == null || rootPkg != pkg || (eventWindow != null && root.windowId != eventWindow)) return
         val now = System.currentTimeMillis()
         val db = LedgerCaptureBridge.databaseOrNull() ?: return
 
@@ -610,28 +614,18 @@ class SelectToSpeakService : AccessibilityService() {
         val preferTop = if (target == WeChatNavNavigator.Target.BILL) 0.28f else null
         val preferBottom = if (target == WeChatNavNavigator.Target.ME_TAB) 0.72f else null
         val simplifiedTargets = target.labels.map(WeChatTextNormalizer::toSimplified).distinct()
-        val candidateRoots = buildList {
-            add(root)
-            runCatching {
-                windows.orEmpty().forEach { w ->
-                    val wRoot = w?.root ?: return@forEach
-                    val wPkg = runCatching { wRoot.packageName?.toString() }.getOrNull()
-                    if (wPkg == PackageWhitelist.WECHAT && wRoot !== root) add(wRoot)
-                }
-            }
-        }
-        val hit = candidateRoots.firstNotNullOfOrNull { r ->
-            AccessibilityNodes.findBestNavNode(
-                root = r,
-                simplifiedTargets = simplifiedTargets,
-                screenWidth = dm.widthPixels,
-                screenHeight = dm.heightPixels,
-                preferTopMaxYRatio = preferTop,
-                preferBottomMinYRatio = preferBottom,
-                maxDepth = MAX_TREE_DEPTH,
-                normalizer = WeChatTextNormalizer::toSimplified,
-            )
-        } ?: return false
+        // 账单页判断和导航只使用同一活动窗口，不枚举同包的后台页面。
+        val hit = AccessibilityNodes.findBestNavNode(
+            root = root,
+            simplifiedTargets = simplifiedTargets,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+            preferTopMaxYRatio = preferTop,
+            preferBottomMinYRatio = preferBottom,
+            maxDepth = MAX_TREE_DEPTH,
+            normalizer = WeChatTextNormalizer::toSimplified,
+        ) ?: return false
+        if (!AccessibilityNodes.ownsFocus(this, root.windowId, allowMissing = true)) return false
 
         if (!preferGesture && AccessibilityNodes.clickClickableAncestor(hit)) {
             return true
@@ -658,7 +652,10 @@ class SelectToSpeakService : AccessibilityService() {
             activeBillScrollPkg = pkg
             val dm = resources.displayMetrics
             val scrolled = runCatching {
-                dispatchGesture(RpaGesture.scrollDown(dm.widthPixels, dm.heightPixels), null, null)
+                val current = rootInActiveWindow
+                current != null && AccessibilityNodes.readableRoot(current, pkg) &&
+                    AccessibilityNodes.ownsFocus(this, current.windowId, allowMissing = true) &&
+                    dispatchGesture(RpaGesture.scrollDown(dm.widthPixels, dm.heightPixels), null, null)
             }.getOrDefault(false)
             Log.i(TAG, "bill scroll: pkg=$pkg remaining=$billScrollRemaining dispatched=$scrolled")
             if (scrolled) {

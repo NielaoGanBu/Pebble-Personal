@@ -123,7 +123,7 @@ data class Category(
     }
 }
 
-/** SPEC §6 `merchant_memory`：用户改过一次即写入，下次直接走 TIER1_MEMORY。 */
+/** SPEC §6 `merchant_memory`：自动收录时为零次确认，用户指定分类或别名后计数转正。 */
 data class MerchantMemory(
     val merchantNormalized: String,
     val categoryId: String,
@@ -133,7 +133,7 @@ data class MerchantMemory(
     init {
         require(merchantNormalized.isNotBlank()) { "归一化商户名不可为空" }
         require(categoryId.isNotBlank()) { "记忆必须指向分类" }
-        require(hitCount >= 1) { "hitCount 至少为 1" }
+        require(hitCount >= 0) { "hitCount 不可为负数" }
     }
 }
 

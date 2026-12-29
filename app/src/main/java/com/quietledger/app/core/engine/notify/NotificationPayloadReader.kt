@@ -5,9 +5,10 @@ import android.service.notification.StatusBarNotification
 import com.quietledger.app.core.database.entity.PendingSignalEntity
 import com.quietledger.app.core.model.SignalSource
 import com.quietledger.app.core.model.TimeWindows
+import com.quietledger.app.core.privacy.SensitiveText
 
 /**
- * `StatusBarNotification` → [NotificationPayload] 的唯一转换点。只做文本搬运、不做判定；
+ * `StatusBarNotification` → [NotificationPayload] 的唯一转换点。先过滤敏感通知，再选择展示文本；
  * 折叠通知的金额常在 `EXTRA_TEXT_LINES` 或同 `groupKey` 子通知里，`groupKey == null` 时不合并外部通知。
  */
 object NotificationPayloadReader {
@@ -19,11 +20,11 @@ object NotificationPayloadReader {
                 it.packageName == sbn.packageName && !summary(it) &&
                     GroupMergeRules.shouldMerge(sbn.groupKey, sbn.key, it.groupKey, it.key)
             }) return null
-        return read(sbn)
+        return read(sbn).takeUnless { it.combinedText.isBlank() || it.isSensitive }
     }
 
     fun read(sbn: StatusBarNotification, active: List<StatusBarNotification> = emptyList()): NotificationPayload {
-        val own = extract(sbn)
+        val own = readNotice(sbn) ?: return NotificationPayload(sbn.packageName, postTime = sbn.postTime, groupKey = sbn.groupKey)
         // 折叠行可能是同额的两笔交易，保留次数。展开文本和正文只取一份。
         if (BankApp.forPackage(sbn.packageName) != null) {
             return NotificationPayload(sbn.packageName, own.title, own.text, own.lines, sbn.postTime, sbn.groupKey)
@@ -33,23 +34,24 @@ object NotificationPayloadReader {
             it.packageName == sbn.packageName && PackageWhitelist.isAllowed(it.packageName) && sbn.groupKey != null &&
                 GroupMergeRules.shouldMerge(sbn.groupKey, sbn.key, it.groupKey, it.key)
         }
-        val self = NotificationNotice(sbn.packageName, sbn.key, sbn.groupKey, own.title, own.text, own.lines)
-        return assemblePayload(self, listOf(self) + siblings.map { it.asNotice(extract(it)) }, sbn.postTime)
+        return assemblePayload(own, siblings.mapNotNull(::readNotice), sbn.postTime)
     }
 
-    private fun StatusBarNotification.asNotice(e: Extracted) =
-        NotificationNotice(packageName, key, groupKey, e.title, e.text, e.lines)
-    private class Extracted(val title: String, val text: String, val lines: List<String>)
-
-    private fun extract(sbn: StatusBarNotification): Extracted {
-        val extras = sbn.notification?.extras ?: return Extracted("", "", emptyList())
+    internal fun readNotice(sbn: StatusBarNotification): NotificationNotice? {
+        if (!PackageWhitelist.isAllowed(sbn.packageName)) return null
+        val extras = sbn.notification?.extras ?: return null
+        fun value(key: String) = extras.getCharSequence(key)?.toString().orEmpty()
+        val title = value(Notification.EXTRA_TITLE)
+        val text = value(Notification.EXTRA_TEXT)
         val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }.orEmpty()
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        return Extracted(
-            extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
-            lines.ifEmpty { if (bigText.isNotBlank()) listOf(bigText) else emptyList() })
+        val bigText = value(Notification.EXTRA_BIG_TEXT)
+        // 展开标题、摘要和长正文仅作排除依据。即使有逐行文本，也不能跳过长正文里的认证提示。
+        val secondary = listOf(value(Notification.EXTRA_TITLE_BIG), bigText, value(Notification.EXTRA_SUB_TEXT),
+            value(Notification.EXTRA_SUMMARY_TEXT), value(Notification.EXTRA_INFO_TEXT))
+        if (secondary.any(String::isNotBlank) && SensitiveText.isSensitive(secondary.joinToString("\n"))) return null
+        return NotificationNotice(sbn.packageName, sbn.key, sbn.groupKey, title, text,
+            lines.ifEmpty { listOf(bigText).filter(String::isNotBlank) }).takeUnless { it.isSensitive }
     }
 
     /** 电商信号 → `pending_signals` 实体；`consumed` 恒为 false，交由融合引擎消费。 */

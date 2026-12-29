@@ -1,5 +1,7 @@
 package com.quietledger.app.core.engine.notify
 
+import com.quietledger.app.core.privacy.SensitiveText
+
 /**
  * 从 `StatusBarNotification` 摘出来的纯 Kotlin 快照（不引用任何 android.*），
  * 便于在 JVM 单测里逐字回放真实通知文本。
@@ -20,7 +22,15 @@ data class NotificationPayload(
         (listOf(title) + textLines + listOf(text))
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
     }
+
+    // 折叠正文、标题和展开行必须在拆行前一起检查，避免单独一行看似正常的扣款被放行。
+    internal val isSensitive: Boolean by lazy { sensitiveNotice(title, text, textLines) }
 }
+
+// 不先去重。标题与折叠正文可能共同组成一个标签，展开行也可能将标签拆开。
+private fun sensitiveNotice(title: String, text: String, lines: List<String>): Boolean =
+    SensitiveText.isSensitive("$title\n$text") ||
+        (lines.isNotEmpty() && SensitiveText.isSensitive((listOf(title) + lines + text).joinToString("\n")))
 
 /**
  * 折叠通知的同组判定（SPEC §2 隐私硬护栏）：**`groupKey == null` 时绝不合并**。
@@ -39,12 +49,17 @@ data class NotificationNotice(
     val title: String = "",
     val text: String = "",
     val lines: List<String> = emptyList()
-)
+) {
+    internal val isSensitive: Boolean by lazy { sensitiveNotice(title, text, lines) }
+}
 
 /** `groupKey == null` 时只取自身，绝不碰任何外部通知；子通知正文按条保留，不先拼串。 */
 fun assemblePayload(self: NotificationNotice, active: List<NotificationNotice>, postTime: Long): NotificationPayload {
+    if (self.isSensitive) return NotificationPayload(self.packageName, postTime = postTime, groupKey = self.groupKey)
     val others = active.filter { it.packageName == self.packageName &&
-        GroupMergeRules.shouldMerge(self.groupKey, self.key, it.groupKey, it.key) }
+        GroupMergeRules.shouldMerge(self.groupKey, self.key, it.groupKey, it.key) &&
+        // 合并时会丢弃子通知标题，必须先按原通知检查。独立的安全子通知仍可处理。
+        !it.isSensitive }
     // 每条 text 与每行 line 各算一条独立文本：拼串后 AMOUNT_REGEX 只会取到第一笔金额。
     val texts = (self.lines + listOf(self.text) + others.flatMap { it.lines + listOf(it.text) })
         .map(String::trim).filter(String::isNotEmpty).distinct()

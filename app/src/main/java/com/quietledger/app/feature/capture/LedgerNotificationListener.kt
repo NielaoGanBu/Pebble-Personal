@@ -12,6 +12,7 @@ import com.quietledger.app.core.engine.notify.NotificationPayloadReader
 import com.quietledger.app.core.engine.notify.NotificationRouter
 import com.quietledger.app.core.engine.notify.NotifyEvent
 import com.quietledger.app.core.engine.notify.PackageWhitelist
+import com.quietledger.app.core.engine.notify.assemblePayload
 import com.quietledger.app.core.engine.payment.CaptureDecision
 import com.quietledger.app.core.work.CleanupWorker
 import kotlinx.coroutines.CoroutineScope
@@ -96,35 +97,39 @@ class LedgerNotificationListener : NotificationListenerService() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val sbnKey = sbn.key.orEmpty()
         val sbnWhen = sbn.notification?.`when` ?: 0L
-        val activeAll = runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+        val self = runCatching { NotificationPayloadReader.readNotice(sbn) }.getOrNull() ?: return
+        val activeAll = if (self.groupKey == null) emptyList() else
+            runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
         // 过滤掉此前已被本服务消费过的同组兄弟通知，防止新通知到达时因旧通知仍在通知栏而被拿新 postTime 重读一遍
-        val unseenSiblings = activeAll.filter { other ->
+        val unseenSiblings = activeAll.mapNotNull { other ->
             if (other.packageName != packageName ||
                 !GroupMergeRules.shouldMerge(sbn.groupKey, sbnKey, other.groupKey, other.key.orEmpty())
             ) {
-                return@filter false
+                return@mapNotNull null
             }
-            val otherOwn = runCatching { NotificationPayloadReader.read(other) }.getOrNull() ?: return@filter false
-            !recentCache.isDuplicate(
+            val notice = runCatching { NotificationPayloadReader.readNotice(other) }.getOrNull() ?: return@mapNotNull null
+            val otherOwn = assemblePayload(notice, emptyList(), other.postTime)
+            val postedWhen = other.notification?.`when` ?: 0L
+            if (recentCache.isDuplicate(
                 packageName = other.packageName,
                 sbnKey = other.key.orEmpty(),
-                notificationWhen = other.notification?.`when` ?: 0L,
+                notificationWhen = postedWhen,
                 combinedText = otherOwn.combinedText,
                 nowElapsedMs = nowElapsed,
-            )
+            )) null else Triple(notice, postedWhen, otherOwn.combinedText)
         }
         // 同组合并由 GroupMergeRules 兜底：groupKey 为 null 时不会读入任何外部通知文本。
-        val payload = runCatching { NotificationPayloadReader.read(sbn, unseenSiblings) }.getOrNull() ?: return
+        val payload = assemblePayload(self, unseenSiblings.map { it.first }, sbn.postTime)
+        if (payload.isSensitive || payload.combinedText.isBlank()) return
         if (!recentCache.markIfNew(packageName, sbnKey, sbnWhen, payload.combinedText, nowElapsed)) {
             return
         }
-        unseenSiblings.forEach { other ->
-            val otherOwn = runCatching { NotificationPayloadReader.read(other) }.getOrNull() ?: return@forEach
+        unseenSiblings.forEach { (other, postedWhen, combinedText) ->
             recentCache.markIfNew(
                 packageName = other.packageName,
-                sbnKey = other.key.orEmpty(),
-                notificationWhen = other.notification?.`when` ?: 0L,
-                combinedText = otherOwn.combinedText,
+                sbnKey = other.key,
+                notificationWhen = postedWhen,
+                combinedText = combinedText,
                 nowElapsedMs = nowElapsed,
             )
         }

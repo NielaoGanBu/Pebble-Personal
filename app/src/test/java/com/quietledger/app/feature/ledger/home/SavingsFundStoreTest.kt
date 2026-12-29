@@ -2,6 +2,7 @@ package com.quietledger.app.feature.ledger.home
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.quietledger.app.core.backup.BackupEncryption
 import com.quietledger.app.core.model.Account
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
@@ -142,11 +143,14 @@ class SavingsFundStoreTest {
         SavingsFundStore.calibrateBalance(context, 8000L, "修正", 2000)
         val file = java.io.File.createTempFile("fund", ".json", context.cacheDir)
         val uri = android.net.Uri.fromFile(file)
+        val password = java.util.UUID.randomUUID().toString().toCharArray()
         val text = try {
             com.quietledger.app.feature.ledger.ledger.writeSavingsFile(context.contentResolver, uri,
-                SavingsFundStore.exportText(context))
-            com.quietledger.app.feature.ledger.ledger.readSavingsFile(context.contentResolver, uri)
+                BackupEncryption.encrypt(SavingsFundStore.exportText(context), password))
+            val encrypted = com.quietledger.app.feature.ledger.ledger.readSavingsFile(context.contentResolver, uri)
+            BackupEncryption.decrypt(encrypted, password)
         } finally {
+            password.fill('\u0000')
             file.delete()
         }
         SavingsFundStore.deleteRecord(context, a.records.single().id)

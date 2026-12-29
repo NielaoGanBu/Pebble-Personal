@@ -1,6 +1,7 @@
 package com.quietledger.app.feature.capture
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,7 +17,7 @@ import com.quietledger.app.MainActivity
 import com.quietledger.app.R
 
 /**
- * 采集链路健康提醒（`POST_NOTIFICATIONS` 的唯一实际用途）。
+ * 采集链路健康提醒。
  *
  * 真机实测（测试设备 / 系统服务）：通知监听服务会在系统侧静默掉线——
  * 授权记录还在、`ServiceRecord` 也绑着，但不再出现在 `Live notification listeners` 里，
@@ -148,11 +149,12 @@ object CaptureHealthNotifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         // minSdk = 26（`Build.VERSION_CODES.O`），带 channel 的构造永远可用，不做版本分支。
-        val notification = android.app.Notification.Builder(context, CHANNEL_ID)
+        val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle(text.first)
             .setContentText(text.second)
-            .setStyle(android.app.Notification.BigTextStyle().bigText(text.second))
+            .setStyle(Notification.BigTextStyle().bigText(text.second))
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setContentIntent(open)
             .setAutoCancel(true)
             // 同一状态只响一次，避免每次进程重启都打扰。
@@ -168,7 +170,9 @@ object CaptureHealthNotifier {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             // LOW：这是状态提示而非提醒，不该响铃打断。
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                },
             )
         }
     }

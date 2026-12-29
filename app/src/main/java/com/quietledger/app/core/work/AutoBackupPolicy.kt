@@ -64,6 +64,7 @@ data class AutoBackupConfig(
     val nextScheduledAt: Long = 0L,
     val lastError: String? = null,
     val lastNotifiedFailureAt: Long = 0L,
+    val hasPassword: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_HOUR = 3
@@ -78,6 +79,7 @@ data class AutoBackupConfig(
         hour = hour.coerceIn(0, 23),
         minute = minute.coerceIn(0, 59),
         retentionCount = if (retentionCount <= 0) 0 else retentionCount,
+        lastError = AutoBackupError.sanitize(lastError),
     )
 
     fun effectiveDays(): Int = when (interval) {
@@ -89,6 +91,21 @@ data class AutoBackupConfig(
     fun cadenceSummary(): String = when (interval) {
         AutoBackupInterval.CUSTOM_DAYS -> "每 ${effectiveDays()} 天"
         else -> interval.label
+    }
+}
+
+/** 只允许预定义的错误文案进入设置、通知和持久化状态，兼容升级前保存的任意异常消息。 */
+internal object AutoBackupError {
+    const val PASSWORD_REQUIRED = "自动备份已暂停，请设置备份口令"
+    const val DIRECTORY = "目录授权已失效"
+    const val WRITE = "备份失败，请检查目录权限和剩余空间"
+    const val SAVE = "设置未保存，请检查口令和目录权限"
+    const val RELEASE = "旧目录授权未能释放，下次启动时将重试"
+
+    fun sanitize(value: String?): String? = when (value) {
+        null, "" -> null
+        PASSWORD_REQUIRED, DIRECTORY, WRITE, RELEASE -> value
+        else -> WRITE
     }
 }
 
@@ -105,12 +122,13 @@ data class AutoBackupFileMeta<T>(
  * 自动备份排程、文件名与滚动保留纯策略（无 Android/Context 依赖，可独立单测）。
  */
 object AutoBackupPolicy {
-    const val FILE_PREFIX = "quietledger-auto-"
+    // 只轮换新格式的加密文件。旧版明文由用户自行保管或删除。
+    const val FILE_PREFIX = "quietledger-auto-encrypted-"
     const val FILE_SUFFIX = ".json"
     const val FAILURE_NOTIFY_COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
     private val FILE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-    private val NAME_STAMP_REGEX = Regex("""^quietledger-auto-(\d{8}-\d{6})(?: \(\d+\))?\.json$""")
+    private val NAME_STAMP_REGEX = Regex("""^quietledger-auto-encrypted-(\d{8}-\d{6})(?:-\d+| \(\d+\))?\.json$""")
 
     /** 生成自动备份文件名（精确到秒，避免同一分钟多次触发冲突）。 */
     fun backupFileName(nowMillis: Long, zone: ZoneId = LedgerZone.current): String {
@@ -120,7 +138,7 @@ object AutoBackupPolicy {
 
     /** 判断文件名是否为本功能生成的自动备份文件（绝不触碰手动备份或其他文件）。 */
     fun isAutoBackupFileName(name: String?): Boolean =
-        name != null && name.startsWith(FILE_PREFIX) && name.endsWith(FILE_SUFFIX)
+        name != null && NAME_STAMP_REGEX.matches(name)
 
     /**
      * 计算下一次计划触发时间戳（UTC millis）。

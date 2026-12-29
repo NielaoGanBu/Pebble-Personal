@@ -21,9 +21,13 @@ import androidx.compose.ui.unit.dp;
 import androidx.lifecycle.ViewModel; import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.quietledger.app.core.backup.BackupRepository; import com.quietledger.app.core.backup.RestoreResult
+import com.quietledger.app.core.backup.BackupDocument
+import com.quietledger.app.core.backup.BackupEncryption
+import com.quietledger.app.core.backup.rememberManualBackupActions
 import com.quietledger.app.QuietLedgerApp
 import com.quietledger.app.core.database.AppDatabase; import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.database.entity.CategoryEntity; import com.quietledger.app.core.database.entity.MerchantMemoryEntity
+import com.quietledger.app.core.privacy.SensitiveText
 import com.quietledger.app.core.model.ClassifyTier; import com.quietledger.app.core.model.ReviewStatus; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.ui.theme.*
 import com.quietledger.app.feature.ledger.common.*
@@ -79,9 +83,11 @@ class SettingsViewModel(
     val accounts: StateFlow<List<AccountEntity>> = db.accountDao()
         .observeVisibleAccounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    fun backupJson(uri: Uri) = run("备份") { repo.exportTo(uri) }
+    suspend fun backupJson(): String = repo.exportText()
     fun exportCsv(uri: Uri) = run("导出 CSV") { repo.exportCsvTo(uri) }
-    fun restore(uri: Uri) = run("恢复") { repo.restoreFrom(uri) }
+    fun restore(text: String) = run("恢复") {
+        repo.restoreText(text).also { if (it is RestoreResult.Restored) QuietLedgerApp.notifyLedgerChanged() }
+    }
     suspend fun previewCsvImport(csvText: String): com.quietledger.app.core.backup.CsvImportPreview =
         withContext(Dispatchers.IO) {
             com.quietledger.app.core.backup.CsvBillImporter.preview(db, csvText)
@@ -102,7 +108,7 @@ class SettingsViewModel(
                 onDone(true)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                _state.value = _state.value.copy(toast = "增量导入失败：${err.message ?: "未知错误"}")
+                _state.value = _state.value.copy(toast = "增量导入失败，请检查 CSV 格式与内容")
                 onDone(false)
             }
         }
@@ -122,73 +128,29 @@ class SettingsViewModel(
         }
     }
 
-    fun onAutoBackupFolderPicked(treeUri: Uri) {
-        val ctx = appContext ?: return
-        val (uriString, folderName) = com.quietledger.app.core.work.AutoBackupRunner.persistTreePermission(ctx, treeUri)
-        val now = System.currentTimeMillis()
-        val updated = com.quietledger.app.core.work.AutoBackupStore.update(ctx) { prev ->
-            val withDir = prev.copy(
-                treeUri = uriString,
-                folderName = folderName ?: prev.folderName,
-                lastError = null,
-            )
-            val nextAt = if (withDir.enabled) {
-                com.quietledger.app.core.work.AutoBackupPolicy.computeNextTriggerAt(
-                    now,
-                    withDir,
-                    afterBackupSuccess = false,
-                )
-            } else {
-                0L
-            }
-            withDir.copy(nextScheduledAt = nextAt)
+    suspend fun saveAutoBackupConfig(
+        draft: com.quietledger.app.core.work.AutoBackupConfig,
+        password: CharArray?,
+    ): String? {
+        val ctx = appContext ?: run {
+            password?.fill('\u0000')
+            return com.quietledger.app.core.work.AutoBackupError.SAVE
         }
-        if (updated.enabled) {
-            com.quietledger.app.core.work.AutoBackupWorker.syncSchedule(ctx, nowMillis = now)
+        val updated = try {
+            com.quietledger.app.core.work.AutoBackupRunner.saveSettings(ctx, draft, password)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return com.quietledger.app.core.work.AutoBackupError.SAVE
         }
-        _state.value = _state.value.copy(
-            autoBackup = updated,
-            toast = "已选定自动备份目录：${updated.folderName ?: "已选目录"}",
-        )
-    }
-
-    fun saveAutoBackupConfig(
-        enabled: Boolean,
-        interval: com.quietledger.app.core.work.AutoBackupInterval,
-        customDays: Int,
-        hour: Int,
-        minute: Int,
-        retentionCount: Int,
-    ) {
-        val ctx = appContext ?: return
-        val now = System.currentTimeMillis()
-        val updated = com.quietledger.app.core.work.AutoBackupStore.update(ctx) { prev ->
-            val draft = prev.copy(
-                enabled = enabled,
-                interval = interval,
-                customDays = customDays,
-                hour = hour,
-                minute = minute,
-                retentionCount = retentionCount,
-            ).sanitized()
-            val nextAt = if (draft.enabled && !draft.treeUri.isNullOrBlank()) {
-                com.quietledger.app.core.work.AutoBackupPolicy.computeNextTriggerAt(
-                    now,
-                    draft,
-                    afterBackupSuccess = false,
-                )
-            } else {
-                0L
-            }
-            draft.copy(nextScheduledAt = nextAt)
-        }
-        com.quietledger.app.core.work.AutoBackupWorker.syncSchedule(ctx, nowMillis = now)
-        val toastText = if (updated.enabled) {
-            "已开启自动备份 · ${updated.cadenceSummary()} %02d:%02d".format(updated.hour, updated.minute)
-        } else {
-            "已关闭自动备份"
+        val toastText = when {
+            updated.lastError != null -> updated.lastError
+            updated.treeUri == null -> "自动备份已关闭，未绑定目录"
+            updated.enabled -> "已开启加密自动备份 · ${updated.cadenceSummary()}"
+            else -> "已关闭定时备份，保留目录授权"
         }
         _state.value = _state.value.copy(autoBackup = updated, toast = toastText)
+        return null
     }
 
     fun runAutoBackupNow() {
@@ -236,8 +198,9 @@ class SettingsViewModel(
         categoryId: String,
         nowMillis: Long = System.currentTimeMillis(),
     ) = db.withTransaction {
+        val current = currentMemory(memory) ?: return@withTransaction
         db.ledgerExtrasDao().upsertMerchantMemory(
-            memory.copy(categoryId = categoryId, lastUsedAt = nowMillis),
+            current.copy(categoryId = categoryId, lastUsedAt = nowMillis),
         )
         val txType = TxType.entries.firstOrNull { it.name == memory.txType }
         if (memory.accountId == 0L || txType == null) {
@@ -259,6 +222,10 @@ class SettingsViewModel(
         }
     }
     fun updateMerchantMemoryAlias(memory: MerchantMemoryEntity, newAlias: String) {
+        if (SensitiveText.isSensitive(newAlias)) {
+            showToast("别名包含敏感信息，请修改后重试")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             updateMerchantMemoryAliasInTx(memory, newAlias)
             QuietLedgerApp.notifyLedgerChanged()
@@ -269,28 +236,39 @@ class SettingsViewModel(
         newAlias: String,
         nowMillis: Long = System.currentTimeMillis(),
     ) = db.withTransaction {
-        val rawSample = memory.rawSample.ifBlank { memory.merchantNormalized }
+        val current = currentMemory(memory) ?: return@withTransaction
+        if (SensitiveText.isSensitive(newAlias)) return@withTransaction
         val trimmed = newAlias.trim()
-        val cleanAlias = if (trimmed.isBlank() || trimmed == rawSample) "" else trimmed
-        val batchTitle = if (cleanAlias.isNotBlank()) cleanAlias else rawSample
+        val cleanAlias = if (trimmed == memory.merchantNormalized) "" else trimmed
         db.ledgerExtrasDao().upsertMerchantMemory(
-            memory.copy(
+            current.copy(
                 displayAlias = cleanAlias,
-                rawSample = rawSample,
                 lastUsedAt = nowMillis,
             ),
         )
         val txType = TxType.entries.firstOrNull { it.name == memory.txType }
         if (memory.accountId == 0L || txType == null) {
-            db.transactionDao().batchUpdateAliasByLegacyFallback(memory.merchantNormalized, batchTitle)
+            db.transactionDao().batchUpdateAliasByLegacyFallback(memory.merchantNormalized, cleanAlias)
         } else {
             db.transactionDao().batchUpdateAliasByScope(
                 merchantNormalized = memory.merchantNormalized,
                 accountId = memory.accountId,
                 txType = txType,
-                alias = batchTitle,
+                alias = cleanAlias,
             )
         }
+    }
+
+    // 仅编辑仍存在的记忆，防止打开的旧对话框在用户清理后重新写入原文。
+    private suspend fun currentMemory(key: MerchantMemoryEntity): MerchantMemoryEntity? {
+        val row = db.ledgerExtrasDao().findExactMerchantMemory(key.merchantNormalized, key.accountId, key.txType)
+            ?: return null
+        if (SensitiveText.isSensitive(row.merchantNormalized) || SensitiveText.isSensitive(row.rawSample)) return null
+        return row.copy(
+            hitCount = row.hitCount.coerceAtLeast(1),
+            rawSample = "",
+            displayAlias = row.displayAlias.takeUnless(SensitiveText::isSensitive).orEmpty(),
+        )
     }
     fun deleteMerchantMemory(memory: MerchantMemoryEntity) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -311,17 +289,17 @@ class SettingsViewModel(
             QuietLedgerApp.notifyLedgerChanged()
         }
     }
-    /** 结果如实回显：失败也写进 toast，不静默吞异常；`block()` 抛出的任何异常同样转成 Failed 文案。 */
+    /** 文件提供方或数据库的异常可能含路径或账单片段，仅展示受控文案。 */
     private fun run(label: String, block: suspend () -> RestoreResult) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try { block() }
                 catch (c: CancellationException) { throw c } // 协程取消必须透传，不能伪装成业务失败
-                catch (t: Throwable) { RestoreResult.Failed(t.message ?: "未知错误") }
+                catch (_: Exception) { RestoreResult.Failed("请检查文件和可用空间") }
             }
             when (result) {
                 is RestoreResult.Failed -> _state.value = _state.value.copy(toast = "${label}失败：${result.reason}")
-                is RestoreResult.Restored -> if (_state.value.toast == null) {
+                is RestoreResult.Restored -> {
                     _state.value = _state.value.copy(toast = "${label}完成 · 共 ${result.rowCount} 行")
                 }
             }
@@ -375,6 +353,8 @@ fun SettingsContent(
                 }
                 EveningReminderRows()
             }
+            ScreenPrivacySection()
+            PrivacyCleanupSection()
             SettingsGroup("备份与导出", footer = "备份不含存款基金，存款请在账单页单独导出。") {
                 if (onOpenAutoBackup != null) {
                     val (summary, status) = autoBackupRowSummary(state.autoBackup)
@@ -390,7 +370,7 @@ fun SettingsContent(
                 }
                 SettingsDivider()
                 SettingsRowView(SettingsRow("导出 CSV", GlyphKind.CSV_TABLE, LedgerTint.TEAL, SettingsAction.EXPORT_CSV,
-                    subtitle = "可用表格软件打开")) { handleAction(SettingsAction.EXPORT_CSV) }
+                    subtitle = "明文文件，包含交易和账户信息")) { handleAction(SettingsAction.EXPORT_CSV) }
                 if (onOpenCsvImport != null) {
                     SettingsDivider()
                     SettingsRowView(SettingsRow("导入 CSV", GlyphKind.CSV_TABLE, LedgerTint.BLUE, SettingsAction.IMPORT_CSV,
@@ -458,8 +438,8 @@ private fun PrivacyAboutSheet(onDismiss: () -> Unit) {
             )
             QuietLedgerText("Pebble · 隐私说明", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
             QuietLedgerText(
-                "账本与同步诊断记录保存在本机。同步诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份和导出文件由你选择保存位置，请妥善保管。\n\n" +
-                    "授权后，Pebble 从支持的应用通知和页面读取交易信息。同步时可在微信、支付宝和招行自动翻页或打开账单。可在系统设置中关闭通知使用权或无障碍服务。\n\n" +
+                "账本与同步诊断记录保存在本机。同步诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份使用口令加密，CSV 为明文。请妥善保管文件和口令。\n\n" +
+                    "按需授权后，应用从支付通知、交易页面或新短信提取交易信息。短信按服务号过滤，不读取历史收件箱。同步时可在微信、支付宝和招行自动翻页或打开账单。可在系统设置中关闭通知使用权或无障碍服务。\n\n" +
                     "Pebble 没有联网或查看网络状态的权限。支付应用仍可能需要联网。选择云盘作为备份或导出位置时，文件可由对应的存储服务同步。",
                 token = TypeTokens.footnote,
                 color = colors.labelSecondary,
@@ -669,7 +649,7 @@ private fun TimeNumberStepper(
 }
 /** 分组列表：组标题 + 白色圆角卡 + 组尾说明；标题与说明按需出现。 */
 @Composable
-private fun SettingsGroup(title: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = QuietLedgerTheme.colors
     Column(Modifier.fillMaxWidth().padding(bottom = SettingsSpec.GROUP_GAP)) {
         title?.let {
@@ -704,7 +684,7 @@ private fun SettingsRowView(row: SettingsRow, onClick: () -> Unit) {
 }
 /** 列表行骨架：[glyph] 为 null 时留出图标位，使子项标题与上一行对齐；文字放大时换行增高，不截断。 */
 @Composable
-private fun SettingsLine(
+internal fun SettingsLine(
     title: String, subtitle: String?, glyph: GlyphKind?, tint: LedgerTint, modifier: Modifier,
     trailing: @Composable RowScope.() -> Unit,
 ) {
@@ -757,25 +737,49 @@ private val TOAST_BG_DARK = Color(0xFA3A3A3C)
 /** SAF 宿主：备份/CSV 用 `ACTION_CREATE_DOCUMENT`、恢复用 `ACTION_OPEN_DOCUMENT`，零存储权限。 */
 @Composable
 fun rememberSettingsActions(viewModel: SettingsViewModel, rulesJson: String): (SettingsAction) -> Unit {
-    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(JSON_MIME)) {
-        if (it != null) viewModel.backupJson(it)
-    }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) viewModel.restore(it)
-    }
+    val resolver = LocalContext.current.contentResolver
+    val files = rememberManualBackupActions(
+        name = "主账本",
+        fileName = { BACKUP_FILE_NAME },
+        replaceLedger = true,
+        exportText = viewModel::backupJson,
+        onImport = viewModel::restore,
+        onMessage = viewModel::showToast,
+        read = { BackupDocument.read(resolver, it, BackupEncryption.MAX_PLAIN_BYTES) },
+        write = { uri, text -> BackupDocument.write(resolver, uri, text, BackupEncryption.MAX_PLAIN_BYTES) },
+    )
+    var confirmCsv by remember { mutableStateOf(false) }
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(CSV_MIME)) {
         if (it != null) viewModel.exportCsv(it)
     }
-    return remember(viewModel, rulesJson) {
-        { action -> when (action) {
-            SettingsAction.BACKUP -> backup.launch(BACKUP_FILE_NAME)
-            SettingsAction.RESTORE -> restore.launch(arrayOf(JSON_MIME, "text/plain"))
-            SettingsAction.EXPORT_CSV -> csv.launch(CSV_FILE_NAME)
+    if (confirmCsv) {
+        AlertDialog(
+            onDismissRequest = { confirmCsv = false },
+            title = { Text("确认导出明文 CSV？") },
+            text = { Text("CSV 未加密，能访问文件的人都可查看交易时间、金额、账户和商户。云盘或共享目录可能同步或共享这些信息，请选择可信位置。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCsv = false
+                    try {
+                        csv.launch(CSV_FILE_NAME)
+                    } catch (_: Exception) {
+                        viewModel.showToast("无法打开文件选择器")
+                    }
+                }) { Text("仍要导出明文") }
+            },
+            dismissButton = { TextButton(onClick = { confirmCsv = false }) { Text("取消") } },
+        )
+    }
+    return { action ->
+        when (action) {
+            SettingsAction.BACKUP -> files.backup()
+            SettingsAction.RESTORE -> files.restore()
+            SettingsAction.EXPORT_CSV -> if (!files.busy) confirmCsv = true
             SettingsAction.RELEASE_NOTES -> Unit
             SettingsAction.ABOUT -> viewModel.dismissToast()
             // 「采集与权限」/「商户分类记忆」/「自动备份」/「增量导入账单」由外部导航或弹层回调接管。
             SettingsAction.OPEN_CAPTURE, SettingsAction.OPEN_MERCHANT_MEMORY, SettingsAction.AUTO_BACKUP, SettingsAction.IMPORT_CSV -> Unit
-        } }
+        }
     }
 }
 /** assets 里的分类规则；读不到给空串，由调用方如实报错而不是伪造规则。 */

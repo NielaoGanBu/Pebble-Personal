@@ -377,7 +377,7 @@ class AppDatabaseSchemaTest {
             assertEquals(2, c.getInt(1))
             assertEquals(1700000003000L, c.getLong(2))
             assertEquals("东大", c.getString(3))
-            assertEquals("东北大学", c.getString(4))
+            assertEquals("", c.getString(4))
         }
         v6Db.query(
             "SELECT category_id, hit_count, last_used_at, display_alias, raw_sample FROM merchant_memory " +
@@ -388,7 +388,7 @@ class AppDatabaseSchemaTest {
             assertEquals(1, c.getInt(1))
             assertEquals(1700000005000L, c.getLong(2))
             assertEquals("东大", c.getString(3))
-            assertEquals("东北大学", c.getString(4))
+            assertEquals("", c.getString(4))
         }
         v6Db.query(
             "SELECT COUNT(*) FROM merchant_memory WHERE merchant_normalized = '东北大学' AND ((account_id = 3 AND tx_type = 'INCOME') OR (account_id = 0 AND tx_type = ''))",
@@ -404,7 +404,7 @@ class AppDatabaseSchemaTest {
             assertEquals("shopping", c.getString(0))
             assertEquals(2, c.getInt(1))
             assertEquals("老店别名", c.getString(2))
-            assertEquals("未匹配老店", c.getString(3))
+            assertEquals("", c.getString(3))
         }
         v6Db.close()
         ctx.deleteDatabase(dbName)

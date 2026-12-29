@@ -6,21 +6,17 @@ import com.quietledger.app.core.database.Converters
 import kotlinx.coroutines.CancellationException
 import com.quietledger.app.core.model.AccountKind; import com.quietledger.app.core.model.ReviewStatus; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
+import com.quietledger.app.feature.capture.BankNotificationLedger
 /** 恢复结果：成功带恢复行数，失败带可展示原因；调用方据此给 toast，不吞异常。 */
 sealed interface RestoreResult {
     data class Restored(val rowCount: Int) : RestoreResult
     data class Failed(val reason: String) : RestoreResult
 }
 /**
- * SAF 读写层：用户选择的 URI 经 [ContentResolver] 打开，不申请任何存储权限。
+ * 仅 CSV 直接写入 SAF。账本 JSON 是内存中间结果，文件写入前由备份调用方加密。
  * 恢复走「单事务清空 + 重插」，任一环节异常整体回滚（`withTransaction` 抛错即 ROLLBACK），绝不留下半套账本。
  */
 class BackupRepository(private val db: AppDatabase, private val resolver: ContentResolver) {
-    suspend fun exportTo(uri: Uri, nowMillis: Long = System.currentTimeMillis()): RestoreResult {
-        val payload = snapshot(nowMillis)
-        return write(uri, BackupCodec.encode(payload), payload.rowCount(), "备份写入失败")
-    }
-
     /** 内存版导出（单测与预览共用）：返回编码后的 JSON 文本。 */
     suspend fun exportText(nowMillis: Long = System.currentTimeMillis()) = BackupCodec.encode(snapshot(nowMillis))
 
@@ -32,41 +28,32 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
         return write(uri, "\uFEFF" + data.toCsv(), data.rows("transactions").size, "CSV 导出失败")
     }
 
-    suspend fun restoreFrom(uri: Uri): RestoreResult {
-        val text = try {
-            resolver.openInputStream(uri)?.use { it.readBytes().decodeToString(throwOnInvalidSequence = true) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        } ?: return RestoreResult.Failed("无法读取所选文件")
-        return restoreText(text)
-    }
-
     /** 从已读入内存的 JSON 恢复：解码失败直接返回原因，解码成功才进事务（单测可绕过 URI 验事务语义）。 */
     suspend fun restoreText(text: String): RestoreResult = when (val decoded = BackupCodec.decode(text.removePrefix("\uFEFF"))) {
-        is DecodeResult.Invalid -> RestoreResult.Failed(decoded.reason)
+        is DecodeResult.Invalid -> RestoreResult.Failed("无法识别备份格式，请检查文件。")
         is DecodeResult.Valid -> try {
+            val payload = BackupPrivacy.minimize(decoded.payload)
             UnifiedLedgerWriter.withIngestLock(db) {
-                validateRestore(decoded.payload)
+                validateRestore(payload)
                 clearAll()
-                insertAll(decoded.payload)
+                insertAll(payload)
                 ensureBuiltInCategories()
-                BalanceRecalculator.apply(db, decoded.payload)
+                BalanceRecalculator.apply(db, payload)
             }
-            RestoreResult.Restored(decoded.payload.rowCount())
+            RestoreResult.Restored(payload.rowCount())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            RestoreResult.Failed("恢复失败已回滚：${e.message ?: "未知错误"}")
+            RestoreResult.Failed("恢复失败，已保留原账本。请检查备份文件。")
         }
     }
 
-    /** 全表快照：列名即真实列名，值统一 String/Long/null。 */
-    suspend fun snapshot(nowMillis: Long): BackupPayload = db.withTransaction {
-        val tables = LinkedHashMap<String, List<Map<String, Any?>>>()
-        for (name in BackupCodec.TABLE_ORDER) tables[name] = readTable(name)
-        BackupPayload.of(nowMillis, tables)
+    /** 一致快照：不读取临时信号，离开数据库事务后再筛选导出字段。 */
+    suspend fun snapshot(nowMillis: Long): BackupPayload {
+        val tables = db.withTransaction {
+            BackupCodec.TABLE_ORDER.filterNot { it == "pending_signals" }.associateWith(::readTable)
+        }
+        return BackupPrivacy.minimize(BackupPayload.of(nowMillis, tables))
     }
 
     // SQLite 会隐式转换列类型，必须在清库前拒绝 Room 无法还原的数据和会丢失的延迟外键。
@@ -98,8 +85,11 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
             }
         }
         for (row in payload.rows("sync_reviews")) {
-            require(row["account_id"] in accountIds && (row["amount_cents"] as Long) > 0L &&
-                (row["occurred_at"] as Long) > 0L && (row["dedup_hash"] as String).isNotBlank()) { "同步核对记录无效" }
+            // 多卡通知无法自动选卡时，核对记录暂以 0 表示待用户选择。
+            val hash = row["dedup_hash"] as String
+            val unassigned = row["account_id"] == 0L && BankNotificationLedger.owns(hash)
+            require((unassigned || row["account_id"] in accountIds) && (row["amount_cents"] as Long) > 0L &&
+                (row["occurred_at"] as Long) > 0L && hash.isNotBlank()) { "同步核对记录无效" }
         }
         for (row in accounts) {
             converters.toAccountType(row["type"] as String)
@@ -202,8 +192,10 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
             stream.use { it.write(text.toByteArray(Charsets.UTF_8)); it.flush() }
             RestoreResult.Restored(rows)
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
-        RestoreResult.Failed(e.message ?: failure)
+        RestoreResult.Failed(failure)
     }
 
     companion object {

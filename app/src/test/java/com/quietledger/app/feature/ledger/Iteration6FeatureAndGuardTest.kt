@@ -423,12 +423,12 @@ class Iteration6FeatureAndGuardTest {
             assertEquals(hist.categoryId, row.categoryId)
         }
 
-        // 以原 merchantNormalized 为主键记录 alias + rawSample
+        // 以原 merchantNormalized 为主键记录别名，不复制原文
         val normOld = com.quietledger.app.core.engine.classify.MerchantNormalizer.normalize(rawMerchant)
         val mem = db.ledgerExtrasDao().findMerchantMemory(normOld)!!
         assertEquals("daily", mem.categoryId)
         assertEquals("楼下小卖部", mem.displayAlias)
-        assertEquals(rawMerchant, mem.rawSample)
+        assertEquals("", mem.rawSample)
 
         // 后续新入账「扫二维码付款 给闻枫」自动命中 daily 并使用别名，且不判新商户
         val t4 = SingleSourceLedger.recordIntent(

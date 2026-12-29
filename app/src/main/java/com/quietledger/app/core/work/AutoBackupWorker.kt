@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import com.quietledger.app.QuietLedgerApp
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,8 +28,10 @@ class AutoBackupWorker(
             val db = borrowed ?: ownDb ?: return Result.success()
             AutoBackupRunner.runScheduled(applicationContext, db)
             Result.success()
-        } catch (t: Throwable) {
-            Log.w(TAG, "doWork failed: ${t.javaClass.simpleName}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Auto backup task failed")
             Result.success()
         } finally {
             ownDb?.close()
@@ -77,7 +80,7 @@ class AutoBackupWorker(
                     request,
                 )
             }.onFailure {
-                Log.w(TAG, "syncSchedule failed: ${it.javaClass.simpleName}")
+                Log.w(TAG, "Auto backup scheduling failed")
             }
         }
     }

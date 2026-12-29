@@ -242,7 +242,7 @@ object CmbBillWriter {
                     if (row.eventKind == EVENT_QUERY && prior.resolved && prior.originTxId > 0 &&
                         prior.accountId in cmbBankCardIds && !CmbNotificationGuard.isNotice(prior) &&
                         !com.quietledger.app.feature.capture.WalletNotificationGuard.owns(row.dedupHash) &&
-                        dao.reopenOrphanedReview(row.dedupHash, prior.accountId) == 1) {
+                        dao.reopenScannedReview(prior, resolved?.id, row.amountCents, row.isCredit, row.merchantRaw)) {
                         decision("reopened_deleted_origin", prior.originTxId)
                         conflicts++
                         newHashes += row.dedupHash

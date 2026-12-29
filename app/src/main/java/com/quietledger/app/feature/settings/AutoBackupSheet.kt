@@ -1,5 +1,7 @@
 package com.quietledger.app.feature.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,45 +22,62 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.quietledger.app.core.backup.BackupPasswordField
 import com.quietledger.app.core.model.LedgerZone
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerText
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.core.work.AutoBackupConfig
+import com.quietledger.app.core.work.AutoBackupError
 import com.quietledger.app.core.work.AutoBackupInterval
+import com.quietledger.app.core.work.AutoBackupPasswordVault
 import com.quietledger.app.core.work.AutoBackupPolicy
 import com.quietledger.app.core.work.AutoBackupRetention
+import com.quietledger.app.core.work.SafAutoBackupGateway
 import com.quietledger.app.feature.ledger.common.GlyphKind
 import com.quietledger.app.feature.ledger.common.LedgerGlyph
 import com.quietledger.app.feature.ledger.common.pressScale
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val TIME_PRESETS = listOf(3 to 0, 12 to 0, 21 to 30, 23 to 0)
 private val SHORT_DATE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
@@ -105,14 +124,16 @@ internal fun autoBackupRowSummary(
     nowMillis: Long = System.currentTimeMillis(),
     zone: ZoneId = LedgerZone.current,
 ): Pair<String, String> {
-    if (config.lastError != null && config.enabled) {
-        return "备份异常：${config.lastError}" to "异常"
+    val error = AutoBackupError.sanitize(config.lastError)
+    if (error == AutoBackupError.PASSWORD_REQUIRED) return error to "请设口令"
+    if (error != null) {
+        return error to "异常"
     }
     if (!config.enabled) {
         val hint = if (config.lastBackupAt > 0L) {
             "已关闭 · 上次 ${formatAutoBackupTime(config.lastBackupAt, nowMillis, zone)} · 不含存款基金"
         } else {
-            "仅定时备份主账本 JSON · 不含存款基金"
+            "仅加密备份主账本 · 不含存款基金"
         }
         return hint to "未开启"
     }
@@ -137,70 +158,68 @@ internal fun autoBackupRowSummary(
 fun AutoBackupSheet(
     config: AutoBackupConfig,
     isRunning: Boolean,
-    onPickFolder: () -> Unit,
     onRunNow: () -> Unit,
-    onSave: (
-        enabled: Boolean,
-        interval: AutoBackupInterval,
-        customDays: Int,
-        hour: Int,
-        minute: Int,
-        retentionCount: Int,
-    ) -> Unit,
+    onSave: suspend (AutoBackupConfig, CharArray?) -> String?,
     onDismiss: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
     val onAccentFg = colors.white
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var draftEnabled by rememberSaveable { mutableStateOf(config.enabled) }
-    var draftIntervalKey by rememberSaveable { mutableStateOf(config.interval.key) }
-    var draftCustomDays by rememberSaveable { mutableIntStateOf(config.customDays) }
-    var draftHour by rememberSaveable { mutableIntStateOf(config.hour) }
-    var draftMinute by rememberSaveable { mutableIntStateOf(config.minute) }
-    var draftRetention by rememberSaveable { mutableIntStateOf(config.retentionCount) }
-    var pendingEnableOnFolderPick by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var draftEnabled by remember { mutableStateOf(config.enabled) }
+    var draftIntervalKey by remember { mutableStateOf(config.interval.key) }
+    var draftCustomDays by remember { mutableIntStateOf(config.customDays) }
+    var draftHour by remember { mutableIntStateOf(config.hour) }
+    var draftMinute by remember { mutableIntStateOf(config.minute) }
+    var draftRetention by remember { mutableIntStateOf(config.retentionCount) }
 
-    LaunchedEffect(config.treeUri) {
-        if (pendingEnableOnFolderPick && !config.treeUri.isNullOrBlank()) {
-            draftEnabled = true
-            pendingEnableOnFolderPick = false
+    // 临时授权和口令只在当前弹窗内使用，关闭或取消不触碰配置、排程或持久授权。
+    var draftTree by remember { mutableStateOf(config.treeUri) }
+    val password = remember { TextFieldState() }
+    val confirmation = remember { TextFieldState() }
+    fun clearInputs() {
+        password.clearText()
+        confirmation.clearText()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { clearInputs() }
+    DisposableEffect(Unit) { onDispose { clearInputs() } }
+    LaunchedEffect(password.text.length, confirmation.text.length) { saveError = null }
+    val hasPassword = config.hasPassword && config.lastError != AutoBackupError.PASSWORD_REQUIRED
+    val changingPassword = password.text.isNotEmpty() || confirmation.text.isNotEmpty()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            draftTree = uri.toString()
+            saveError = null
         }
     }
-
-    val draftInterval = AutoBackupInterval.fromKey(draftIntervalKey)
-    val nowMillis = remember(
-        draftEnabled,
-        draftInterval,
-        draftCustomDays,
-        draftHour,
-        draftMinute,
-        config.treeUri,
-        config.lastBackupAt,
-    ) { System.currentTimeMillis() }
-
-    val previewConfig = remember(
-        draftEnabled,
-        config.treeUri,
-        config.folderName,
-        draftInterval,
-        draftCustomDays,
-        draftHour,
-        draftMinute,
-        draftRetention,
-    ) {
-        config.copy(
-            enabled = draftEnabled,
-            interval = draftInterval,
-            customDays = draftCustomDays,
-            hour = draftHour,
-            minute = draftMinute,
-            retentionCount = draftRetention,
-        ).sanitized()
+    val previewName by produceState<String?>(null, draftTree) {
+        val selected = draftTree
+        value = when (selected) {
+            null -> null
+            config.treeUri -> config.folderName
+            else -> withContext(Dispatchers.IO) { SafAutoBackupGateway.resolveFolderName(context, selected) }
+        }
     }
+    val draftInterval = AutoBackupInterval.fromKey(draftIntervalKey)
+    val previewConfig = config.copy(
+        enabled = draftEnabled,
+        treeUri = draftTree,
+        folderName = previewName,
+        interval = draftInterval,
+        customDays = draftCustomDays,
+        hour = draftHour,
+        minute = draftMinute,
+        retentionCount = draftRetention,
+    ).sanitized()
+    val nowMillis = remember(previewConfig) { System.currentTimeMillis() }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
+        properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
         sheetState = sheetState,
         containerColor = colors.bgSecondary,
         contentColor = colors.label,
@@ -225,7 +244,7 @@ fun AutoBackupSheet(
             // 1. 紧凑头部：标题 + 主账本标签 + 轻巧关闭圆钮
             AutoBackupHeader(
                 onAccentFg = colors.blue,
-                onDismiss = onDismiss,
+                onDismiss = { if (!saving) onDismiss() },
             )
 
             Spacer(Modifier.height(8.dp))
@@ -237,30 +256,63 @@ fun AutoBackupSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (config.lastError != null) {
-                    AutoBackupCompactErrorBanner(
-                        errorText = config.lastError,
-                        onPickFolder = onPickFolder,
-                    )
+                AutoBackupError.sanitize(config.lastError)?.let { error ->
+                    QuietLedgerText(error, token = TypeTokens.footnote, color = colors.red, tabular = false)
                 }
 
-                // 2. 分组卡一：定时开关 + 保存目录 + 保留份数
                 AutoBackupCoreSettingsCard(
                     enabled = draftEnabled,
-                    folderName = config.folderName,
-                    hasUri = !config.treeUri.isNullOrBlank(),
+                    folderName = previewName,
+                    hasUri = draftTree != null,
                     retentionCount = draftRetention,
                     onAccentFg = onAccentFg,
-                    onToggle = { wantEnable ->
-                        if (wantEnable && config.treeUri.isNullOrBlank()) {
-                            pendingEnableOnFolderPick = true
-                            onPickFolder()
-                        } else {
-                            draftEnabled = wantEnable
+                    onToggle = { draftEnabled = it },
+                    onPickFolder = {
+                        if (!saving) try {
+                            picker.launch(null)
+                        } catch (_: Exception) {
+                            saveError = "无法打开目录选择器"
                         }
                     },
-                    onPickFolder = onPickFolder,
                     onSelectRetention = { draftRetention = it },
+                )
+                if (draftTree != null) {
+                    QuietLedgerText(
+                        "解除目录绑定",
+                        token = TypeTokens.footnote, color = colors.red, tabular = false,
+                        modifier = Modifier.clickable(enabled = !saving, role = Role.Button) {
+                            draftTree = null
+                            draftEnabled = false
+                            clearInputs()
+                            saveError = null
+                        }.padding(vertical = 6.dp),
+                    )
+                    BackupPasswordField(
+                        label = if (hasPassword) "新备份口令（留空沿用）" else "设置备份口令（至少 8 个字符）",
+                        state = password,
+                        enabled = !saving,
+                    )
+                    if (!hasPassword || changingPassword) {
+                        BackupPasswordField(
+                            label = "确认备份口令",
+                            state = confirmation,
+                            enabled = !saving,
+                        )
+                    }
+                    QuietLedgerText(
+                        "口令在本机加密保存。恢复时需输入备份当时的口令，遗忘后无法找回。旧文件保持原样，可能仍是明文。",
+                        token = TypeTokens.caption2, color = colors.labelSecondary, tabular = false,
+                    )
+                }
+                QuietLedgerText(
+                    when {
+                        draftTree == null && config.treeUri != null -> "保存后将关闭定时备份、释放目录授权并清除本机口令。已有备份将保留。"
+                        draftTree == null -> "请先选择目录并设置备份口令。"
+                        draftTree != config.treeUri -> "保存后将授权读写所选目录。云盘或共享目录可能同步备份文件。"
+                        !draftEnabled -> "关闭定时备份后仍可立即备份。要释放授权，请解除目录绑定并保存。"
+                        else -> "云盘或共享目录可能同步备份文件。"
+                    },
+                    token = TypeTokens.caption2, color = colors.labelSecondary, tabular = false,
                 )
 
                 // 3. 分组卡二：间隔与时间（含右上角实时下次预测）
@@ -290,27 +342,44 @@ fun AutoBackupSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // 4. 极简底部元信息 + 双按钮
+            saveError?.let { error ->
+                QuietLedgerText(error, token = TypeTokens.footnote, color = colors.red, tabular = false)
+            }
             AutoBackupFooterBar(
-                config = config,
+                config = previewConfig,
                 nowMillis = nowMillis,
                 isRunning = isRunning,
-                canRunNow = !isRunning && !config.treeUri.isNullOrBlank(),
+                saving = saving,
+                canRunNow = !isRunning && !saving && draftTree != null && draftTree == config.treeUri &&
+                    hasPassword && !changingPassword,
                 onAccentFg = onAccentFg,
                 onRunNow = onRunNow,
                 onSave = {
-                    if (draftEnabled && config.treeUri.isNullOrBlank()) {
-                        pendingEnableOnFolderPick = true
-                        onPickFolder()
-                    } else {
-                        onSave(
-                            draftEnabled,
-                            draftInterval,
-                            draftCustomDays,
-                            draftHour,
-                            draftMinute,
-                            draftRetention,
-                        )
+                    saveError = when {
+                        draftEnabled && draftTree == null -> "请选择保存目录"
+                        !hasPassword && (draftEnabled || draftTree != null && draftTree != config.treeUri) &&
+                            !changingPassword -> "请设置备份口令"
+                        changingPassword && (password.text.length < AutoBackupPasswordVault.MIN_LENGTH || password.text.isBlank()) ->
+                            "请输入至少 8 个字符的备份口令"
+                        !password.text.contentEquals(confirmation.text) -> "两次输入的口令不一致"
+                        else -> null
+                    }
+                    if (saveError == null && !saving) {
+                        saving = true
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            val value = password.text
+                            val secret = if (value.isEmpty()) null else CharArray(value.length) { value[it] }
+                            try {
+                                saveError = onSave(previewConfig, secret)
+                                if (saveError == null) {
+                                    clearInputs()
+                                    onDismiss()
+                                }
+                            } finally {
+                                secret?.fill('\u0000')
+                                saving = false
+                            }
+                        }
                     }
                 },
             )
@@ -346,7 +415,7 @@ private fun AutoBackupHeader(
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 QuietLedgerText(
-                    "仅主账本 JSON",
+                    "主账本 · 加密 JSON",
                     token = TypeTokens.caption2.copy(weight = 600),
                     color = onAccentFg,
                     tabular = false,
@@ -369,48 +438,6 @@ private fun AutoBackupHeader(
             ) {
                 LedgerGlyph(GlyphKind.CLOSE, colors.labelSecondary, Modifier.size(13.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun AutoBackupCompactErrorBanner(
-    errorText: String,
-    onPickFolder: () -> Unit,
-) {
-    val colors = QuietLedgerTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.red.copy(alpha = 0.10f))
-            .border(1.dp, colors.red.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        QuietLedgerText(
-            errorText,
-            token = TypeTokens.labelSmall,
-            color = colors.red,
-            tabular = false,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.red)
-                .clickable(role = Role.Button, onClick = onPickFolder)
-                .padding(horizontal = 9.dp, vertical = 4.dp),
-        ) {
-            QuietLedgerText(
-                "重选",
-                token = TypeTokens.caption2,
-                color = colors.white,
-                tabular = false,
-            )
         }
     }
 }
@@ -495,7 +522,7 @@ private fun AutoBackupCoreSettingsCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 QuietLedgerText(
-                    if (hasUri) (folderName ?: "已授权本地目录") else "未选择文件夹",
+                    if (hasUri) (folderName ?: "已选目录") else "未选择文件夹",
                     token = TypeTokens.footnote.copy(weight = 600),
                     color = if (hasUri) colors.blue else colors.labelTertiary,
                     tabular = false,
@@ -854,6 +881,7 @@ private fun AutoBackupFooterBar(
     config: AutoBackupConfig,
     nowMillis: Long,
     isRunning: Boolean,
+    saving: Boolean,
     canRunNow: Boolean,
     onAccentFg: Color,
     onRunNow: () -> Unit,
@@ -882,7 +910,7 @@ private fun AutoBackupFooterBar(
                 tabular = true,
             )
             QuietLedgerText(
-                "quietledger-auto-*.json",
+                "仅清理加密备份",
                 token = TypeTokens.caption2.copy(weight = 400),
                 color = colors.labelTertiary,
                 tabular = false,
@@ -922,12 +950,12 @@ private fun AutoBackupFooterBar(
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(QuietLedgerTheme.accentFill)
-                    .pressClickable(onClick = onSave)
+                    .pressClickable(enabled = !saving && !isRunning, onClick = onSave)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 QuietLedgerText(
-                    "保存设置",
+                    if (saving) "保存中…" else "保存设置",
                     token = TypeTokens.button.copy(sizeSp = 15, weight = 700),
                     color = onAccentFg,
                     tabular = false,

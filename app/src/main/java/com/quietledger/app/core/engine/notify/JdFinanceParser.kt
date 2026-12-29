@@ -25,7 +25,7 @@ object JdFinanceParser {
     fun parse(payload: NotificationPayload): NotifyEvent? {
         if (payload.packageName != PackageWhitelist.JD_FINANCE || payload.postTime <= 0L) return null
         val text = payload.combinedText
-        if (text.isBlank()) return null
+        if (text.isBlank() || payload.isSensitive) return null
         REFUND_REGEX.find(text)?.let { m ->
             if (NOT_DONE.any { text.contains(it) }) return null
             val channel = m.groupValues[1].trim()
