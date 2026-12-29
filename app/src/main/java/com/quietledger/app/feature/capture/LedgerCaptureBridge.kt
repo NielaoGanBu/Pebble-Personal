@@ -18,6 +18,7 @@ import com.quietledger.app.core.engine.payment.PaymentSignal
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.Money
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.core.privacy.SensitiveText
 
 /** 按「归一化商户 + 付款账户 + 交易类型」索引内存中的商户记忆，优先精确命中再回退遗留通用行 `(0L, "")`。 */
 internal class ScopedMerchantMemories(allMemories: List<MerchantMemoryEntity>) {
@@ -125,7 +126,7 @@ object LedgerCaptureBridge {
             db.ledgerExtrasDao().findMerchantMemoryForScope(merchantNormalized, accountId, txType.name)
         }.getOrNull()
         val alias = mem?.displayAlias?.trim().orEmpty()
-        return if (alias.isNotEmpty()) alias else fallbackTitle
+        return if (alias.isNotEmpty() && !SensitiveText.isSensitive(alias)) alias else fallbackTitle
     }
 
     /** 按 `(normalizedKey, accountId, txType)` 写入或更新精确维度 `merchant_memory`（转账与无别名社交转账一律不记录）。 */
@@ -139,14 +140,14 @@ object LedgerCaptureBridge {
         accountId: Long = 0L,
         txType: String = "",
     ) {
-        val cleanAlias = displayAlias?.trim().orEmpty()
+        val cleanAlias = displayAlias?.trim()?.takeUnless(SensitiveText::isSensitive)
         if (normalizedKey.isBlank() || txType == TxType.TRANSFER.name) return
-        if (categoryId == "social_transfer" && cleanAlias.isEmpty()) return
+        if (SensitiveText.isSensitive(rawMerchant) || SensitiveText.isSensitive(normalizedKey)) return
+        if (categoryId == "social_transfer" && cleanAlias.isNullOrEmpty()) return
         val existing = runCatching {
             db.ledgerExtrasDao().findExactMerchantMemory(normalizedKey, accountId, txType)
         }.getOrNull()
-        val sample = existing?.rawSample?.ifBlank { rawMerchant } ?: rawMerchant
-        val nextAlias = displayAlias?.trim() ?: existing?.displayAlias.orEmpty()
+        val nextAlias = cleanAlias ?: existing?.displayAlias?.takeUnless(SensitiveText::isSensitive).orEmpty()
         val nextHits = (existing?.hitCount ?: 0) + 1
         val nextCategory = categoryId.ifBlank { existing?.categoryId ?: "uncategorized" }
         db.ledgerExtrasDao().upsertMerchantMemory(
@@ -156,7 +157,6 @@ object LedgerCaptureBridge {
                 hitCount = nextHits,
                 lastUsedAt = nowMillis,
                 displayAlias = nextAlias,
-                rawSample = sample,
                 accountId = accountId,
                 txType = txType,
             ),

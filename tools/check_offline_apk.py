@@ -40,12 +40,14 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         problems.append("incomplete permission listing")
     allowed = {
         "android.permission.FOREGROUND_SERVICE", "android.permission.POST_NOTIFICATIONS",
-        "android.permission.RECEIVE_SMS",
+        "android.permission.RECEIVE_SMS", "android.permission.USE_BIOMETRIC",
         "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.WAKE_LOCK",
         package[1] + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
     if "android.permission.POST_NOTIFICATIONS" not in permissions:
         problems.append("missing local notification permission")
+    if "android.permission.USE_BIOMETRIC" not in permissions:
+        problems.append("missing biometric app lock permission")
     if "android.permission.RECEIVE_SMS" not in permissions or "android.permission.BROADCAST_SMS" not in manifest:
         problems.append("missing receive permission or SMS sender protection")
     for permission in sorted(set(permissions) - allowed):

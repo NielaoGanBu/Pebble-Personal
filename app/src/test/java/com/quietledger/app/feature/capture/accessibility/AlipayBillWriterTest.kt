@@ -9,6 +9,7 @@ import com.quietledger.app.core.engine.classify.CategoryRulesSource
 import com.quietledger.app.core.engine.payment.AlipayBillPageParser
 import com.quietledger.app.core.engine.payment.AlipayPayment
 import com.quietledger.app.core.database.entity.RawCaptureEventEntity
+import com.quietledger.app.core.database.entity.SyncReviewEntity
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.engine.payment.PayChannel
@@ -103,6 +104,32 @@ class AlipayBillWriterTest {
         row, row.occurredAt + seconds * 1000, "-12.00", method, number.toString().padStart(28, '1'),
         name, row.merchantRaw, success = true, refunded = false,
     )))
+
+    @Test fun rescanRestoresOnlyFreshMerchantAndPreservesConfirmedCategory() = runBlocking {
+        val (wallet, _) = prepareAccounts()
+        val dao = db.transactionDao()
+        val row = bill()
+        val orphan = SyncReviewEntity(row.billKey, wallet, row.amountCents, row.occurredAt, "",
+            row.isCredit, false, 9876L, resolved = true, fundingHint = row.funding.hint)
+        dao.addReview(orphan)
+        AlipayBillWriter.write(db, listOf(row.copy(amountCents = row.amountCents + 1)), rulesJson)
+        assertEquals(orphan, dao.review(row.billKey))
+        AlipayBillWriter.write(db, listOf(row), rulesJson)
+        assertEquals(orphan.copy(merchantRaw = row.merchantRaw, resolved = false, originTxId = 0L), dao.reviews().single())
+        assertEquals(10_000L, db.accountDao().findById(wallet)!!.balanceCents)
+        assertTrue(AlipayBillReview.resolve(db, row.billKey, accountId = wallet))
+        val tx = dao.findByDedupHash(row.billKey)!!
+        val extras = db.ledgerExtrasDao()
+        suspend fun memory() = extras.findExactMerchantMemory(tx.merchantNormalized, wallet, tx.type.name)
+        assertEquals(0, memory()!!.hitCount)
+        LedgerCaptureBridge.upsertMemoryWithAlias(db, tx.merchantRaw, "daily", tx.occurredAt,
+            accountId = wallet, txType = tx.type.name)
+        val confirmed = memory()!!
+        assertEquals(1, confirmed.hitCount)
+        TxRemovalLedger.remove(db, tx.id)
+        assertEquals(confirmed, memory())
+        assertEquals(10_000L, db.accountDao().findById(wallet)!!.balanceCents)
+    }
 
     @Test fun listWithoutPayeeCannotResolveCrossMinuteBankOrder() = runBlocking {
         val (wallet, bank) = prepareAccounts()

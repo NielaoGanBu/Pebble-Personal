@@ -7,7 +7,6 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 import com.quietledger.app.core.engine.notify.PackageWhitelist
 
 /** 只采集主动同步期间的招行窗口。位置来自本次页面节点，只用于可见性判断和点按。 */
@@ -21,7 +20,8 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
     fun interrupt() { block = CmbScreen.Block.INTERRUPTED }
 
     fun observe(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (event.packageName?.toString() != PackageWhitelist.CMB ||
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val name = event.className?.toString() ?: return
         when {
             CmbScreen.isSecurityWarning(name) -> block = CmbScreen.Block.SECURITY
@@ -36,17 +36,7 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
     private fun root(): AccessibilityNodeInfo? = runCatching { service.rootInActiveWindow }.getOrNull()
 
     // 指纹框出现时，旧页面仍可能有可见节点。只核实交互窗口的归属和焦点，不读取系统弹窗内容。
-    @Suppress("DEPRECATION")
-    private fun ownsFocus(id: Int): Boolean {
-        if (block != null || loginActivity) return false
-        val windows = service.windows
-        try {
-            return windows.any { it.id == id && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                it.isActive && it.isFocused } && windows.none { it.id != id && (it.isActive || it.isFocused) }
-        } finally {
-            if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
-        }
-    }
+    private fun ownsFocus(id: Int) = block == null && !loginActivity && AccessibilityNodes.ownsFocus(service, id)
 
     override fun read(): CmbScreen {
         latest = null
@@ -61,44 +51,30 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
         val height = display.heightPixels.coerceAtLeast(1)
         val nodes = mutableListOf<CmbScreen.Node>()
         val rect = Rect()
-        var visited = 0
-        var authenticating = false
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 60 || ++visited > 2600 || block != null || authenticating) return
-            if (node.isPassword) {
-                authenticating = true
-                return
-            }
-            if (node.packageName?.toString()?.let { it != PackageWhitelist.CMB } == true) return
-            if (!node.isEditable) {
-                val text = AccessibilityNodes.safeText(node)?.trim()
-                val desc = AccessibilityNodes.safeDesc(node)?.trim()
-                if (text != null || desc != null) {
-                    node.getBoundsInScreen(rect)
-                    val x = rect.centerX().toFloat() / width
-                    val y = rect.centerY().toFloat() / height
-                    val visible = node.isVisibleToUser && !rect.isEmpty && x in 0f..1f && y in 0f..1f
-                    fun add(value: String) {
-                        if (CmbScreen.isSecurityWarning(value)) {
-                            block = CmbScreen.Block.SECURITY
-                            return
-                        }
-                        nodes += CmbScreen.Node(value, x, y, visible)
-                        targets += node
+        val status = AccessibilityNodes.scan(root, PackageWhitelist.CMB, 60, 2600, stopOnAuth = true) { item ->
+            if (block != null || loginActivity) return@scan false
+            val node = item.node
+            val text = item.text?.trim()
+            val desc = item.desc?.trim()
+            if (text != null || desc != null) {
+                node.getBoundsInScreen(rect)
+                val x = rect.centerX().toFloat() / width
+                val y = rect.centerY().toFloat() / height
+                val visible = node.isVisibleToUser && !rect.isEmpty && x in 0f..1f && y in 0f..1f
+                for (value in listOfNotNull(text, desc).distinct()) {
+                    if (CmbScreen.isSecurityWarning(value)) {
+                        block = CmbScreen.Block.SECURITY
+                        return@scan false
                     }
-                    if (text != null) add(text)
-                    if (desc != null && desc != text) add(desc)
+                    nodes += CmbScreen.Node(value, x, y, visible)
+                    targets += node
                 }
             }
-            for (i in 0 until AccessibilityNodes.safeChildCount(node)) {
-                if (block != null || authenticating || visited > 2600) break
-                AccessibilityNodes.safeChild(node, i)?.let { visit(it, depth + 1) }
-            }
+            true
         }
-        visit(root, 0)
-        if (visited > 2600) block = CmbScreen.Block.TRUNCATED
+        if (status == AccessibilityNodes.Scan.TRUNCATED) block = CmbScreen.Block.TRUNCATED
         window = root.windowId
-        if (authenticating || loginActivity) {
+        if (status == AccessibilityNodes.Scan.AUTH || loginActivity) {
             targets.clear()
             return CmbScreen(pkg, block = block, awaitingUser = true)
         }
@@ -108,7 +84,7 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
     private fun current(screen: CmbScreen): Boolean {
         if (screen !== latest || block != null || screen.nodes.isEmpty() || screen.login || screen.loginCancelled) return false
         val root = root()
-        val valid = root != null && root.packageName?.toString() == PackageWhitelist.CMB &&
+        val valid = root != null && AccessibilityNodes.readableRoot(root, PackageWhitelist.CMB) &&
             root.windowId == window && ownsFocus(window) && screen === latest && block == null && !loginActivity
         if (!valid) latest = null
         return valid
@@ -117,7 +93,7 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
     override fun refresh(page: CmbScreen): Boolean {
         if (!current(page)) return false
         val node = root() ?: return false
-        if (node.windowId != window || node.packageName?.toString() != PackageWhitelist.CMB) return false
+        if (node.windowId != window || !AccessibilityNodes.readableRoot(node, PackageWhitelist.CMB)) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) service.clearCachedSubtree(node)
         else node.refresh()
     }
@@ -125,10 +101,8 @@ internal class CmbNodeDriver(private val service: AccessibilityService) : CmbAcc
     override fun click(screen: CmbScreen, index: Int): Boolean {
         val item = screen.nodes.getOrNull(index)?.takeIf { it.visible } ?: return false
         val hit = targets.getOrNull(index) ?: return false
-        if (!current(screen) || !hit.refresh() || !hit.isVisibleToUser || hit.isPassword || hit.isEditable ||
-            hit.packageName?.toString() != PackageWhitelist.CMB || hit.windowId != window ||
-            (AccessibilityNodes.safeText(hit)?.trim() != item.text && AccessibilityNodes.safeDesc(hit)?.trim() != item.text)
-        ) return false
+        if (!current(screen) || !hit.refresh() || !hit.isVisibleToUser ||
+            !AccessibilityNodes.matchesLabel(hit, PackageWhitelist.CMB, window, item.text)) return false
         val rect = Rect().also(hit::getBoundsInScreen)
         val dm = service.resources.displayMetrics
         if (rect.isEmpty || kotlin.math.abs(rect.centerY() - item.y * dm.heightPixels) > dm.heightPixels * .018f ||

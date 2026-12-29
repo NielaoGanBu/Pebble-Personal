@@ -105,7 +105,7 @@ class IngestFailuresTest {
 
     @Test fun merchantMemoryFailureDoesNotReportRolledBackRowsAsSuccessful() = runBlocking {
         db.openHelper.writableDatabase.execSQL("""CREATE TRIGGER fail_memory BEFORE INSERT ON merchant_memory
-            WHEN NEW.raw_sample = '饮料店' BEGIN SELECT RAISE(ABORT, 'memory failure'); END""")
+            WHEN NEW.merchant_normalized = '饮料店' BEGIN SELECT RAISE(ABORT, 'memory failure'); END""")
         val rows = listOf("早餐店", "饮料店", "面包店").mapIndexed { i, merchant ->
             CmbBillPageParser.Row(merchant, 100L + i, false, now + i * 300000L, "memory-$i")
         }

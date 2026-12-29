@@ -169,9 +169,11 @@ data class RawCaptureEventEntity(
 data class MerchantMemoryEntity(
     @ColumnInfo(name = "merchant_normalized") val merchantNormalized: String,
     @ColumnInfo(name = "category_id") val categoryId: String,
+    /** 0 表示仅自动收录，正数表示用户已确认或来源不明的旧记忆。 */
     @ColumnInfo(name = "hit_count") val hitCount: Int = 1,
     @ColumnInfo(name = "last_used_at") val lastUsedAt: Long,
     @ColumnInfo(name = "display_alias", defaultValue = "") val displayAlias: String = "",
+    /** 仅为旧数据库兼容和历史清理保留，新记忆不复制商户原文。 */
     @ColumnInfo(name = "raw_sample", defaultValue = "") val rawSample: String = "",
     @ColumnInfo(name = "account_id", defaultValue = "0") val accountId: Long = 0L,
     @ColumnInfo(name = "tx_type", defaultValue = "") val txType: String = "",

@@ -16,6 +16,7 @@ import com.quietledger.app.core.engine.notify.BankNotificationParser
 import com.quietledger.app.core.engine.notify.NotifyEvent
 import com.quietledger.app.core.engine.notify.NotifyEvent.BankMovement.Kind
 import com.quietledger.app.core.model.DedupHash
+import com.quietledger.app.core.privacy.SensitiveText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,6 +30,8 @@ class BankSmsReceiver : BroadcastReceiver() {
         if (!BankSms.accepts(sender) || parts.size > 10 ||
             parts.any { it.originatingAddress != sender || it.messageBody == null }) return
         val body = parts.joinToString("") { it.messageBody }
+        // 先合并分段再检查，认证类短信不进入异步任务或数据库。
+        if (!BankSms.safeBody(body)) return
         val at = first.timestampMillis.takeIf { it > 0 } ?: return
         val app = context.applicationContext
         val pending = goAsync()
@@ -80,8 +83,10 @@ internal object BankSms {
             """请点击|请回复|活动期间|消费满|消费达|可获|积分|抽奖|返现活动|达标|邀请您|未扣款|未入账|未支付|不成功""",
         RegexOption.IGNORE_CASE,
     )
+    fun safeBody(body: String) = body.length in 5..1200 && !SensitiveText.isSensitive(body)
+
     fun parse(body: String): BankNotificationParser.Fields? {
-        if (body.length !in 5..1200) return null
+        if (!safeBody(body)) return null
         val visible = body.replace(invisible, "")
         if (unsafe.containsMatchIn(visible)) return null
         // 保留原始换行，避免下一行内容被并入商户；仅补全明确的本人卡尾。

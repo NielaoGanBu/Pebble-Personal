@@ -4,14 +4,10 @@ import com.quietledger.app.core.engine.notify.NotifyEvent.BankMovement
 import com.quietledger.app.core.engine.notify.NotifyEvent.BankMovement.Kind
 import com.quietledger.app.core.engine.payment.PayChannel
 import com.quietledger.app.core.model.Money
+import com.quietledger.app.core.privacy.SensitiveText
 
 /** 只从手机银行明确的人民币动账中取一笔。卡尾缺失可以核对，金额和方向不能猜。 */
 internal object BankNotificationParser {
-    // 在截余额、拆行和提取商户之前检查。授权短信也可能包含卡尾、金额和完整的交易描述。
-    private val securityCode = Regex(
-        """验\s*证\s*码|短\s*信\s*码|动\s*态\s*码|校[\s\p{Z}\p{Cf}]*验[\s\p{Z}\p{Cf}]*[码号]|安全码|确认码|授权码|交易码|口令|密码|(?<![a-z])O\s*T\s*P(?![a-z])|""" +
-            """(?:请勿|切勿|不要)\s*(?:泄[露漏]|外泄)|""" +
-            """(?:支付码|付款码|认证码|识别码|一次性代码)\s*[:：为是]?\s*\d|(?:分钟|秒)内有效""", RegexOption.IGNORE_CASE)
     private val reject = Regex(
         """登录|风险提示|交易提醒服务|开通提醒|""" +
             """将于|即将|预计|待支付|待付款|待入账|待到账|待扣|待还|还款日|还款金额|应还|还款|账单日|账单已出|""" +
@@ -34,7 +30,6 @@ internal object BankNotificationParser {
     private val counterparty = Regex(
         """(?:向|给|至|转到|汇到|元到|转往|来自|收到|对方|汇款[方人]|[收付]款(?:方|人|账户|账号|卡))[^您，,。；;\d]{0,24}$""")
     private val toSelf = Regex("""^\s*的?(?:账户|账号|银行卡|卡)?(?:向|给|转给|汇给|转入|汇入|转至)您""")
-    private val sensitive = Regex("""\d(?:[\s-]?\d){5,}""")
     private val balance = Regex("""(?:账户|活期|可用|当前|最新|人民币|账面|本币|可取|交易后)?余额|结余|可用额度|剩余额度|可用信用额|可用金额""")
     private const val NUMBER = """(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"""
     private val amount = Regex(
@@ -54,7 +49,7 @@ internal object BankNotificationParser {
 
     fun parse(payload: NotificationPayload, bank: BankApp): List<BankMovement> {
         if (payload.packageName != bank.packageName || payload.postTime <= 0 ||
-            reject.containsMatchIn(payload.title) || securityCode.containsMatchIn(payload.title)) {
+            payload.isSensitive || reject.containsMatchIn(payload.title)) {
             return emptyList()
         }
         val lines = payload.textLines.ifEmpty { listOf(payload.text) }
@@ -68,7 +63,6 @@ internal object BankNotificationParser {
             val rows = body.lines().filter { amount.containsMatchIn(it.substringBeforeBalance()) }
             when {
                 rows.size <= 1 -> listOfNotNull(parseRow(bank, payload.title, body, payload.postTime))
-                securityCode.containsMatchIn(body) -> emptyList()
                 else -> rows.mapNotNull { parseRow(bank, payload.title, it, payload.postTime) }
             }
         }
@@ -84,7 +78,8 @@ internal object BankNotificationParser {
     }
 
     fun parseFields(title: String, body: String): Fields? {
-        if (body.isBlank() || securityCode.containsMatchIn(body) || reject.containsMatchIn(body)) return null
+        val full = "$title $body"
+        if (body.isBlank() || SensitiveText.isSensitive(full) || reject.containsMatchIn(body)) return null
         val text = body.substringBeforeBalance()
         val match = amount.findAll(text).singleOrNull() ?: return null
         val value = match.groupValues[1].ifEmpty { match.groupValues[2] }
@@ -93,7 +88,6 @@ internal object BankNotificationParser {
         if (base > Long.MAX_VALUE / multiplier) return null
         val cents = base * multiplier
         // 只有手机号或对方卡尾时也不能按“缺卡尾”进入核对。多种尾号并存时仅采用本人卡尾。
-        val full = "$title $body"
         val tails = tail.findAll(full).toList()
         val own = tails.filterNot {
             phone.containsMatchIn(full.substring(0, it.range.first)) ||
@@ -129,8 +123,7 @@ internal object BankNotificationParser {
             .orEmpty().trim().replace(channelPrefix, "")
             .let { endSeller.split(it, limit = 2).first() }
             .trim(' ', '【', '】', '[', ']', '(', ')', '（', '）', '-', '。')
-            .takeUnless { sensitive.containsMatchIn(it) || it.any { c -> c == '*' || c == '＊' } ||
-                it.length !in 2..48 || it.none(Char::isLetter) }.orEmpty()
+            .safeNotificationMerchant()
         return Fields(own.singleOrNull(), kind, cents, merchant, channel)
     }
 }

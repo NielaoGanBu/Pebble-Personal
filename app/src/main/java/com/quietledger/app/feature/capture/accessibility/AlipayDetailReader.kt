@@ -110,6 +110,8 @@ internal class AlipayDetailReader(
         if (!active()) throw Stopped("本轮已结束", true)
         val root = service.rootInActiveWindow ?: return null
         if (root.packageName?.toString() != PackageWhitelist.ALIPAY) throw Stopped("已离开支付宝", true)
+        if (!AccessibilityNodes.ownsFocus(service, root.windowId, allowMissing = true) ||
+            !AccessibilityNodes.readableRoot(root, PackageWhitelist.ALIPAY)) throw Stopped("需要本人验证", true)
         return root
     }
 
@@ -122,34 +124,32 @@ internal class AlipayDetailReader(
         val height = dm.heightPixels.coerceAtLeast(1)
         val nodes = mutableListOf<AlipayDetailScreen.Node>()
         val rect = Rect()
-        var visited = 0
-        fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (++visited > 2500 || depth > 50) throw Stopped("账单节点未读全")
-            if (node.packageName?.toString()?.let { it != PackageWhitelist.ALIPAY } == true) return
-            if (node.isPassword) throw Stopped("需要本人验证", true)
-            val text = AccessibilityNodes.safeText(node)?.trim().orEmpty()
-            val desc = AccessibilityNodes.safeDesc(node)?.trim().orEmpty()
-            if (!node.isEditable && (text.isNotEmpty() || desc.isNotEmpty())) {
+        val status = AccessibilityNodes.scan(root, PackageWhitelist.ALIPAY, 50, 2500, stopOnAuth = true) { item ->
+            val node = item.node
+            val text = item.text?.trim().orEmpty()
+            val desc = item.desc?.trim().orEmpty()
+            if (text.isNotEmpty() || desc.isNotEmpty()) {
                 node.getBoundsInScreen(rect)
                 nodes += AlipayDetailScreen.Node(node.viewIdResourceName.orEmpty().substringAfterLast('/'), text, desc,
                     rect.left * 1000 / width, rect.top * 1000 / height, rect.right * 1000 / width,
                     rect.bottom * 1000 / height, node.isVisibleToUser && !rect.isEmpty, node.isClickable)
                 targets += node
             }
-            for (i in 0 until AccessibilityNodes.safeChildCount(node)) {
-                AccessibilityNodes.safeChild(node, i)?.let { collect(it, depth + 1) }
-            }
+            true
         }
-        collect(root, 0)
+        when (status) {
+            AccessibilityNodes.Scan.AUTH -> throw Stopped("需要本人验证", true)
+            AccessibilityNodes.Scan.TRUNCATED -> throw Stopped("账单节点未读全")
+            AccessibilityNodes.Scan.COMPLETE -> Unit
+        }
         return AlipayDetailScreen(nodes).also { if (it.blocked) throw Stopped("需要本人验证", true) }
     }
 
     private suspend fun click(screen: AlipayDetailScreen, hit: AlipayDetailScreen.Node, hops: Int): Boolean {
         if (!hit.visible || screen.blocked || current()?.windowId != window) return false
         val node = targets.getOrNull(screen.nodes.indexOfFirst { it === hit }) ?: return false
-        if (!node.refresh() || !node.isVisibleToUser || node.windowId != window ||
-            node.packageName?.toString() != PackageWhitelist.ALIPAY ||
-            hit.value !in listOf(AccessibilityNodes.safeText(node)?.trim(), AccessibilityNodes.safeDesc(node)?.trim())) return false
+        if (!node.refresh() || !node.isVisibleToUser ||
+            !AccessibilityNodes.matchesLabel(node, PackageWhitelist.ALIPAY, window, hit.value)) return false
         return AccessibilityNodes.clickClickableAncestor(node, hops)
     }
 }

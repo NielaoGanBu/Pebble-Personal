@@ -316,7 +316,7 @@ class OptimizationRegressionTest {
         val mem = db.ledgerExtrasDao().findMerchantMemory("未知小店")!!
         assertEquals("medical", mem.categoryId)
         assertEquals("益丰大药房", mem.displayAlias)
-        assertEquals("未知小店", mem.rawSample)
+        assertEquals("", mem.rawSample)
     }
 
     @Test

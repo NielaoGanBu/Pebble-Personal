@@ -67,6 +67,10 @@ class BankSmsBroadcastTest {
             BankSms.setEnabled(app, true)
             send(sms(first, pdu("12元", "95533")))
             assertFalse(shadowOf(receiver).wentAsync())
+            send(sms(first, pdu("12元，商户：测试书店 身份核"), pdu("验码：6789")))
+            assertFalse(shadowOf(receiver).wentAsync())
+            send(sms(first, second, pdu(" demo@exam"), pdu("ple.org")))
+            assertFalse(shadowOf(receiver).wentAsync())
             send(allowed)
             assertTrue(shadowOf(receiver).wentAsync())
             withTimeout(5000) { while (db.transactionDao().count() == 0) delay(10) }

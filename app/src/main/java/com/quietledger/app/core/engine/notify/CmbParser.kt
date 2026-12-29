@@ -47,7 +47,7 @@ object CmbParser {
         extractLines(payload).mapNotNull { parseOneRefund(it, payload) }
 
     private fun extractLines(payload: NotificationPayload): List<String> {
-        if (!PackageWhitelist.isCmb(payload.packageName) || payload.postTime <= 0L) return emptyList()
+        if (!PackageWhitelist.isCmb(payload.packageName) || payload.postTime <= 0L || payload.isSensitive) return emptyList()
         val title = payload.title.trim()
         val lines = payload.textLines.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             .ifEmpty { listOf(payload.text.trim()).filter { it.isNotEmpty() } }
@@ -75,7 +75,7 @@ object CmbParser {
         return NotifyEvent.CmbDebit(
             cardLast4 = cardLast4,
             amountCents = amountCents,
-            merchantRaw = extractMerchant(text),
+            merchantRaw = extractMerchant(text).safeNotificationMerchant(),
             occurredAt = payload.postTime,
             packageName = payload.packageName,
             isRepayment = REPAYMENT_KEYWORDS.any { text.contains(it) }
@@ -96,7 +96,7 @@ object CmbParser {
         return NotifyEvent.CmbCredit(
             cardLast4 = cardLast4,
             amountCents = amountCents,
-            merchantRaw = merchant,
+            merchantRaw = merchant.safeNotificationMerchant(),
             occurredAt = payload.postTime,
             packageName = payload.packageName
         )
@@ -116,7 +116,7 @@ object CmbParser {
         return NotifyEvent.CmbRefund(
             cardLast4 = cardLast4,
             amountCents = amountCents,
-            merchantRaw = merchant,
+            merchantRaw = merchant.safeNotificationMerchant(),
             occurredAt = payload.postTime,
             packageName = payload.packageName,
         )

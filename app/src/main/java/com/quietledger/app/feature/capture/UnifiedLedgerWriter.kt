@@ -18,6 +18,7 @@ import com.quietledger.app.core.model.ClassifyTier
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.core.privacy.SensitiveText
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -126,6 +127,23 @@ object UnifiedLedgerWriter {
             signal: CaptureSignal,
             nearDuplicateCheck: (suspend (AppDatabase) -> Boolean)? = null,
         ): ItemOutcome {
+            // 所有采集渠道在融合、分类和记忆学习前共用最后一道检查。保留金额、时间及原去重键。
+            val unsafeMerchant = SensitiveText.isSensitive(signal.merchantRaw) ||
+                SensitiveText.isSensitive(signal.merchantNormalized)
+            val unsafeTitle = SensitiveText.isSensitive(signal.itemTitle) ||
+                (unsafeMerchant && signal.itemTitle == signal.merchantNormalized)
+            val clean = if (!unsafeMerchant && !unsafeTitle) signal else signal.copy(
+                merchantRaw = if (unsafeMerchant) "" else signal.merchantRaw,
+                merchantNormalized = if (unsafeMerchant) "" else signal.merchantNormalized,
+                itemTitle = if (unsafeTitle) "" else signal.itemTitle,
+            )
+            return ingestChecked(clean, nearDuplicateCheck)
+        }
+
+        private suspend fun ingestChecked(
+            signal: CaptureSignal,
+            nearDuplicateCheck: (suspend (AppDatabase) -> Boolean)?,
+        ): ItemOutcome {
             if (db.transactionDao().findByDedupHash(signal.dedupHash) != null) {
                 return ItemOutcome.Skipped
             }
@@ -206,7 +224,8 @@ object UnifiedLedgerWriter {
                 aaHit -> ReviewStatus.PENDING
                 else -> signal.fixedReviewStatus ?: verdict?.reviewStatus ?: ReviewStatus.PENDING
             }
-            val resolvedItemTitle = scopedMemory?.displayAlias?.trim()?.takeIf { it.isNotEmpty() }
+            val resolvedItemTitle = scopedMemory?.displayAlias?.trim()
+                ?.takeIf { it.isNotEmpty() && !SensitiveText.isSensitive(it) }
                 ?: signal.itemTitle
             val entity = TransactionEntity(
                 type = signal.type,
@@ -280,10 +299,10 @@ object UnifiedLedgerWriter {
             val mem = com.quietledger.app.core.database.entity.MerchantMemoryEntity(
                 merchantNormalized = entity.merchantNormalized,
                 categoryId = entity.categoryId,
-                hitCount = 1,
+                // 自动收录尚无用户确认。手动记账、修改分类或别名后计数转正。
+                hitCount = 0,
                 lastUsedAt = entity.occurredAt,
                 displayAlias = "",
-                rawSample = entity.merchantRaw,
                 accountId = entity.accountId,
                 txType = entity.type.name,
             )
@@ -327,6 +346,7 @@ object UnifiedLedgerWriter {
             txId: Long?,
         ): Boolean {
             val dao = db.rawCaptureEventDao()
+            if (SensitiveText.isSensitive(sanitized)) return false
             if (txId == null && dao.existsTrace(eventKind, amountCents, occurredAt, sanitized) > 0) {
                 return false
             }

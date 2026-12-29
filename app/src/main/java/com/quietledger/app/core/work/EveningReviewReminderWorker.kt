@@ -1,6 +1,7 @@
 package com.quietledger.app.core.work
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -94,9 +95,8 @@ class EveningReviewReminderWorker(
         val db = borrowed ?: owned ?: return Result.retry()
         return try {
             if (EveningReviewReminderStore.isEnabled(applicationContext)) {
-                val pendingCount = db.transactionDao().findByReviewStatus(ReviewStatus.PENDING).size
-                if (pendingCount > 0) {
-                    sendNotification(applicationContext, pendingCount)
+                if (db.transactionDao().findByReviewStatus(ReviewStatus.PENDING).isNotEmpty()) {
+                    sendNotification(applicationContext)
                 }
                 scheduleNext(applicationContext)
             }
@@ -109,46 +109,50 @@ class EveningReviewReminderWorker(
         }
     }
 
-    private fun sendNotification(context: Context, pendingCount: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val mgr = context.getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "每晚核对提醒",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply { description = "每晚 21:30 仅在有待核对账单时提醒" }
-        mgr.createNotificationChannel(channel)
-
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(MainActivity.EXTRA_WIDGET_ROUTE, MainActivity.ROUTE_INBOX)
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = android.app.Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Pebble · 每晚核对提醒")
-            .setContentText("今天有 $pendingCount 笔账单待核对")
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(pi)
-            .build()
-        mgr.notify(NOTIFICATION_ID, notification)
-    }
-
     companion object {
         const val UNIQUE_NAME = "quietledger-evening-review-reminder"
         private const val CHANNEL_ID = "evening_review_reminder"
         private const val NOTIFICATION_ID = 4201
         private const val TAG = "EveningReviewReminder"
+
+        internal fun sendNotification(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val mgr = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "每晚核对提醒",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "每晚仅在有待核对账单时提醒"
+                setShowBadge(false)
+            }
+            mgr.createNotificationChannel(channel)
+
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EXTRA_WIDGET_ROUTE, MainActivity.ROUTE_INBOX)
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Pebble · 每晚核对提醒")
+                .setContentText("打开 Pebble 核对账单")
+                .setVisibility(Notification.VISIBILITY_SECRET)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
+                .build()
+            mgr.notify(NOTIFICATION_ID, notification)
+        }
 
         fun request(
             nowMillis: Long = System.currentTimeMillis(),

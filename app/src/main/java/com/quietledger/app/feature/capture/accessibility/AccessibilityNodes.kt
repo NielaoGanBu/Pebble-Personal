@@ -2,34 +2,137 @@ package com.quietledger.app.feature.capture.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.os.Build
+import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.core.engine.wechat.WeChatBillRowParser
 import com.quietledger.app.core.engine.payment.AlipayBillPageParser
 
-/**
- * 三个同进程无障碍服务共用的安全节点读取工具。
- *
- * `AccessibilityNodeInfo` 在系统页面快速刷新时可能已被回收，直接访问 `text` / `contentDescription` /
- * `childCount` 会抛 [IllegalStateException]。三个服务共享同一进程，任一处未捕获异常都会导致系统将
- * 全部三个服务一起记入 `Crashed services`；此处统一用 `runCatching` 隔离节点级异常。
- */
+/** 列表、详情和导航共用同一条读取路径。先核实窗口和控件，再取文字或请求子节点。 */
 internal object AccessibilityNodes {
+    private val packages = setOf(PackageWhitelist.WECHAT, PackageWhitelist.ALIPAY, PackageWhitelist.CMB)
+    private enum class Access { READ, SKIP, AUTH }
+    enum class Scan { COMPLETE, AUTH, TRUNCATED }
 
-    fun safeText(node: AccessibilityNodeInfo): String? =
-        runCatching { node.text?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
+    private fun passwordInput(type: Int): Boolean {
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return when (type and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            else -> false
+        }
+    }
 
-    fun safeDesc(node: AccessibilityNodeInfo): String? =
-        runCatching { node.contentDescription?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
+    private fun access(node: AccessibilityNodeInfo, pkg: String, window: Int, root: Boolean): Access = runCatching {
+        // WebView 虚拟子节点可能省略包名，只允许在已经验证的同窗父节点下继承。
+        val owner = node.packageName?.toString()
+        if (node.windowId != window || (owner != pkg && (root || owner != null))) return Access.SKIP
+        if (node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) return Access.AUTH
+        val type = node.inputType
+        if (passwordInput(type)) return Access.AUTH
+        if (node.isEditable || type != InputType.TYPE_NULL) return Access.SKIP
+        val name = node.className?.toString().orEmpty()
+        if (name.endsWith("EditText", true) || name.endsWith("AutoCompleteTextView", true) ||
+            name.endsWith("TextField", true) ||
+            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) return Access.SKIP
+        Access.READ
+    }.getOrDefault(Access.SKIP)
 
-    fun safeChild(node: AccessibilityNodeInfo, index: Int): AccessibilityNodeInfo? =
-        runCatching { node.getChild(index) }.getOrNull()
+    // 刷新后的点击目标或单独传入的子树也必须验证祖先，不能从输入框内部重新起读。
+    private fun ancestorsReadable(node: AccessibilityNodeInfo, pkg: String, window: Int): Boolean = runCatching {
+        var ancestor = node.parent
+        var hops = 0
+        while (ancestor != null) {
+            if (++hops > 60 || access(ancestor, pkg, window, root = false) != Access.READ) return false
+            ancestor = ancestor.parent
+        }
+        true
+    }.getOrDefault(false)
 
-    fun safeChildCount(node: AccessibilityNodeInfo): Int =
-        runCatching { node.childCount }.getOrDefault(0)
+    fun readableRoot(node: AccessibilityNodeInfo?, pkg: String): Boolean = node != null && pkg in packages &&
+        runCatching {
+            access(node, pkg, node.windowId, root = true) == Access.READ && ancestorsReadable(node, pkg, node.windowId)
+        }.getOrDefault(false)
+
+    /** 只取唯一活动且聚焦的应用窗口。系统未列出窗口时，微信和支付宝仅使用 rootInActiveWindow。 */
+    @Suppress("DEPRECATION")
+    private fun <T> withFocusedWindow(
+        service: AccessibilityService, id: Int, allowMissing: Boolean, read: (AccessibilityWindowInfo?) -> T,
+    ): T? = runCatching {
+        val windows = service.windows.orEmpty()
+        try {
+            if (windows.isEmpty() && allowMissing) return@runCatching read(null)
+            val current = windows.singleOrNull { it.isActive || it.isFocused } ?: return null
+            if (current.id != id || !current.isActive || !current.isFocused ||
+                current.type != AccessibilityWindowInfo.TYPE_APPLICATION) return null
+            read(current)
+        } finally {
+            if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
+        }
+    }.getOrNull()
+
+    fun ownsFocus(service: AccessibilityService, id: Int, allowMissing: Boolean = false): Boolean =
+        withFocusedWindow(service, id, allowMissing) { true } == true
+
+    private fun label(value: CharSequence?): String? =
+        value?.takeIf { it.length in 1..1024 }?.toString()?.takeIf { it.isNotBlank() }
+
+    class ReadableNode internal constructor(
+        val node: AccessibilityNodeInfo, val id: Int, val parent: Int, val depth: Int,
+    ) {
+        val text get() = runCatching { label(node.text) }.getOrNull()
+        val desc get() = runCatching { label(node.contentDescription) }.getOrNull()
+    }
+
+    /** 回调返回 false 立即结束。敏感子树既不进入回调，也不请求其子节点。 */
+    fun scan(
+        root: AccessibilityNodeInfo?, pkg: String, maxDepth: Int, maxNodes: Int,
+        stopOnAuth: Boolean = false, visit: (ReadableNode) -> Boolean,
+    ): Scan {
+        if (root == null || pkg !in packages || maxNodes <= 0 || maxDepth < 0) return Scan.TRUNCATED
+        val window = runCatching { root.windowId }.getOrNull() ?: return Scan.TRUNCATED
+        if (!ancestorsReadable(root, pkg, window)) return Scan.TRUNCATED
+        var visited = 0
+        var result = Scan.COMPLETE
+        fun walk(node: AccessibilityNodeInfo, depth: Int, parent: Int): Boolean {
+            val id = ++visited
+            when (access(node, pkg, window, root = depth == 0)) {
+                Access.SKIP -> return true
+                Access.AUTH -> {
+                    if (stopOnAuth) result = Scan.AUTH
+                    return !stopOnAuth
+                }
+                Access.READ -> Unit
+            }
+            if (!visit(ReadableNode(node, id, parent, depth))) return false
+            val count = runCatching { node.childCount }.getOrDefault(0)
+            for (i in 0 until count) {
+                if (depth >= maxDepth || visited >= maxNodes) {
+                    result = Scan.TRUNCATED
+                    return false
+                }
+                val child = runCatching { node.getChild(i) }.getOrNull()
+                if (child == null) visited++ else if (!walk(child, depth + 1, id)) return false
+            }
+            return true
+        }
+        walk(root, 0, 0)
+        return result
+    }
+
+    /** 点击前 refresh 可能已把旧节点更新成输入框或移入受保护子树。 */
+    fun matchesLabel(hit: AccessibilityNodeInfo, pkg: String, window: Int, expected: String): Boolean = runCatching {
+        if (pkg !in packages || access(hit, pkg, window, root = true) != Access.READ) return false
+        if (!ancestorsReadable(hit, pkg, window)) return false
+        label(hit.text)?.trim() == expected || label(hit.contentDescription)?.trim() == expected
+    }.getOrDefault(false)
 
     fun collectLabels(root: AccessibilityNodeInfo?, maxDepth: Int, maxNodes: Int): List<String> =
-        collectLabels(root, maxDepth, maxNodes, null)
+        collectLabels(root, maxDepth, maxNodes, PackageWhitelist.WECHAT, null)
 
     private class VisibleBillRows(private val alipay: Boolean = false) {
         fun isRow(label: String) = if (alipay) AlipayBillPageParser.isRowLabel(label) else WeChatBillRowParser.isRowLabel(label)
@@ -64,11 +167,6 @@ internal object AccessibilityNodes {
                     // 微信相邻行有时共享边缘像素，只有主体重合才视为镜像。
                     else -> overlap * 2 >= minOf(bounds.height(), old.rect.height())
                 }
-                SyncTrace(if (alipay) "alipay_screen" else "wechat_screen").event("row_position", "same" to same, "siblings" to siblings,
-                    "sameLevel" to (old.depth == depth),
-                    "firstY" to old.rect.centerY(), "secondY" to bounds.centerY(), "overlap" to overlap,
-                    "firstHeight" to old.rect.height(), "secondHeight" to bounds.height(),
-                    "indexed" to (index != null && old.index != null), "buttons" to (button && old.button))
                 if (same) {
                     if (old.rect.isEmpty && !bounds.isEmpty) seen[i] = position
                     return false
@@ -80,29 +178,22 @@ internal object AccessibilityNodes {
     }
 
     private fun collectLabels(
-        root: AccessibilityNodeInfo?, maxDepth: Int, maxNodes: Int, rows: VisibleBillRows?,
+        root: AccessibilityNodeInfo?, maxDepth: Int, maxNodes: Int, pkg: String, rows: VisibleBillRows?,
         onRow: ((AccessibilityNodeInfo) -> Unit)? = null,
     ): List<String> {
-        root ?: return emptyList()
         val out = mutableListOf<String>()
-        var visited = 0
-        fun visit(node: AccessibilityNodeInfo?, depth: Int, parent: Int) {
-            node ?: return
-            if (depth > maxDepth || visited >= maxNodes) return
-            val id = ++visited
+        scan(root, pkg, maxDepth, maxNodes) { item ->
             fun add(label: String) {
                 if (rows != null && rows.isRow(label)) {
-                    if (!rows.isNew(node, label, id, parent, depth)) return
-                    onRow?.invoke(node)
+                    if (!rows.isNew(item.node, label, item.id, item.parent, item.depth)) return
+                    onRow?.invoke(item.node)
                 }
                 out += label
             }
-            safeText(node)?.let(::add)
-            safeDesc(node)?.let(::add)
-            val count = safeChildCount(node)
-            for (i in 0 until count) visit(safeChild(node, i), depth + 1, id)
+            item.text?.let(::add)
+            item.desc?.let(::add)
+            true
         }
-        visit(root, 0, 0)
         return out
     }
 
@@ -112,7 +203,7 @@ internal object AccessibilityNodes {
         index: Int, pageAt: Long, width: Int, height: Int,
     ): AccessibilityNodeInfo? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
-        val labels = collectLabels(root, 40, 2500, VisibleBillRows()) { nodes += it }
+        val labels = collectLabels(root, 40, 2500, PackageWhitelist.WECHAT, VisibleBillRows()) { nodes += it }
         if (nodes.size != expected.size || !WeChatNavNavigator.isBillPage(labels, pageAt) ||
             WeChatBillRowParser.parseNodeRows(labels, pageAt).rows != expected) return null
         val hit = nodes.getOrNull(index) ?: return null
@@ -135,58 +226,43 @@ internal object AccessibilityNodes {
     ): List<String> {
         root ?: return emptyList()
         val out = mutableListOf<String>()
-        var visited = 0
         val rect = Rect()
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            node ?: return
-            if (depth > maxDepth || visited >= maxNodes) return
-            visited++
+        scan(root, PackageWhitelist.WECHAT, maxDepth, maxNodes) { item ->
+            val node = item.node
             val visible = runCatching {
                 if (!node.isVisibleToUser) return@runCatching false
                 node.getBoundsInScreen(rect)
                 !rect.isEmpty && rect.centerX() in 0..screenWidth && rect.centerY() in 0..screenHeight
             }.getOrDefault(false)
             if (visible) {
-                safeText(node)?.let(out::add)
-                safeDesc(node)?.let(out::add)
+                item.text?.let(out::add)
+                item.desc?.let(out::add)
             }
-            val count = safeChildCount(node)
-            for (i in 0 until count) visit(safeChild(node, i), depth + 1)
+            true
         }
-        visit(root, 0)
         return out
     }
 
-    /** 先查主根，读空时退回所有可见窗口根（用于 WebView / 自绘页面兜底）；若指定 [expectedPackage] 则严格过滤包名，防止串窗误抓本 App 界面。 */
+    /** WebView 读空只重试同一活动应用窗口，无法确认归属时不读其他窗口。 */
     fun collectLabelsWithWindowFallback(
         service: AccessibilityService,
         root: AccessibilityNodeInfo?,
         maxDepth: Int,
         maxNodes: Int,
-        expectedPackage: String? = null,
+        expectedPackage: String,
     ): List<String> {
-        val rootPkg = runCatching { root?.packageName?.toString() }.getOrNull()
+        if (root == null || !readableRoot(root, expectedPackage)) return emptyList()
         val rows = when (expectedPackage) {
             PackageWhitelist.WECHAT -> VisibleBillRows()
             PackageWhitelist.ALIPAY -> VisibleBillRows(alipay = true)
-            else -> null
+            else -> return emptyList()
         }
-        val primary = if (expectedPackage == null || rootPkg == expectedPackage) {
-            collectLabels(root, maxDepth, maxNodes, rows)
-        } else {
-            emptyList()
-        }
-        if (primary.isNotEmpty()) return primary
-        val out = mutableListOf<String>()
-        runCatching {
-            service.windows.orEmpty().forEach { w ->
-                val wRoot = w?.root ?: return@forEach
-                val wPkg = runCatching { wRoot.packageName?.toString() }.getOrNull()
-                if (expectedPackage != null && wPkg != expectedPackage) return@forEach
-                out += collectLabels(wRoot, maxDepth, maxNodes, rows)
-            }
-        }
-        return out
+        return withFocusedWindow(service, root.windowId, allowMissing = true) { window ->
+            val primary = collectLabels(root, maxDepth, maxNodes, expectedPackage, rows)
+            if (primary.isNotEmpty()) return@withFocusedWindow primary
+            val retry = window?.root?.takeIf { it.windowId == root.windowId } ?: return@withFocusedWindow emptyList()
+            collectLabels(retry, maxDepth, maxNodes, expectedPackage, rows)
+        }.orEmpty()
     }
 
     fun findNodeByLabel(
@@ -197,28 +273,27 @@ internal object AccessibilityNodes {
         depth: Int = 0,
         requireVisible: Boolean = false,
     ): AccessibilityNodeInfo? {
-        node ?: return null
-        if (depth > maxDepth) return null
-        val t = safeText(node).orEmpty()
-        val d = safeDesc(node).orEmpty()
-        val matched = targets.any { target ->
-            if (exact) t == target || d == target else t.contains(target) || d.contains(target)
+        val pkg = runCatching { node?.packageName?.toString() }.getOrNull() ?: return null
+        var hit: AccessibilityNodeInfo? = null
+        scan(node, pkg, maxDepth - depth, 2500) { item ->
+            if (requireVisible && !runCatching { item.node.isVisibleToUser }.getOrDefault(false)) return@scan true
+            fun matches(label: String?) = label != null && targets.any { if (exact) label == it else label.contains(it) }
+            if (matches(item.text) || matches(item.desc)) hit = item.node
+            hit == null
         }
-        if (matched && (!requireVisible || runCatching { node.isVisibleToUser }.getOrDefault(true))) {
-            return node
-        }
-        val count = safeChildCount(node)
-        for (i in 0 until count) {
-            findNodeByLabel(safeChild(node, i), targets, exact, maxDepth, depth + 1, requireVisible)?.let { return it }
-        }
-        return null
+        return hit
     }
 
     /** 仅通过原生 `ACTION_CLICK` 向上寻找可点击祖先节点触发点击，不注入手势或滑动。 */
     fun clickClickableAncestor(hit: AccessibilityNodeInfo, maxHops: Int = 12): Boolean {
+        val pkg = runCatching { hit.packageName?.toString() }.getOrNull() ?: return false
+        if (pkg !in packages) return false
+        val window = runCatching { hit.windowId }.getOrNull() ?: return false
+        if (!ancestorsReadable(hit, pkg, window)) return false
         var cur: AccessibilityNodeInfo? = hit
         repeat(maxHops) {
             val node = cur ?: return false
+            if (access(node, pkg, window, root = false) != Access.READ) return false
             if (runCatching { node.isClickable }.getOrDefault(false)) {
                 if (runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
                     return true
@@ -230,10 +305,12 @@ internal object AccessibilityNodes {
     }
 
     /** 检查节点或其向上 [maxHops] 级祖先中是否存在可点击节点。 */
-    fun hasClickableAncestor(node: AccessibilityNodeInfo, maxHops: Int = 6): Boolean {
+    private fun hasClickableAncestor(node: AccessibilityNodeInfo, maxHops: Int = 6): Boolean {
+        val window = runCatching { node.windowId }.getOrNull() ?: return false
         var cur: AccessibilityNodeInfo? = node
         repeat(maxHops) {
             val current = cur ?: return false
+            if (access(current, PackageWhitelist.WECHAT, window, root = false) != Access.READ) return false
             if (runCatching { current.isClickable }.getOrDefault(false)) return true
             cur = runCatching { current.parent }.getOrNull()
         }
@@ -291,11 +368,10 @@ internal object AccessibilityNodes {
             return score
         }
 
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            node ?: return
-            if (depth > maxDepth) return
-            val t = safeText(node).orEmpty()
-            val d = safeDesc(node).orEmpty()
+        scan(root, PackageWhitelist.WECHAT, maxDepth, 2500) { item ->
+            val node = item.node
+            val t = item.text.orEmpty()
+            val d = item.desc.orEmpty()
             if (t.isNotEmpty() || d.isNotEmpty()) {
                 val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
                 runCatching { node.getBoundsInScreen(rect) }
@@ -308,12 +384,8 @@ internal object AccessibilityNodes {
                     bestNode = node
                 }
             }
-            val count = safeChildCount(node)
-            for (i in 0 until count) {
-                visit(safeChild(node, i), depth + 1)
-            }
+            true
         }
-        visit(root, 0)
         return bestNode
     }
 }

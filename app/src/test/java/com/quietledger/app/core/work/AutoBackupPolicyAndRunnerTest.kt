@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.quietledger.app.core.backup.BackupEncryption
 import com.quietledger.app.core.backup.BackupRepository
 import com.quietledger.app.core.backup.RestoreResult
 import com.quietledger.app.core.database.AppDatabase
@@ -23,6 +24,7 @@ import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,6 +47,9 @@ class AutoBackupPolicyAndRunnerTest {
     private lateinit var ctx: Context
     private lateinit var db: AppDatabase
     private lateinit var tempDir: File
+    private val testKey = KeyGenerator.getInstance("AES").generateKey()
+    private val vault = AutoBackupPasswordVault { testKey }
+    private val password = java.util.UUID.randomUUID().toString().toCharArray()
     private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
 
     private fun ts(y: Int, m: Int, d: Int, h: Int, min: Int, sec: Int = 0): Long =
@@ -101,13 +106,14 @@ class AutoBackupPolicyAndRunnerTest {
         val candidates = listOf(
             AutoBackupFileMeta("manual", "quietledger-backup.json", 10L),
             AutoBackupFileMeta("other", "export.json", 10L),
-            AutoBackupFileMeta("a1", "quietledger-auto-20261218-010000.json", 0L),
-            AutoBackupFileMeta("a2", "quietledger-auto-20261218-020000.json", 200L),
-            AutoBackupFileMeta("a3", "quietledger-auto-20261218-030000.json", 0L),
-            AutoBackupFileMeta("a4", "quietledger-auto-20261218-040000.json", 400L),
-            AutoBackupFileMeta("a5", "quietledger-auto-20261218-050000.json", 500L),
-            AutoBackupFileMeta("a6", "quietledger-auto-20261218-060000.json", 0L),
-            AutoBackupFileMeta("a7", "quietledger-auto-20261218-070000.json", 700L),
+            AutoBackupFileMeta("legacy", "quietledger-auto-20261218-000000.json", 0L),
+            AutoBackupFileMeta("a1", "quietledger-auto-encrypted-20261218-010000.json", 0L),
+            AutoBackupFileMeta("a2", "quietledger-auto-encrypted-20261218-020000.json", 200L),
+            AutoBackupFileMeta("a3", "quietledger-auto-encrypted-20261218-030000.json", 0L),
+            AutoBackupFileMeta("a4", "quietledger-auto-encrypted-20261218-040000.json", 400L),
+            AutoBackupFileMeta("a5", "quietledger-auto-encrypted-20261218-050000.json", 500L),
+            AutoBackupFileMeta("a6", "quietledger-auto-encrypted-20261218-060000.json", 0L),
+            AutoBackupFileMeta("a7", "quietledger-auto-encrypted-20261218-070000.json", 700L),
         )
         assertEquals(listOf("a2", "a1"), AutoBackupPolicy.filesToPrune(candidates, retentionCount = 5))
         assertTrue(AutoBackupPolicy.filesToPrune(candidates, retentionCount = 0).isEmpty())
@@ -120,7 +126,7 @@ class AutoBackupPolicyAndRunnerTest {
         assertEquals(AutoBackupRetention.DEFAULT_COUNT, initial.retentionCount)
         assertEquals(AutoBackupInterval.DAILY, initial.interval)
 
-        val saved = AutoBackupStore.save(
+        val saved = AutoBackupStore.commitSettings(
             ctx,
             AutoBackupConfig(
                 enabled = true,
@@ -134,6 +140,7 @@ class AutoBackupPolicyAndRunnerTest {
                 lastBackupAt = 1_700_000_000_000L,
                 nextScheduledAt = 1_700_010_000_000L,
             ),
+            vault.seal(password),
         )
         val reloaded = AutoBackupStore.load(ctx)
         assertEquals(saved, reloaded)
@@ -184,7 +191,7 @@ class AutoBackupPolicyAndRunnerTest {
         }
 
         val start = ts(2026, 12, 18, 3, 0)
-        AutoBackupStore.save(
+        AutoBackupStore.commitSettings(
             ctx,
             AutoBackupConfig(
                 enabled = true,
@@ -196,14 +203,15 @@ class AutoBackupPolicyAndRunnerTest {
                 retentionCount = AutoBackupRetention.DEFAULT_COUNT,
                 nextScheduledAt = start,
             ),
+            vault.seal(password),
         )
 
         // 先手动执行 1 次，再模拟后续 6 次逾期自动触发 -> 目录最终只保留最近 5 份 auto 备份 + 手动备份
-        val manualRes = AutoBackupRunner.runNow(ctx, db, nowMillis = start - 60_000L, gateway = localGateway)
+        val manualRes = AutoBackupRunner.runNow(ctx, db, nowMillis = start - 60_000L, gateway = localGateway, vault = vault)
         assertTrue(manualRes is AutoBackupRunResult.Success)
         for (idx in 0 until 6) {
             val currentDue = AutoBackupStore.load(ctx).nextScheduledAt.coerceAtLeast(start) + idx * 1_000L
-            val res = AutoBackupRunner.runIfOverdue(ctx, db, nowMillis = currentDue, gateway = localGateway)
+            val res = AutoBackupRunner.runIfOverdue(ctx, db, nowMillis = currentDue, gateway = localGateway, vault = vault)
             assertTrue("run #$idx should succeed: $res", res is AutoBackupRunResult.Success)
         }
 
@@ -213,7 +221,10 @@ class AutoBackupPolicyAndRunnerTest {
             .sortedBy { it.name }
         assertEquals(5, autoFiles.size)
 
-        val newestJson = autoFiles.last().readText(Charsets.UTF_8)
+        val encrypted = autoFiles.last().readText(Charsets.UTF_8)
+        assertTrue(BackupEncryption.isEncrypted(encrypted))
+        assertFalse(encrypted.contains("AutoBackup手冲咖啡"))
+        val newestJson = BackupEncryption.decrypt(encrypted, password)
         assertTrue(newestJson.contains("AutoBackup手冲咖啡"))
         assertFalse("主账本自动备份不应夹带存款基金余额", newestJson.contains("987654"))
 
@@ -249,7 +260,7 @@ class AutoBackupPolicyAndRunnerTest {
             }
         }
         val now = ts(2026, 12, 18, 12, 0)
-        AutoBackupStore.save(
+        AutoBackupStore.commitSettings(
             ctx,
             AutoBackupConfig(
                 enabled = true,
@@ -260,9 +271,10 @@ class AutoBackupPolicyAndRunnerTest {
                 minute = 0,
                 nextScheduledAt = now - 30_000L,
             ),
+            vault.seal(password),
         )
 
-        val res = AutoBackupRunner.runIfOverdue(ctx, db, nowMillis = now, gateway = failingGateway)
+        val res = AutoBackupRunner.runIfOverdue(ctx, db, nowMillis = now, gateway = failingGateway, vault = vault)
         assertTrue(res is AutoBackupRunResult.Failure)
         val after = AutoBackupStore.load(ctx)
         assertEquals("目录授权已失效", after.lastError)
@@ -282,12 +294,12 @@ class AutoBackupPolicyAndRunnerTest {
         assertTrue(offSub.contains("不含存款基金"))
 
         val (errSub, errChip) = autoBackupRowSummary(
-            AutoBackupConfig(enabled = true, lastError = "权限失效"),
+            AutoBackupConfig(enabled = true, lastError = AutoBackupError.DIRECTORY),
             now,
             zone,
         )
         assertEquals("异常", errChip)
-        assertTrue(errSub.contains("权限失效"))
+        assertEquals(AutoBackupError.DIRECTORY, errSub)
 
         val activeCfg = AutoBackupConfig(
             enabled = true,
@@ -322,9 +334,8 @@ class AutoBackupPolicyAndRunnerTest {
                     AutoBackupSheet(
                         config = sheetCfg,
                         isRunning = false,
-                        onPickFolder = {},
                         onRunNow = {},
-                        onSave = { _, _, _, _, _, _ -> },
+                        onSave = { _, _ -> null },
                         onDismiss = {},
                     )
                 }

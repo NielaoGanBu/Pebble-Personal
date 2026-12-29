@@ -153,7 +153,10 @@ object AlipayBillWriter {
                             skipped++
                             continue
                         }
-                        dao.reopenOrphanedReview(row.listKey, account.id)
+                        if (!dao.reopenScannedReview(oldReview, account.id, row.amountCents, row.isCredit, row.merchantRaw)) {
+                            skipped++
+                            continue
+                        }
                     }
                     if (oldReview != null) {
                         check(dao.identifyAlipayReview(row.listKey, key, row.funding.hint, row.occurredAt) == 1)
@@ -165,7 +168,11 @@ object AlipayBillWriter {
                     skipped++
                     continue
                 }
-                if (review?.resolved == true) dao.reopenOrphanedReview(key, account.id)
+                if (review?.resolved == true &&
+                    !dao.reopenScannedReview(review, account.id, row.amountCents, row.isCredit, row.merchantRaw)) {
+                    skipped++
+                    continue
+                }
                 val bankNotice = if (row.isCredit) null else AlipayBillReview.noticeFor(
                     db, account.id, row.amountCents, listed.occurredAt, row.merchantRaw,
                 )

@@ -158,7 +158,7 @@ abstract class AppDatabase : RoomDatabase() {
                         COUNT(*),
                         MAX(t.occurred_at),
                         m.display_alias,
-                        CASE WHEN m.raw_sample != '' THEN m.raw_sample ELSE MAX(t.merchant_raw) END,
+                        '',
                         t.account_id,
                         t.type
                     FROM merchant_memory m
@@ -176,7 +176,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     SELECT
                         m.merchant_normalized, m.category_id, m.hit_count, m.last_used_at,
-                        m.display_alias, m.raw_sample, 0, ''
+                        m.display_alias, '', 0, ''
                     FROM merchant_memory m
                     WHERE NOT EXISTS (
                         SELECT 1 FROM transactions t

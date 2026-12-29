@@ -1,5 +1,6 @@
 package com.quietledger.app.core.backup
 import org.json.JSONArray; import org.json.JSONObject
+import org.json.JSONTokener
 /** 单表数据：`rows` 的键就是真实列名，值只允许 String / Long / null。 */
 data class BackupTable(val name: String, val rows: List<Map<String, Any?>>)
 /** 完整备份包含版本、导出时间和各表全量行。 */
@@ -97,8 +98,15 @@ object BackupCodec {
 
     fun decode(text: String): DecodeResult {
         if (text.isBlank()) return DecodeResult.Invalid("备份内容为空")
-        val root = try { JSONObject(text) } catch (e: Exception) {
-            return DecodeResult.Invalid("JSON 解析失败：${e.message ?: "格式非法"}")
+        val root = try {
+            val parser = JSONTokener(text)
+            val doc = parser.nextValue() as? JSONObject ?: return DecodeResult.Invalid("备份格式非法")
+            // 旧账本没有外层 format。拒绝带有加密封装的混合文件和拼接内容。
+            if (doc.has("format") || parser.nextClean() != '\u0000') return DecodeResult.Invalid("备份格式非法")
+            doc
+        } catch (_: Exception) {
+            // Android 的 JSON 异常消息可能包含整份账本。
+            return DecodeResult.Invalid("JSON 解析失败，请检查备份文件")
         }
         val version = root.optInt("version", -1)
         if (version != VERSION) return DecodeResult.Invalid("不支持的备份版本 $version（当前 $VERSION）")

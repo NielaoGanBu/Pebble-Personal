@@ -3,8 +3,6 @@ package com.quietledger.app.feature.ledger.ledger
 import android.content.ContentResolver
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -12,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.quietledger.app.core.backup.BackupDocument
+import com.quietledger.app.core.backup.rememberManualBackupActions
 import com.quietledger.app.core.model.Money
 import com.quietledger.app.core.ui.theme.*
 import com.quietledger.app.feature.ledger.home.SavingsFundStore
@@ -19,31 +19,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 private const val MAX_BYTES = 16 * 1024 * 1024
 
-internal fun readSavingsFile(resolver: ContentResolver, uri: Uri): String {
-    val input = resolver.openInputStream(uri) ?: error("无法打开文件")
-    return input.use {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val n = it.read(buffer)
-            if (n < 0) break
-            require(out.size() + n <= MAX_BYTES) { "文件超过 16 MB" }
-            out.write(buffer, 0, n)
-        }
-        out.toByteArray().decodeToString(throwOnInvalidSequence = true)
-    }
-}
+internal fun readSavingsFile(resolver: ContentResolver, uri: Uri): String =
+    BackupDocument.read(resolver, uri, MAX_BYTES)
 
-internal fun writeSavingsFile(resolver: ContentResolver, uri: Uri, text: String) {
-    val bytes = text.encodeToByteArray()
-    require(bytes.size <= MAX_BYTES) { "文件超过 16 MB" }
-    val output = resolver.openOutputStream(uri, "wt") ?: error("无法创建文件")
-    output.use { it.write(bytes) }
-}
+internal fun writeSavingsFile(resolver: ContentResolver, uri: Uri, text: String) =
+    BackupDocument.write(resolver, uri, text, MAX_BYTES)
 
 @Composable
 internal fun SavingsFileActions(problem: String?) {
@@ -64,44 +47,38 @@ internal fun SavingsFileActions(problem: String?) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val reason = when (e) {
-                    is IllegalArgumentException, is IllegalStateException -> e.message
-                    is org.json.JSONException, is java.nio.charset.CharacterCodingException -> "存款文件格式错误"
-                    is ArithmeticException -> "余额超出范围"
-                    else -> "无法读写文件，请检查位置与可用空间"
-                }
-                Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, savingsImportError(e), Toast.LENGTH_LONG).show()
             } finally {
                 busy = false
             }
         }
     }
 
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) perform {
-            writeSavingsFile(context.contentResolver, uri, SavingsFundStore.exportText(context))
-            null to "已导出存款记录"
-        }
-    }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) perform {
-            SavingsFundStore.preview(context, readSavingsFile(context.contentResolver, uri)) to null
-        }
-    }
+    val files = rememberManualBackupActions(
+        name = "存款基金",
+        fileName = { "存款基金-${System.currentTimeMillis()}.json" },
+        maxBytes = MAX_BYTES,
+        exportText = { SavingsFundStore.exportText(context) },
+        onImport = { text -> perform { SavingsFundStore.preview(context, text) to null } },
+        onMessage = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+        read = { readSavingsFile(context.contentResolver, it) },
+        write = { uri, text -> writeSavingsFile(context.contentResolver, uri, text) },
+    )
+    val ready = !busy && !files.busy
 
     QuietLedgerCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             QuietLedgerText("存款记录文件", token = TypeTokens.subheadline, color = colors.label)
-            QuietLedgerText(problem ?: "单独备份全部存款流水和备注。文件为明文，请妥善保管。",
+            QuietLedgerText(problem ?: "用口令加密备份全部存款流水和备注，也可导入旧版明文文件。",
                 token = TypeTokens.footnote, color = if (problem == null) colors.labelSecondary else colors.red)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(enabled = !busy && problem == null, onClick = {
-                    save.launch("存款基金-${System.currentTimeMillis()}.json")
-                }) { QuietLedgerText("导出文件", token = TypeTokens.button,
-                    color = if (busy || problem != null) colors.labelTertiary else colors.blue) }
-                TextButton(enabled = !busy, onClick = {
-                    open.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
-                }) { QuietLedgerText("导入文件", token = TypeTokens.button, color = colors.blue) }
+                TextButton(enabled = ready && problem == null, onClick = files.backup) {
+                    QuietLedgerText("加密导出", token = TypeTokens.button,
+                        color = if (!ready || problem != null) colors.labelTertiary else colors.blue)
+                }
+                TextButton(enabled = ready, onClick = files.restore) {
+                    QuietLedgerText("导入文件", token = TypeTokens.button, color = if (ready) colors.blue else colors.labelTertiary)
+                }
             }
         }
     }
@@ -129,4 +106,17 @@ internal fun SavingsFileActions(problem: String?) {
             } },
         )
     }
+}
+
+/** 只展示应用定义的操作提示，不把解析器、存储服务或系统返回的异常原文交给 Toast。 */
+internal fun savingsImportError(error: Exception): String = when (error) {
+    is ArithmeticException -> "余额超出范围"
+    is org.json.JSONException, is java.nio.charset.CharacterCodingException -> "存款文件格式错误"
+    is IllegalStateException, is IllegalArgumentException -> when (error.message) {
+        "本机记录已变化，请重新选择文件核对" -> "本机记录已变化，请重新选择文件核对"
+        "同一笔存款内容冲突，未导入" -> "同一笔存款内容冲突，未导入"
+        "不可使用空文件恢复损坏的存款记录" -> "不可使用空文件恢复损坏的存款记录"
+        else -> "存款文件不受支持或校验失败，请检查文件"
+    }
+    else -> "无法读写文件，请检查位置与可用空间"
 }

@@ -2,6 +2,7 @@ package com.quietledger.app.core.engine.payment
 
 import com.quietledger.app.core.engine.ledger.TransferRules
 import com.quietledger.app.core.engine.notify.NotificationPayload
+import com.quietledger.app.core.engine.notify.safeNotificationMerchant
 import com.quietledger.app.core.model.Money
 
 /** 微信/支付宝通知与支付页共用解析：全显式中文关键词与正则，**禁止 Locale 分支**；金额只认 ¥/￥ 与「元」。 */
@@ -39,7 +40,7 @@ internal object PaymentText {
 
     fun merchant(text: String): String {
         val raw = (MERCHANT.find(text) ?: MERCHANT_INLINE.find(text))?.groupValues?.get(1)?.trim().orEmpty()
-        return if (raw.length <= 1 || raw in DIRTY_MERCHANTS) "" else raw
+        return if (raw in DIRTY_MERCHANTS) "" else raw.safeNotificationMerchant()
     }
     fun payMethod(text: String): String = METHOD.find(text)?.groupValues?.get(1)?.trim().orEmpty()
     fun hasRefund(text: String): Boolean = REFUND.any(text::contains)
@@ -73,6 +74,8 @@ internal object PaymentText {
 
     /** 逐条文本；**绝不把 title 拼进来**，否则「优惠券已到账」这类推送会被关键词闸门误放行。 */
     fun lines(payload: NotificationPayload): List<String> {
+        // 在分行和缺金额降级之前检查整条通知，包含标题与折叠正文。
+        if (payload.isSensitive) return emptyList()
         val own = payload.textLines.map(String::trim).filter(String::isNotEmpty).distinct()
         return if (own.isNotEmpty()) own else listOf(payload.text.trim()).filter(String::isNotEmpty)
     }

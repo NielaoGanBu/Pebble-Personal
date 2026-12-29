@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import androidx.room.Upsert
 import com.quietledger.app.core.database.entity.AaReceivableEntity
 import com.quietledger.app.core.database.entity.AccountEntity
@@ -23,6 +24,7 @@ import com.quietledger.app.core.model.ClassifyTier
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.core.privacy.removeTransactionTraces
 import kotlinx.coroutines.flow.Flow
 
 /** SPEC §6 `accounts` / `categories` 的读写入口。 */
@@ -259,8 +261,45 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions")
     fun observeCount(): Flow<Int>
 
+    /** 单笔、关联退款及同步合并都走这里，删除失败时记忆与凭证也一起回滚。 */
+    @androidx.room.Transaction
+    suspend fun deleteById(id: Long) {
+        val row = findById(id) ?: return
+        deleteTransactionRow(id)
+        removeTransactionTraces(row)
+    }
+
     @Query("DELETE FROM transactions WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    suspend fun deleteTransactionRow(id: Long)
+
+    @Query("""SELECT * FROM merchant_memory WHERE merchant_normalized=:name AND
+        ((account_id=:account AND tx_type=:type) OR (account_id=0 AND tx_type=''))""")
+    suspend fun memoriesForRemoval(name: String, account: Long, type: String): List<MerchantMemoryEntity>
+
+    @Query("""SELECT MAX(occurred_at) FROM transactions WHERE merchant_normalized=:name
+        AND account_id=:account AND type=:type""")
+    suspend fun lastMerchantUse(name: String, account: Long, type: String): Long?
+
+    @Delete
+    suspend fun forgetMemory(memory: MerchantMemoryEntity)
+
+    @Update
+    suspend fun sanitizeMemory(memory: MerchantMemoryEntity)
+
+    @Query("SELECT * FROM sync_reviews WHERE origin_tx_id=:id AND resolved=1")
+    suspend fun resolvedReviewsForRemoval(id: Long): List<SyncReviewEntity>
+
+    @Update
+    suspend fun sanitizeReview(review: SyncReviewEntity)
+
+    @Query("SELECT * FROM raw_capture_events WHERE linked_transaction_id=:id")
+    suspend fun linkedReceipts(id: Long): List<RawCaptureEventEntity>
+
+    @Query("DELETE FROM raw_capture_events WHERE id=:eventId")
+    suspend fun removeReceipt(eventId: Long)
+
+    @Query("UPDATE raw_capture_events SET linked_transaction_id=NULL, raw_text_sanitized=:text WHERE id=:eventId")
+    suspend fun detachReceipt(eventId: Long, text: String)
 
     @Query("SELECT COUNT(*) FROM transactions WHERE account_id = :accountId OR target_account_id = :accountId")
     suspend fun countByAccount(accountId: Long): Int
@@ -363,7 +402,7 @@ interface TransactionDao {
     )
 
     @Query(
-        "UPDATE transactions SET item_title = :alias " +
+        "UPDATE transactions SET item_title = COALESCE(NULLIF(:alias, ''), NULLIF(merchant_raw, ''), merchant_normalized) " +
             "WHERE merchant_normalized = :merchantNormalized " +
             "AND account_id = :accountId AND type = :txType " +
             "AND review_status != 'IGNORED'",
@@ -376,7 +415,7 @@ interface TransactionDao {
     ): Int
 
     @Query(
-        "UPDATE transactions SET item_title = :alias " +
+        "UPDATE transactions SET item_title = COALESCE(NULLIF(:alias, ''), NULLIF(merchant_raw, ''), merchant_normalized) " +
             "WHERE merchant_normalized = :merchantNormalized " +
             "AND review_status != 'IGNORED'",
     )

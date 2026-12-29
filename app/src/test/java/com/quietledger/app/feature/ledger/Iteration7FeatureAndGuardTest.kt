@@ -294,10 +294,10 @@ class Iteration7FeatureAndGuardTest {
         assertEquals(norm, stored1.merchantNormalized)
         assertEquals(norm, stored2.merchantNormalized)
 
-        // 商户记忆以原 norm 为主键保存 display_alias 与 raw_sample
+        // 商户记忆以原 norm 为主键保存 display_alias，不复制 raw_sample
         val mem = db.ledgerExtrasDao().findMerchantMemory(norm)!!
         assertEquals("一食堂", mem.displayAlias)
-        assertEquals(raw, mem.rawSample)
+        assertEquals("", mem.rawSample)
         assertEquals("dining", mem.categoryId)
 
         // 下次再消费同一原始摘要：自动套用别名与记忆分类，保留原 merchantRaw，且不判为新商户
@@ -348,13 +348,13 @@ class Iteration7FeatureAndGuardTest {
         )
         val exported = repo.exportText(ts(2026, 11, 30, 10, 0))
         assertTrue(exported.contains("\"display_alias\":\"一食堂\""))
-        assertTrue(exported.contains("\"raw_sample\":\"星河食堂甲窗口\""))
+        assertTrue(exported.contains("\"raw_sample\":\"\""))
 
-        // 完整往返保留别名与原摘要
+        // 完整往返保留别名，原始样本不随备份离开本机。
         assertTrue(repo.restoreText(exported) is RestoreResult.Restored)
         val roundTrip = db.ledgerExtrasDao().findMerchantMemory(MerchantNormalizer.normalize("星河食堂甲窗口"))!!
         assertEquals("一食堂", roundTrip.displayAlias)
-        assertEquals("星河食堂甲窗口", roundTrip.rawSample)
+        assertEquals("", roundTrip.rawSample)
 
         // 剥离新字段模拟 v5 旧备份：默认恢复为空串
         val legacy = exported
@@ -385,8 +385,8 @@ class Iteration7FeatureAndGuardTest {
         val mem = db.ledgerExtrasDao().findMerchantMemory(norm)!!
         assertEquals("dining", mem.categoryId)
         assertEquals("", mem.displayAlias)
-        assertEquals("星河食堂甲窗口", mem.rawSample)
-        assertEquals(1, mem.hitCount)
+        assertEquals("", mem.rawSample)
+        assertEquals(0, mem.hitCount)
 
         // 占位词不收录
         val wx = db.accountDao().findByAccountKey("WECHAT_BALANCE")!!
