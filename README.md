@@ -6,11 +6,11 @@
 
 Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
-[**下载预发行 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.2/Pebble-Personal-1.2.1-personal.2.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.2) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[**下载预发行 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.3/Pebble-Personal-1.2.1-personal.3.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.3) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
 
 </div>
 
-> **下载前请注意**　当前源码中的隐私改动尚未发版。上方下载的 **v1.2.1-personal.2 不含这些新保护**，手动和自动备份、存款文件及 CSV 均为明文。请将已有文件保存在可信位置，检查共享与云同步范围。
+> **升级提醒**　v1.2.1-personal.3 开始加密新备份。旧版自动备份会暂停，请重新设置口令并保存。旧备份不会自动加密，CSV 仍为明文。
 
 <table>
 <tr><th width="25%">首页</th><th width="25%">账单</th><th width="25%">收件箱</th><th width="25%">我的</th></tr>
@@ -22,7 +22,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 </tr>
 </table>
 
-> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前版本 **v1.2.1-personal.2** 供试用，尚未完成真机长期验证。
+> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前版本 **v1.2.1-personal.3** 供试用，尚未完成真机长期验证。
 
 ## 从一笔 38.50 元的消费说起
 
@@ -58,7 +58,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 第一次使用
 
-1. 从 [预发行页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.2) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
+1. 从 [预发行页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.3) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
 2. 先试着手记一笔。需要自动记录时，在「首页 → 管理账户」启用对应钱包。银行卡请填写正确的银行和尾号。
 3. 打开「我的 → 采集与权限」，只开启需要的入口。转移旧数据前，分别备份普通账本和存款基金。先核对新账本，再决定是否移除旧应用。
 
@@ -70,7 +70,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 应用不申请联网权限。账本、导出的 CSV 和备份均可能包含敏感信息。反馈问题请使用[虚构示例](.github/ISSUE_TEMPLATE/bug_report.md)，不要公开真实短信、卡号、备份或验证码。
 
-## 当前源码中的隐私改动（尚未发布）
+## 隐私保护
 
 - **备份与换机**　主账本和存款基金分别用口令加密备份。恢复需要创建该文件时的口令，遗忘后无法找回。升级不会加密或删除旧文件。先验证新备份，再自行处理旧明文、云端副本和回收站。CSV 仍是明文。
 - **自动备份**　旧版定时任务会暂停。请重新检查目录、设置口令、开启定时备份并保存。只关闭定时任务会保留目录权限和本机加密保存的口令。如需一并移除，点「解除目录绑定」并保存。自动备份仅包含主账本。
@@ -93,7 +93,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 版本验证
 
-预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.2/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
+预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.3/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
 
 请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 

@@ -1,15 +1,20 @@
-# Pebble Personal · 左右滑动切页
+# Pebble Personal · 隐私保护与加密备份
 
-在页面内容区向左滑动，依次进入 **首页 → 账单 → 收件箱 → 我的**。向右滑动返回上一页。首尾不循环，底栏仍可点按和拖动。
+**升级后请重新设置自动备份。** 旧版定时任务会暂停。在「我的 → 自动备份」核对目录，设置至少 8 个字符的口令，重新开启并保存。请单独保管口令，遗忘后无法找回。
 
-- 横向列表优先滚动自己的内容，纵向浏览账单不会触发翻页。
-- 翻页停稳后才更新选中的底栏标签。预览相邻页面时，不会打开那一页的手记草稿。
-- 搜索和二级设置页面保留原有操作。
+## 本版变化
 
-## 安装
+- 新建的主账本和存款基金备份分别加密，仍支持恢复旧版明文文件。自动备份仅包含主账本。
+- 屏幕保护默认开启，小组件默认隐藏金额和待核对笔数。在「我的」可按需开启应用锁，使用生物识别或系统锁屏凭据验证。
+- 收窄短信、通知和无障碍页面的采集范围。历史隐私清理可先预览再确认，清理无法撤销。
+- 更换或解绑备份目录后释放旧授权。导出明文 CSV 需要再次确认。
 
-下载 **Pebble-Personal-1.2.1-personal.2.apk**，适用于 Android 8.0 及以上。与上一个公开预发行版使用相同包名和签名，可覆盖安装。建议更新前备份账本与存款基金。原版和调试版的数据仍彼此独立。
+## 安装与注意事项
 
-可使用附件 SHA256SUMS.txt 核对安装包。本次已在模拟环境验证手势与草稿恢复，尚未完成真机手感和长期后台测试。
+下载附件 **Pebble-Personal-1.2.1-personal.3.apk**，适用于 Android 8.0 及以上。包名和签名与上版一致，可覆盖安装。文件摘要见 SHA256SUMS.txt。
 
-[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.2/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.2/隐私与权限.md) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)
+旧文件和云端副本不会自动加密或删除。请先验证新备份能恢复，再处理旧副本。CSV 仍为明文，应用锁不会加密本机数据库。
+
+本版为预发行版。尚未完成不同机型的生物识别、密钥库、云盘授权和长期后台验证。反馈时请勿附上实际账本、短信、口令或验证码。
+
+[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.3/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.3/隐私与权限.md) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)

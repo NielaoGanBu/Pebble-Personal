@@ -14,6 +14,11 @@ private fun fixed(text: String) = Change("修复", text)
 
 // 发布时在顶部追加一版。只写用户能感知的变化，避免个人交易示例和开发记录。
 internal val releaseNotes = listOf(
+    ReleaseNote("1.2.1-personal.3", "2026-12-29",
+        added("新建的账本和存款备份使用口令加密。请重新设置自动备份，妥善保管口令。"),
+        added("在「我的」中可开启应用锁、管理屏幕和桌面小组件隐私，或预览并清理历史敏感记录。"),
+        improved("加强短信、通知和账单页面的敏感信息过滤。CSV 和旧版备份仍为明文。"),
+    ),
     ReleaseNote("1.2.1-personal.2", "2026-12-29",
         added("在页面内容区左右滑动，即可在首页、账单、收件箱和我的之间切换。"),
         improved("横向列表优先滚动，预览相邻页面时不会弹出该页的手记草稿。"),
