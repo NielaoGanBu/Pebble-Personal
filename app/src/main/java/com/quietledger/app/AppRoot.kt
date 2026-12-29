@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -37,6 +39,7 @@ import com.quietledger.app.feature.ledger.common.QuietToastHost
 import com.quietledger.app.feature.inbox.InboxContent; import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.feature.ledger.home.HomeContent; import com.quietledger.app.feature.ledger.home.HomeViewModel
 import com.quietledger.app.feature.ledger.home.LocalManualEntryKey
+import com.quietledger.app.feature.ledger.home.LocalManualEntryActive
 import com.quietledger.app.feature.ledger.home.manualEntrySession
 import com.quietledger.app.feature.ledger.ledger.LedgerContent; import com.quietledger.app.feature.ledger.ledger.LedgerDetailHost
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
@@ -102,6 +105,10 @@ fun AppRoot(
     }
     var captureWarning by remember { mutableStateOf(captureWarningText(context)) }
     val currentTab = AppTab.entries[current]
+    val selectTab: (AppTab) -> Unit = { tab ->
+        ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
+        current = tab.ordinal
+    }
     val showingSubpage = showCapturePermissions || showMerchantMemory
     var lastHomeBackAtMs by remember(currentTab, showingSubpage) { mutableLongStateOf(0L) }
     val closeCapture = {
@@ -184,14 +191,14 @@ fun AppRoot(
         Scaffold(Modifier.fillMaxSize(), containerColor = colors.bgGrouped,
             bottomBar = {
                 if (!showingSubpage && !showLedgerSearch) {
-                    QuietLedgerTabBar(currentTab, inboxState.pendingCount) { tab ->
-                        ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
-                        current = tab.ordinal
-                    }
+                    QuietLedgerTabBar(currentTab, inboxState.pendingCount, selectTab)
                 }
             },
         ) { inner ->
-            TabPage(inner, if (showingSubpage) null else currentTab) {
+            TabPage(inner, if (showingSubpage) null else currentTab,
+                swipeEnabled = !showLedgerSearch && !showCsvImportSheet && !showAutoBackupSheet,
+                onSelect = selectTab,
+            ) { page ->
                 if (showCapturePermissions) {
                     CapturePermissionsContent(onBack = closeCapture)
                 } else if (showMerchantMemory) {
@@ -205,7 +212,8 @@ fun AppRoot(
                         onBack = { showMerchantMemory = false },
                         accounts = accounts,
                     )
-                } else when (currentTab) {
+                } else when (page) {
+                    null -> Unit
                     AppTab.HOME -> HomeContent(state, { current = AppTab.INBOX.ordinal },
                         { ledgerSubTab = LedgerSubTab.DETAILS; current = AppTab.LEDGER.ordinal },
                         { current = AppTab.ME.ordinal },
@@ -468,11 +476,41 @@ fun AppRoot(
 
 /** 每个主页面保存自己的滚动位置和 rememberSaveable 状态，二级页不覆盖来源页。 */
 @Composable
-internal fun TabPage(padding: PaddingValues, tab: AppTab?, content: @Composable () -> Unit) {
+internal fun TabPage(
+    padding: PaddingValues,
+    tab: AppTab?,
+    swipeEnabled: Boolean = true,
+    onSelect: (AppTab) -> Unit = {},
+    content: @Composable (AppTab?) -> Unit,
+) {
     val states = rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-        if (tab == null) content() else states.SaveableStateProvider(tab.name) {
-            CompositionLocalProvider(LocalManualEntryKey provides tab.name, content = content)
+        if (tab == null) {
+            content(null)
+            return@Box
+        }
+        val pager = rememberPagerState(initialPage = tab.ordinal) { AppTab.entries.size }
+        val select by rememberUpdatedState(onSelect)
+        // 底栏、返回键和小组件直接定位。仅在翻页停稳后提交手势，避免中途刷新经过的页面。
+        LaunchedEffect(tab, pager) {
+            if (pager.currentPage != tab.ordinal || pager.isScrollInProgress) pager.scrollToPage(tab.ordinal)
+            snapshotFlow { pager.settledPage }.collect { page ->
+                if (page != tab.ordinal) select(AppTab.entries[page])
+            }
+        }
+        HorizontalPager(
+            state = pager, modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = swipeEnabled, key = { AppTab.entries[it].name },
+        ) { index ->
+            val page = AppTab.entries[index]
+            // 外部导航时及时卸载旧窗口。仅在用户拖动期间允许邻页参与绘制。
+            if (page != tab && !pager.isScrollInProgress) return@HorizontalPager
+            states.SaveableStateProvider(page.name) {
+                CompositionLocalProvider(
+                    LocalManualEntryKey provides page.name,
+                    LocalManualEntryActive provides (page == tab),
+                ) { content(page) }
+            }
         }
     }
 }

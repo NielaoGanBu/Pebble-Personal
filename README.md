@@ -6,7 +6,7 @@
 
 Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
-[**下载预发行 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.1/Pebble-Personal-1.2.1-personal.1.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.1) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[**下载预发行 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.2/Pebble-Personal-1.2.1-personal.2.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.2) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
 
 </div>
 
@@ -20,7 +20,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 </tr>
 </table>
 
-> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前版本 **v1.2.1-personal.1** 供试用，尚未完成真机长期验证。
+> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前版本 **v1.2.1-personal.2** 供试用，尚未完成真机长期验证。
 
 ## 从一笔 38.50 元的消费说起
 
@@ -42,7 +42,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 - **收件箱**集中处理待分类、疑似重复和退款关联。删除前需要确认。
 - **我的**管理采集权限、核对提醒和备份。恢复账本单独列出，减少误触。
 
-点按底栏可直接切页。按住横向滑动时先预览目标，松手再切换。下图展示 **320dp 宽度、130% 字号** 下的深色布局。
+在页面内容区左滑前往下一页，右滑返回上一页。首页和「我的」之间不循环。横向筛选列表优先响应自己的滚动，也可以继续点按或拖动底栏切页。下图展示 **320dp 宽度、130% 字号** 下的深色布局。
 
 <table>
 <tr><th width="25%">首页</th><th width="25%">账单</th><th width="25%">收件箱</th><th width="25%">我的</th></tr>
@@ -56,7 +56,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 第一次使用
 
-1. 从 [预发行页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.1) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
+1. 从 [预发行页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.2) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
 2. 先试着手记一笔。需要自动记录时，在「首页 → 管理账户」启用对应钱包。银行卡请填写正确的银行和尾号。
 3. 打开「我的 → 采集与权限」，只开启需要的入口。转移旧数据前，分别备份普通账本和存款基金。先核对新账本，再决定是否移除旧应用。
 
@@ -82,7 +82,9 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 版本验证
 
-首个预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
+预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
+
+请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 
 ## 来源与许可
 
