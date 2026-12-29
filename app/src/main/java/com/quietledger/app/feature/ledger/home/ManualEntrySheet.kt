@@ -247,6 +247,7 @@ class ManualEntryEditor internal constructor(
     }
 }
 
+internal val LocalManualEntryActive = staticCompositionLocalOf { true }
 internal val LocalManualEntryKey = staticCompositionLocalOf { "manual" }
 
 @Composable
@@ -886,6 +887,8 @@ private fun TimeNumberBox(
     onRecord: (ManualEntry.Draft, (ManualLedger.Result) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 邻页可以跟手预览，但草稿弹窗只属于已选中的页面。
+    if (!LocalManualEntryActive.current) return
     val session = manualEntrySession()
     val editor = session.editor()
     ManualEntrySheet(

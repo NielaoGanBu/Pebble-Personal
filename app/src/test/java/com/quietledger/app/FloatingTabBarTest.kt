@@ -5,6 +5,10 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -153,6 +157,76 @@ class FloatingTabBarTest {
             assertPage(2)
             tab = AppTab.HOME
             assertPage(1)
+        }
+    }
+
+    @Test fun swipeAcrossMainPagesAndBackWithoutWrapping() {
+        var current by mutableStateOf<AppTab?>(AppTab.HOME)
+        var enabled by mutableStateOf(true)
+        val visits = mutableListOf<AppTab>()
+        mount({
+            TabPage(PaddingValues(), current, enabled, { current = it; visits.add(it) }) { page ->
+                Box(Modifier.fillMaxSize()) { BasicText(page?.name ?: "secondary") }
+            }
+        }) { root ->
+            frames.advance(root)
+            fun drag(x: Float, y: Float = 0f) {
+                val start = SystemClock.uptimeMillis()
+                val origin = Offset(root.width * (if (x > 0) 0.15f else 0.85f), root.height * 0.5f)
+                val delta = Offset(x * root.width, y * root.height)
+                root.touch(start, MotionEvent.ACTION_DOWN, origin)
+                for (i in 1..8) {
+                    root.touch(start, MotionEvent.ACTION_MOVE, origin + delta * (i / 8f))
+                    frames.advance(root, 1)
+                }
+                root.touch(start, MotionEvent.ACTION_UP, origin + delta)
+                frames.advance(root, 45)
+            }
+            drag(0.7f)
+            drag(-0.02f, 0.35f)
+            assertTrue(visits.isEmpty())
+            drag(-0.7f)
+            assertEquals(AppTab.LEDGER, current)
+            drag(-0.7f)
+            drag(-0.7f)
+            drag(-0.7f)
+            assertEquals(AppTab.ME, current)
+            drag(0.7f)
+            assertEquals(listOf(AppTab.LEDGER, AppTab.INBOX, AppTab.ME, AppTab.INBOX), visits)
+            current = AppTab.HOME
+            enabled = false
+            frames.advance(root)
+            drag(-0.7f)
+            current = null
+            frames.advance(root)
+            drag(-0.7f)
+            assertEquals(4, visits.size)
+        }
+    }
+
+    @Test fun nestedHorizontalListConsumesItsOwnDrag() {
+        var selected by mutableStateOf(AppTab.HOME)
+        lateinit var list: androidx.compose.foundation.ScrollState
+        mount({
+            TabPage(PaddingValues(), selected, onSelect = { selected = it }) {
+                list = rememberScrollState()
+                Box(Modifier.fillMaxSize().horizontalScroll(list)) {
+                    Box(Modifier.width(1000.dp).fillMaxSize())
+                }
+            }
+        }) { root ->
+            frames.advance(root)
+            val start = SystemClock.uptimeMillis()
+            fun point(x: Float) = Offset(root.width * x, root.height * 0.4f)
+            root.touch(start, MotionEvent.ACTION_DOWN, point(0.85f))
+            repeat(7) {
+                root.touch(start, MotionEvent.ACTION_MOVE, point(0.75f - 0.1f * it))
+                frames.advance(root, 1)
+            }
+            root.touch(start, MotionEvent.ACTION_UP, point(0.15f))
+            frames.advance(root, 45)
+            assertTrue(list.value > 0)
+            assertEquals(AppTab.HOME, selected)
         }
     }
 }
