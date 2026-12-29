@@ -477,7 +477,6 @@ private data class LedgerSearchDbSnapshot(
     val aaStatusById: Map<Long, AaStatus> = emptyMap(),
 )
 
-private val DARK_ON_GREEN = Color(0xFF0D100F)
 
 private fun TransactionEntity.toSearchDomain(): Transaction {
     val safeType = if (type == TxType.TRANSFER && targetAccountId == null) TxType.EXPENSE else type
@@ -792,7 +791,7 @@ private fun SearchTopBar(
     var focused by remember { mutableStateOf(false) }
     val borderColor by animateColorAsState(
         targetValue = when {
-            focused -> colors.green
+            focused -> colors.blue
             isDark -> Color.White.copy(alpha = ColorTokens.CARD_BORDER_ALPHA_DARK)
             else -> Color(ColorTokens.CARD_BORDER_LIGHT)
         },
@@ -838,8 +837,8 @@ private fun SearchTopBar(
                         Modifier.shadow(
                             elevation = 4.dp,
                             shape = shape,
-                            ambientColor = colors.green.copy(alpha = 0.25f),
-                            spotColor = colors.green.copy(alpha = 0.28f),
+                            ambientColor = colors.blue.copy(alpha = 0.25f),
+                            spotColor = colors.blue.copy(alpha = 0.28f),
                         )
                     } else Modifier,
                 )
@@ -856,7 +855,7 @@ private fun SearchTopBar(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = if (focused) colors.green else colors.labelTertiary,
+                    tint = if (focused) colors.blue else colors.labelTertiary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -880,7 +879,7 @@ private fun SearchTopBar(
                             fontWeight = FontWeight.Normal,
                             fontFeatureSettings = TABULAR_NUMBERS_FEATURE,
                         ),
-                        cursorBrush = SolidColor(colors.green),
+                        cursorBrush = SolidColor(colors.blue),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                         modifier = Modifier
@@ -940,12 +939,12 @@ private fun SearchTimeAndAccountRow(
     val monthActive = customMonth != null
     val monthInteraction = remember { MutableInteractionSource() }
     val monthBorder by animateColorAsState(
-        targetValue = if (monthActive) colors.green else borderColor,
+        targetValue = if (monthActive) colors.blue else borderColor,
         animationSpec = tween(180),
         label = "search_month_border",
     )
     val monthBg by animateColorAsState(
-        targetValue = if (monthActive) colors.green.copy(alpha = 0.10f) else colors.bgSecondary,
+        targetValue = if (monthActive) colors.blue.copy(alpha = 0.10f) else colors.bgSecondary,
         animationSpec = tween(180),
         label = "search_month_bg",
     )
@@ -953,12 +952,12 @@ private fun SearchTimeAndAccountRow(
     val acctActive = selectedAccountName != null
     val acctInteraction = remember { MutableInteractionSource() }
     val acctBorder by animateColorAsState(
-        targetValue = if (acctActive) colors.green else borderColor,
+        targetValue = if (acctActive) colors.blue else borderColor,
         animationSpec = tween(180),
         label = "search_acct_border",
     )
     val acctBg by animateColorAsState(
-        targetValue = if (acctActive) colors.green.copy(alpha = if (isDark) 0.16f else 0.08f) else colors.bgSecondary,
+        targetValue = if (acctActive) colors.blue.copy(alpha = if (isDark) 0.16f else 0.08f) else colors.bgSecondary,
         animationSpec = tween(180),
         label = "search_acct_bg",
     )
@@ -1002,14 +1001,14 @@ private fun SearchTimeAndAccountRow(
                 QuietLedgerText(
                     compactMonthLabel,
                     token = TypeTokens.footnote.copy(sizeSp = 12, weight = if (monthActive) 650 else 550),
-                    color = if (monthActive) colors.green else colors.label,
+                    color = if (monthActive) colors.blue else colors.label,
                     tabular = false,
                     maxLines = 1,
                 )
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = if (monthActive) colors.green else colors.labelSecondary,
+                    tint = if (monthActive) colors.blue else colors.labelSecondary,
                     modifier = Modifier.size(14.dp),
                 )
             }
@@ -1040,7 +1039,7 @@ private fun SearchTimeAndAccountRow(
                 QuietLedgerText(
                     selectedAccountName ?: "全部账户",
                     token = TypeTokens.footnote.copy(sizeSp = 12, weight = if (acctActive) 650 else 550),
-                    color = if (acctActive) colors.green else colors.label,
+                    color = if (acctActive) colors.blue else colors.label,
                     tabular = false,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1049,7 +1048,7 @@ private fun SearchTimeAndAccountRow(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = if (acctActive) colors.green else colors.labelSecondary,
+                    tint = if (acctActive) colors.blue else colors.labelSecondary,
                     modifier = Modifier.size(14.dp),
                 )
             }
@@ -1135,14 +1134,13 @@ private fun SearchTimeSlider(
                         scaleY = sliderScale
                     }
                     .clip(RoundedCornerShape(8.dp))
-                    .background(colors.green),
+                    .background(QuietLedgerTheme.accentFill),
             )
             Row(modifier = Modifier.fillMaxSize()) {
                 SearchTimeRange.entries.forEachIndexed { idx, range ->
                     val isSelected = !hasCustomMonth && idx == selectedIndex
                     val fg by animateColorAsState(
                         targetValue = when {
-                            isSelected && isDark -> DARK_ON_GREEN
                             isSelected -> colors.white
                             else -> colors.labelSecondary
                         },
@@ -1289,20 +1287,18 @@ private fun SearchMonthPickerSheet(
                         val hasData = ym in monthsWithData
                         val interaction = remember { MutableInteractionSource() }
                         val cellBg = when {
-                            isSelected -> colors.green
+                            isSelected -> QuietLedgerTheme.accentFill
                             isFuture -> colors.fill.copy(alpha = 0.55f)
                             else -> colors.fill
                         }
                         val cellFg = when {
-                            isSelected && isDark -> DARK_ON_GREEN
                             isSelected -> colors.white
                             isFuture -> colors.labelTertiary.copy(alpha = 0.45f)
                             else -> colors.label
                         }
                         val dotColor = when {
-                            isSelected && isDark -> DARK_ON_GREEN
                             isSelected -> colors.white
-                            else -> colors.green
+                            else -> colors.blue
                         }
                         Column(
                             modifier = Modifier
@@ -1378,7 +1374,7 @@ private fun SearchMonthPickerSheet(
                         .height(42.dp)
                         .pressScale(todayInteraction)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.green)
+                        .background(QuietLedgerTheme.accentFill)
                         .clickable(
                             interactionSource = todayInteraction,
                             indication = null,
@@ -1390,7 +1386,7 @@ private fun SearchMonthPickerSheet(
                     QuietLedgerText(
                         "回到本月",
                         token = TypeTokens.subheadline.copy(sizeSp = 14, weight = 650),
-                        color = if (isDark) DARK_ON_GREEN else colors.white,
+                        color = colors.white,
                         tabular = false,
                     )
                 }
@@ -1449,13 +1445,12 @@ private fun SearchCategoryChip(
     )
     val baseBorder = if (isDark) Color.White.copy(alpha = ColorTokens.CARD_BORDER_ALPHA_DARK) else Color(ColorTokens.CARD_BORDER_LIGHT)
     val bg by animateColorAsState(
-        targetValue = if (selected) colors.green else colors.bgSecondary,
+        targetValue = if (selected) QuietLedgerTheme.accentFill else colors.bgSecondary,
         animationSpec = tween(180),
         label = "cat_chip_bg",
     )
     val fg by animateColorAsState(
         targetValue = when {
-            selected && isDark -> DARK_ON_GREEN
             selected -> colors.white
             else -> colors.label
         },
@@ -1463,12 +1458,11 @@ private fun SearchCategoryChip(
         label = "cat_chip_fg",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) colors.green else baseBorder,
+        targetValue = if (selected) QuietLedgerTheme.accentFill else baseBorder,
         animationSpec = tween(180),
         label = "cat_chip_border",
     )
     val activeDotColor = when {
-        selected && isDark -> DARK_ON_GREEN
         selected -> colors.white
         else -> dotColor ?: colors.labelSecondary
     }
@@ -1714,7 +1708,6 @@ private fun SearchResultsContent(
     onOpenTx: (Long) -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1757,7 +1750,7 @@ private fun SearchResultsContent(
                                 QuietLedgerText(
                                     "重置筛选",
                                     token = TypeTokens.caption2.copy(weight = 600),
-                                    color = colors.green,
+                                    color = colors.blue,
                                     tabular = false,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -1848,7 +1841,7 @@ private fun SearchResultsContent(
                             modifier = Modifier
                                 .pressScale(btnInteraction)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(colors.green)
+                                .background(QuietLedgerTheme.accentFill)
                                 .clickable(
                                     interactionSource = btnInteraction,
                                     indication = null,
@@ -1860,7 +1853,7 @@ private fun SearchResultsContent(
                             QuietLedgerText(
                                 "重置筛选",
                                 token = TypeTokens.footnote.copy(weight = 650),
-                                color = if (isDark) DARK_ON_GREEN else colors.white,
+                                color = colors.white,
                                 tabular = false,
                             )
                         }
@@ -1965,8 +1958,8 @@ private fun SearchResultRow(
         isLast -> RoundedCornerShape(bottomStart = Dimens.radiusCard, bottomEnd = Dimens.radiusCard)
         else -> RoundedCornerShape(0.dp)
     }
-    val highlightBg = colors.green.copy(alpha = if (isDark) 0.28f else 0.16f)
-    val highlightFg = if (isDark) Color(0xFF6EE7B7) else colors.green
+    val highlightBg = colors.blue.copy(alpha = if (isDark) 0.18f else 0.12f)
+    val highlightFg = colors.blue
     val highlightedTitle = remember(item.title, query, highlightBg, highlightFg) {
         if (query.isBlank()) null else buildHighlightedText(item.title, query, highlightBg, highlightFg)
     }
@@ -2007,7 +2000,7 @@ private fun AccountPickerRow(
 ) {
     val colors = QuietLedgerTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    val bg = if (selected) colors.green.copy(alpha = if (isDark) 0.18f else 0.10f) else colors.fill
+    val bg = if (selected) colors.blue.copy(alpha = if (isDark) 0.18f else 0.10f) else colors.fill
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2043,12 +2036,12 @@ private fun AccountPickerRow(
             QuietLedgerText(
                 label,
                 token = TypeTokens.subheadline.copy(weight = if (selected) 650 else 500),
-                color = if (selected) colors.green else colors.label,
+                color = if (selected) colors.blue else colors.label,
                 tabular = false,
             )
         }
         if (selected) {
-            LedgerGlyph(GlyphKind.CHECK, colors.green, Modifier.size(16.dp))
+            LedgerGlyph(GlyphKind.CHECK, colors.blue, Modifier.size(16.dp))
         }
     }
 }

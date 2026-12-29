@@ -9,6 +9,7 @@ import com.quietledger.app.core.database.entity.BudgetConfigEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.budget.BudgetCalculator
 import com.quietledger.app.core.engine.budget.BudgetPeriod; import com.quietledger.app.core.engine.budget.NetWorth
+import com.quietledger.app.core.engine.manual.ManualEntry
 import com.quietledger.app.core.model.Account; import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType; import com.quietledger.app.core.model.BudgetConfig
 import com.quietledger.app.core.model.LedgerZone; import com.quietledger.app.core.model.ReviewStatus
@@ -686,16 +687,10 @@ class HomeViewModel(
      *
      * 落库交给 [ManualLedger]，它负责事务、指纹去重与原子扣余额；Room Flow 自动推送更新到首页。
      */
-    fun recordManual(draft: com.quietledger.app.core.engine.manual.ManualEntry.Draft, onDone: (String) -> Unit) {
+    fun recordManual(draft: ManualEntry.Draft, onDone: (ManualLedger.Result) -> Unit) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { ManualLedger.record(db, draft) }
-            val hint = when (result) {
-                is ManualLedger.Result.Inserted ->
-                    "已记一笔 ${com.quietledger.app.core.model.Money.formatSigned(draft.amountCents, draft.type)}"
-                is ManualLedger.Result.Duplicated -> "这一笔已经记过了（同一时刻、同一金额、同一商户）"
-                is ManualLedger.Result.Rejected -> ManualEntryForm.rejectionText(result.reason)
-            }
-            onDone(hint)
+            onDone(result)
         }
     }
 

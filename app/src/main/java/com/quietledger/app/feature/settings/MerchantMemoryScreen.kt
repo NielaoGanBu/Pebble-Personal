@@ -80,6 +80,7 @@ import com.quietledger.app.core.ui.theme.ColorTokens
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerCard
 import com.quietledger.app.core.ui.theme.QuietLedgerText
+import com.quietledger.app.core.ui.theme.QuietLedgerLightColors
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.feature.ledger.common.CategoryGrid3x3
@@ -91,9 +92,6 @@ import com.quietledger.app.feature.ledger.common.pressScale
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val PineInkLight = Color(0xFF194336)
-private val WarmAlabasterEmbed = Color(0xFFF6F4EE)
-private val ScopeChipLight = Color(0xFFF4F2EB)
 
 internal fun formatAccountLabel(account: AccountEntity): String {
     val last4 = account.cardLast4?.trim()?.takeIf { it.isNotEmpty() }
@@ -321,7 +319,7 @@ fun MerchantMemoryScreen(
                         onValueChange = { query = it },
                         singleLine = true,
                         textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(colors.green),
+                        cursorBrush = SolidColor(colors.blue),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -458,7 +456,7 @@ fun MerchantMemoryScreen(
             confirmButton = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     MemoryDialogActionPill("取消", colors.fill, colors.label) { deletingTarget = null }
-                    MemoryDialogActionPill("确认删除", colors.red, colors.white) {
+                    MemoryDialogActionPill("确认删除", QuietLedgerLightColors.red, colors.white) {
                         onDelete(target)
                         openedSwipeKey = null
                         if (expandedKey == target.scopeKey()) expandedKey = null
@@ -482,7 +480,7 @@ fun MerchantMemoryScreen(
             confirmButton = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     MemoryDialogActionPill("取消", colors.fill, colors.label) { confirmingBatchDelete = false }
-                    MemoryDialogActionPill("确认删除 ($count)", colors.red, colors.white) {
+                    MemoryDialogActionPill("确认删除 ($count)", QuietLedgerLightColors.red, colors.white) {
                         val toDelete = scopedMemories.filter { it.scopeKey() in selectedKeys }
                         confirmingBatchDelete = false
                         selectionMode = false
@@ -503,7 +501,7 @@ private fun MemoryBatchActionBar(
     onDelete: () -> Unit,
 ) {
     val isDark = QuietLedgerTheme.isDark
-    val barBg = if (isDark) Color(0xFF23302A) else Color(0xFF15241E)
+    val barBg = if (isDark) Color(0xFF2C2C2E) else Color(0xFF1C1C1E)
     val barFill = Color.White.copy(alpha = 0.14f)
     val barFg = Color.White
     val coral = Color(0xFFFF7D75)
@@ -594,17 +592,17 @@ private fun MerchantMemoryAccordionCard(
 
     val p = if (selectionMode || isExpanded) 0f else progress.value
     val swipedOpen = p > 0.55f
-    val pineColor = if (isDark) colors.green else PineInkLight
+    val accent = colors.blue
     val targetBg = when {
-        selectionMode && selected -> colors.green.copy(alpha = 0.08f)
-        swipedOpen && !isDark -> Color(0xFFF8F6F1)
+        selectionMode && selected -> colors.blue.copy(alpha = 0.08f)
+        swipedOpen && !isDark -> colors.fill
         isExpanded && !isDark -> Color.White
         else -> colors.bgSecondary
     }
     val targetBorder = when {
-        selectionMode && selected -> colors.green.copy(alpha = 0.45f)
+        selectionMode && selected -> colors.blue.copy(alpha = 0.45f)
         swipedOpen -> Color(0x2ED1433A)
-        isExpanded -> pineColor.copy(alpha = if (isDark) 0.42f else 0.28f)
+        isExpanded -> accent.copy(alpha = if (isDark) 0.42f else 0.28f)
         isDark -> Color.White.copy(alpha = 0.08f)
         else -> Color(0x1415241E)
     }
@@ -619,9 +617,9 @@ private fun MerchantMemoryAccordionCard(
     val style = LedgerVisuals.ofCategory(memory.categoryId)
     val catFg = LedgerVisuals.foreground(style.tint)
     val catBg = LedgerVisuals.container(style)
-    val scopeChipBg = if (isDark) colors.fill else ScopeChipLight
-    val embedBg = if (isDark) colors.fill else WarmAlabasterEmbed
-    val aliasBadgeBg = pineColor.copy(alpha = 0.12f)
+    val scopeChipBg = colors.fill
+    val embedBg = colors.fill
+    val aliasBadgeBg = accent.copy(alpha = 0.12f)
 
     val pillBg = if (isDark) colors.red.copy(alpha = 0.16f) else Color(0xFFFCECEB)
     val pillBorder = if (isDark) colors.red.copy(alpha = 0.30f) else Color(0x3DD1433A)
@@ -699,8 +697,8 @@ private fun MerchantMemoryAccordionCard(
                         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             Box(
                                 Modifier.size(22.dp).clip(CircleShape)
-                                    .background(if (selected) colors.green else Color.Transparent)
-                                    .border(1.5.dp, if (selected) colors.green else colors.separator, CircleShape),
+                                    .background(if (selected) QuietLedgerTheme.accentFill else Color.Transparent)
+                                    .border(1.5.dp, if (selected) colors.blue else colors.separator, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (selected) {
@@ -742,7 +740,7 @@ private fun MerchantMemoryAccordionCard(
                                     QuietLedgerText(
                                         "别名",
                                         token = TypeTokens.caption2.copy(weight = 650),
-                                        color = pineColor,
+                                        color = accent,
                                         tabular = false,
                                         maxLines = 1,
                                     )
@@ -930,7 +928,7 @@ private fun MerchantMemoryAccordionCard(
                                 Modifier.height(36.dp)
                                     .pressScale(aliasInteraction)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(pineColor)
+                                    .background(QuietLedgerTheme.accentFill)
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1063,7 +1061,7 @@ private fun AliasEditDialog(
                         .heightIn(min = Dimens.touchTargetMin)
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.fill)
-                        .border(1.dp, colors.green.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .border(1.dp, colors.blue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -1080,7 +1078,7 @@ private fun AliasEditDialog(
                         onValueChange = { draft = it },
                         singleLine = true,
                         textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(colors.green),
+                        cursorBrush = SolidColor(colors.blue),
                         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                     )
                 }
@@ -1097,8 +1095,8 @@ private fun AliasEditDialog(
                 MemoryDialogActionPill("取消", colors.fill, colors.label, onDismiss)
                 MemoryDialogActionPill(
                     "保存",
-                    colors.green,
-                    if (QuietLedgerTheme.isDark) colors.bgGrouped else colors.white,
+                    QuietLedgerTheme.accentFill,
+                    colors.white,
                 ) { onSave(draft.text) }
             }
         },

@@ -374,7 +374,8 @@ class InboxSpecTest {
         shadowOf(Looper.getMainLooper()).idle()
         val texts = semanticsTexts(activity)
         assertTrue("空态文案：$texts", texts.contains("都核对完了"))
-        assertTrue("徽标计数归零仍渲染", texts.contains("0"))
+        assertTrue("空态不展示零计数", texts.none { it == "0" || it == "全部 0" })
+        assertTrue("空态说明记录入口", texts.contains("需核对的账单会出现在这里"))
         assertTrue("空态不是一行灰字", screen.contains("size(64.dp)") && screen.contains("TypeTokens.amount"))
     }
 

@@ -21,48 +21,49 @@ data class QuietLedgerColors(
     )
 }
 
-/** 宣纸微暖 × 墨松绿 语义色板：浅色与深色各 17 个语义令牌。 */
+/** 系统蓝 × 中性灰 语义色板（文字类颜色取高对比档，小字可达 4.5:1）：浅色与深色各 17 个语义令牌。 */
 object ColorTokens {
-    /** 浅色卡片 1dp 细描边：rgba(24, 32, 28, 0.08)。 */
-    const val CARD_BORDER_LIGHT = 0x1418201CL
+    /** 浅色卡片 1dp 细描边：rgba(60, 60, 67, 0.08)。 */
+    const val CARD_BORDER_LIGHT = 0x143C3C43L
     /** 深色卡片分层：不投影，改用 1dp 白色 8% 描边。 */
     const val CARD_BORDER_ALPHA_DARK = 0.08f
 
-    /** 首页深色主卡渐变色值：#131D19 -> #1B2A24 -> #243830。 */
-    val heroGradientStops = listOf(0xFF131D19L, 0xFF1B2A24L, 0xFF243830L)
+    /** 实心按钮底色：深浅主题下白字均可读；[QuietLedgerColors.blue] 只作文字与图标前景。 */
+    const val ACCENT_FILL_LIGHT = 0xFF0066D6L
+    const val ACCENT_FILL_DARK = 0xFF0A6CDBL
 
-    /** 浅色（宣纸微暖）。 */
+    /** 浅色（白卡片 + 浅灰分组底）。 */
     val light: Map<String, Long> = linkedMapOf(
-        "bgGrouped" to 0xFFF6F4EFL, "bgSecondary" to 0xFFFFFFFFL, "label" to 0xFF141B18L,
-        "labelSecondary" to 0xFF5B6660L, "labelTertiary" to 0xFF8B958FL,
-        "separator" to 0x1F18201CL, "separatorSoft" to 0x1418201CL, "fill" to 0xFFEFECE5L,
-        "fillStrong" to 0xFFE4E0D7L, "blue" to 0xFF2358C8L, "green" to 0xFF0E7C66L,
-        "red" to 0xFFD6453AL, "orange" to 0xFFB86E08L, "purple" to 0xFF6B4EFFL,
-        "teal" to 0xFF0E7C66L, "white" to 0xFFFFFFFFL, "scrim" to 0x61000000L,
+        "bgGrouped" to 0xFFF2F2F7L, "bgSecondary" to 0xFFFFFFFFL, "label" to 0xFF1C1C1EL,
+        "labelSecondary" to 0xFF545458L, "labelTertiary" to 0xFF6A6A6EL,
+        "separator" to 0x4A3C3C43L, "separatorSoft" to 0x1F3C3C43L, "fill" to 0xFFEDEDF2L,
+        "fillStrong" to 0xFFE5E5EAL, "blue" to 0xFF0066D6L, "green" to 0xFF1F7A36L,
+        "red" to 0xFFD70015L, "orange" to 0xFFA84B00L, "purple" to 0xFF8944ABL,
+        "teal" to 0xFF0B6E85L, "white" to 0xFFFFFFFFL, "scrim" to 0x61000000L,
     )
 
-    /** 深色（墨松深色）。 */
+    /** 深色（纯黑底 + 深灰卡片）。 */
     val dark: Map<String, Long> = linkedMapOf(
-        "bgGrouped" to 0xFF0D100FL, "bgSecondary" to 0xFF151A18L, "label" to 0xFFF3F2EDL,
-        "labelSecondary" to 0xFF98A39DL, "labelTertiary" to 0xFF65706AL,
-        "separator" to 0x26FFFFFFL, "separatorSoft" to 0x14FFFFFFL, "fill" to 0xFF1D2421L,
-        "fillStrong" to 0xFF27302CL, "blue" to 0xFF60A5FAL, "green" to 0xFF34D399L,
-        "red" to 0xFFFB7185L, "orange" to 0xFFFBBF24L, "purple" to 0xFFA78BFAL,
-        "teal" to 0xFF34D399L, "white" to 0xFFFFFFFFL, "scrim" to 0x8C000000L,
+        "bgGrouped" to 0xFF000000L, "bgSecondary" to 0xFF1C1C1EL, "label" to 0xFFFFFFFFL,
+        "labelSecondary" to 0xFFAEAEB2L, "labelTertiary" to 0xFF98989DL,
+        "separator" to 0xA6545458L, "separatorSoft" to 0x52545458L, "fill" to 0xFF2C2C2EL,
+        "fillStrong" to 0xFF3A3A3CL, "blue" to 0xFF409CFFL, "green" to 0xFF30D158L,
+        "red" to 0xFFFF6961L, "orange" to 0xFFFFB340L, "purple" to 0xFFDA8FFFL,
+        "teal" to 0xFF5DE6FFL, "white" to 0xFFFFFFFFL, "scrim" to 0x8C000000L,
     )
 
-    /** 账户图标底色（浅色）：钴蓝 10%、墨松绿 11%、琥珀金 12%、珊瑚红 11%。 */
+    /** 账户图标底色（浅色）：蓝 10%、绿 11%、橙 12%、红 11%。 */
     val accountTintsLight: Map<String, Long> = linkedMapOf(
-        "BANK_CARD" to 0x1A2358C8L, "WECHAT_BALANCE" to 0x1C0E7C66L,
-        "ALIPAY_BALANCE" to 0x1A2358C8L, "CAMPUS_CARD" to 0x1FB86E08L,
-        "ALIPAY_HUABEI" to 0x1CD6453AL,
+        "BANK_CARD" to 0x1A0066D6L, "WECHAT_BALANCE" to 0x1C1F7A36L,
+        "ALIPAY_BALANCE" to 0x1A0066D6L, "CAMPUS_CARD" to 0x1FA84B00L,
+        "ALIPAY_HUABEI" to 0x1CD70015L,
     )
 
     /** 账户图标底色（深色）。 */
     val accountTintsDark: Map<String, Long> = linkedMapOf(
-        "BANK_CARD" to 0x2B60A5FAL, "WECHAT_BALANCE" to 0x2B34D399L,
-        "ALIPAY_BALANCE" to 0x2B60A5FAL, "CAMPUS_CARD" to 0x2BFBBF24L,
-        "ALIPAY_HUABEI" to 0x2BFB7185L,
+        "BANK_CARD" to 0x2B409CFFL, "WECHAT_BALANCE" to 0x2B30D158L,
+        "ALIPAY_BALANCE" to 0x2B409CFFL, "CAMPUS_CARD" to 0x2BFFB340L,
+        "ALIPAY_HUABEI" to 0x2BFF6961L,
     )
 
     fun palette(source: Map<String, Long>): QuietLedgerColors = QuietLedgerColors(
@@ -105,7 +106,7 @@ object AccountTints {
 
     val BANK_CARD: AccountTint = of("BANK_CARD", "blue")
     val WECHAT_BALANCE: AccountTint = of("WECHAT_BALANCE", "green")
-    val ALIPAY_BALANCE: AccountTint = of("ALIPAY_BALANCE", "teal")
+    val ALIPAY_BALANCE: AccountTint = of("ALIPAY_BALANCE", "blue")
     val CAMPUS_CARD: AccountTint = of("CAMPUS_CARD", "orange")
 
     /** Phase 4 才启用，标签显示「待还」。 */

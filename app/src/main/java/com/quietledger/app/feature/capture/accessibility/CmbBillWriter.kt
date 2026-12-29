@@ -2,6 +2,7 @@ package com.quietledger.app.feature.capture.accessibility
 
 import com.quietledger.app.feature.capture.IngestFailures
 import com.quietledger.app.feature.capture.WeChatCmbMatcher
+import com.quietledger.app.core.engine.cmb.CmbQueryParser
 import com.quietledger.app.core.engine.cmb.CmbQueryParser.Channel
 import com.quietledger.app.feature.capture.CmbNotificationGuard
 import com.quietledger.app.feature.capture.CmbCaptureCoordinator
@@ -1410,6 +1411,8 @@ object CmbBillWriter {
                         else CmbCaptureCoordinator.campusTarget(db, review.merchantRaw)?.id
                     if (!WeChatCmbMatcher.moveToCard(db, original, review, target, manual = true)) return@withIngestLock false
                     dao.resolveReview(hash, original.id)
+                    if (!hash.startsWith("cmbq:")) db.rawCaptureEventDao().confirmNotification(
+                        review.occurredAt, "notice=$txHash ", original.id, " confirmed=merge")
                     return@withIngestLock true
                 }
                 if (notice) {
@@ -1442,7 +1445,9 @@ object CmbBillWriter {
                         ?: return@withIngestLock false
                 }
                 if (peer?.id == card.id) return@withIngestLock false
-                val merchant = review.merchantRaw
+                val channel = if (notice && !review.isCredit) CmbQueryParser.paymentChannel(review.merchantRaw) else Channel.UNKNOWN
+                val merchant = if (channel == Channel.WECHAT || channel == Channel.TENPAY)
+                    CmbQueryParser.merchant(review.merchantRaw) else review.merchantRaw
                 val explicitRefund = !notice && review.isCredit && AccountRefundRules.isExplicitRefund(merchant)
                 val wxReview = review.fundingHint == WeChatCmbMatcher.CARD_REVIEW
                 val untracked = !review.isCredit && peer == null && CampusTransferRules.requiresLegacyAccount(merchant) &&
@@ -1465,7 +1470,8 @@ object CmbBillWriter {
                     transfer -> if (review.isCredit) card else counterpart
                     repayment -> db.accountDao().findByAccountKey("ALIPAY_HUABEI")?.takeIf { it.isEnabled }
                         ?: return@withIngestLock false
-                    notice && !review.isCredit -> CmbCaptureCoordinator.campusTarget(db, review.merchantRaw)
+                    channel == Channel.WECHAT && WeChatCmbMatcher.isCampusSale(merchant) -> null
+                    notice && !review.isCredit -> CmbCaptureCoordinator.campusTarget(db, merchant)
                     else -> null
                 }
                 val type = when {
@@ -1496,7 +1502,7 @@ object CmbBillWriter {
                     fixedCategoryId = if (target != null) TRANSFER_CATEGORY else null,
                     amountCents = review.amountCents, accountId = from.id,
                     fixedReviewStatus = if (refund) ReviewStatus.PENDING else null,
-                    merchantRaw = if (repayment) review.merchantRaw.ifBlank { "花呗还款" } else review.merchantRaw,
+                    merchantRaw = if (repayment) merchant.ifBlank { "花呗还款" } else merchant,
                     dedupHash = txHash, occurredAt = review.occurredAt,
                     enrichmentState = if (notice) EnrichmentState.RAW else EnrichmentState.ENRICHED,
                     applyBalanceDelta = true, excludeFromBudget = review.excludeFromBudget && type == TxType.EXPENSE,
@@ -1504,12 +1510,18 @@ object CmbBillWriter {
                     traceSanitizedText = "手动确认招行新增账单",
                 ), rules) as? UnifiedLedgerWriter.ItemOutcome.Inserted ?: return@withIngestLock false
                 if (notice) {
+                    if (channel != Channel.UNKNOWN) check(dao.linkPayment(result.entity.id, channel.name) == 1)
                     db.rawCaptureEventDao().confirmNotification(review.occurredAt, "notice=$txHash ",
                         result.entity.id, " confirmed=new")
                 } else {
                     if (wxReview) {
                         if (hash.startsWith("cmbq:")) WeChatCmbMatcher.rememberBank(db, result.entity, hash, Channel.WECHAT)
-                        else check(dao.linkPayment(result.entity.id, Channel.WECHAT.name) == 1)
+                        else {
+                            val source = CmbNotificationGuard.walletReviewChannel(db, review)
+                            check(dao.linkPayment(result.entity.id, source.name) == 1)
+                            db.rawCaptureEventDao().confirmNotification(review.occurredAt, "notice=$txHash ",
+                                result.entity.id, " confirmed=new")
+                        }
                     }
                     if (refund) dao.updateExcludeFromStats(result.entity.id, true)
                     dao.markSync(result.entity.id, "NEW")

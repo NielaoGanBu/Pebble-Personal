@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- 自适应图标 background 层：暖白纸面色 #FFF6F4EE（Warm Alabaster），纯色无渐变。 -->
-    <color name="ic_launcher_background">#FFF6F4EE</color>
+    <!-- 自适应图标 background 层：纯白。 -->
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+    <!-- 首帧窗口底色，与 ColorTokens 的 bgGrouped 一致；深色值在 values-night。 -->
+    <color name="window_background">#FFF2F2F7</color>
 
 </resources>

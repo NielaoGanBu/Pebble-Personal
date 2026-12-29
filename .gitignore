@@ -91,3 +91,6 @@ keystore.properties
 *.key
 *.p12
 *.pfx
+
+# Public Android screenshots with sample data
+!/docs/screens/*.png

@@ -23,7 +23,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="今日可花"
-                android:textColor="#9FB0A7"
+                android:textColor="#545458"
                 android:textSize="11sp" />
 
             <TextView
@@ -34,7 +34,7 @@
                 android:fontFeatureSettings="tnum"
                 android:maxLines="1"
                 android:text="¥0.00"
-                android:textColor="#F3F2ED"
+                android:textColor="#1C1C1E"
                 android:textSize="26sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -49,11 +49,11 @@
                 android:id="@+id/widget_hero_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/widget_pill_green"
+                android:background="@drawable/widget_pill_blue"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
                 android:text="预算内 · 0%"
-                android:textColor="#34D399"
+                android:textColor="#0066D6"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -65,7 +65,7 @@
                 android:fontFeatureSettings="tnum"
                 android:maxLines="1"
                 android:text="净资产 ¥0"
-                android:textColor="#D7E0DB"
+                android:textColor="#545458"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
@@ -78,7 +78,7 @@
         android:layout_marginTop="10dp"
         android:max="100"
         android:progress="0"
-        android:progressDrawable="@drawable/widget_progress_pine" />
+        android:progressDrawable="@drawable/widget_progress_blue" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -94,12 +94,12 @@
             android:layout_height="34dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_btn_dark"
+            android:background="@drawable/widget_btn_neutral"
             android:gravity="center"
             android:maxLines="1"
             android:paddingHorizontal="8dp"
             android:text="待核对 0 笔 →"
-            android:textColor="#F3F2ED"
+            android:textColor="#1C1C1E"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -107,12 +107,12 @@
             android:id="@+id/widget_hero_manual_btn"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:background="@drawable/widget_pill_green"
+            android:background="@drawable/widget_btn_primary"
             android:gravity="center"
             android:maxLines="1"
             android:paddingHorizontal="12dp"
             android:text="＋ 记一笔"
-            android:textColor="#34D399"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>

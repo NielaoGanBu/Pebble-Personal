@@ -77,36 +77,22 @@ class HomeSpecTest {
     // ---------------- 冻结令牌 ↔ 组件常量 ----------------
 
     @Test
-    fun testWalletGridColumnsAndGapMatchFrozenTokens() {
-        val layoutGrid = block("\"grid\": {", "\"breakpoints\": {")
-        assertEquals("ui_tokens.grid.columns", 2, intIn(layoutGrid, "\"columns\":\\s*(\\d+)"))
-        assertEquals("ui_tokens.grid.gap", 12, intIn(layoutGrid, "\"gap\":\\s*(\\d+)"))
-        assertEquals("网格列数", 2, WalletGridSpec.COLUMNS)
-        assertEquals("卡片间距", 12f, WalletGridSpec.GAP.value, 0.001f)
-        assertEquals("间距必须取令牌 Dimens.cardGap", Dimens.cardGap.value, WalletGridSpec.GAP.value, 0.001f)
-        // S15-1：整页只有一个滚动容器，2×2 网格用 Column + 两行等宽 Row 实现。
-        assertFalse("首页不得再嵌 LazyVerticalGrid（无限高约束会抛异常）", code.contains("LazyVerticalGrid("))
-        assertTrue("网格需按 COLUMNS 分行", code.contains("chunked(WalletGridSpec.COLUMNS)"))
-        assertTrue("每行两卡需等宽", code.contains("Modifier.weight(1f)"))
+    fun testWalletsUseOneScrollableGroupWithDividers() {
+        val wallets = code.substringAfter("fun WalletGrid(").substringBefore("private fun WalletRowDivider(")
+        assertFalse("首页不能嵌套滚动网格", code.contains("LazyVerticalGrid("))
+        assertFalse("小屏不并排压缩钱包", wallets.contains("chunked("))
+        assertTrue("逐行显示所有钱包", wallets.contains("rows.forEachIndexed"))
+        assertTrue("组内分隔线从第二行开始", wallets.contains("if (index > 0) WalletRowDivider()"))
     }
 
     @Test
-    fun testWalletCardMetricsMatchFrozenTokens() {
-        val walletCard = block("\"walletCard\": {", "\"syncButton\": {")
-        assertEquals("令牌 minHeight", 112, intIn(walletCard, "\"minHeight\":\\s*(\\d+)"))
-        assertEquals("卡最小高", 112f, WalletGridSpec.MIN_HEIGHT.value, 0.001f)
-        assertEquals("令牌 radius", 12, intIn(walletCard, "\"radius\":\\s*(\\d+)"))
-        assertEquals("圆角取令牌", 20f, Dimens.radiusCard.value, 0.001f)
-        assertEquals("钱包卡圆角", 22f, Dimens.radiusWalletCard.value, 0.001f)
-        assertEquals("令牌图标 26dp", 26, intIn(walletCard, "\"size\":\\s*(\\d+)"))
-        assertEquals("图标尺寸", 26f, WalletGridSpec.ICON_SIZE.value, 0.001f)
-        assertEquals("图标圆角 7dp", 7f, WalletGridSpec.ICON_RADIUS.value, 0.001f)
-        assertEquals("卡内左右内边距 15dp", 15f, WalletGridSpec.PADDING_X.value, 0.001f)
-        assertEquals("卡内上内边距 14dp", 14f, WalletGridSpec.PADDING_TOP.value, 0.001f)
-        assertEquals("卡内下内边距 15dp", 15f, WalletGridSpec.PADDING_BOTTOM.value, 0.001f)
-        assertEquals("令牌 title 13sp/550", 13, intIn(walletCard, "\"title\":\\s*\\{[^}]*\"size\":\\s*(\\d+)"))
-        assertEquals("卡标题取 footnote", 13, WalletGridSpec.TITLE.sizeSp)
-        assertEquals("卡标题字重 550", 550, WalletGridSpec.TITLE.weight)
+    fun testWalletRowMetricsAndLargeTypeSupport() {
+        assertEquals(64f, WalletGridSpec.ROW_MIN_HEIGHT.value, 0.001f)
+        assertTrue(WalletGridSpec.ROW_MIN_HEIGHT >= Dimens.touchTargetMin)
+        assertEquals(34f, WalletGridSpec.ROW_ICON.value, 0.001f)
+        assertEquals(15f, WalletGridSpec.PADDING_X.value, 0.001f)
+        assertEquals(12f, WalletGridSpec.ROW_GAP.value, 0.001f)
+        assertTrue(code.contains("fontScale > WalletGridSpec.STACK_FONT_SCALE"))
     }
 
     @Test
@@ -211,7 +197,7 @@ class HomeSpecTest {
     }
 
     @Test
-    fun moonlitCardKeepsQuotaRingAndSetupOnNarrowScreens() {
+    fun overviewKeepsQuotaRingAndSetupOnNarrowScreens() {
         val period = BudgetPeriod.of("2026-12", 26)
         val budget = listOf(BudgetConfig(monthKey = "2026-12", monthlyLimitCents = 150000L, fixedReserveCents = 50000L))
         val ready = BudgetCalculator.calculate(period, budget, 68440L, 1280L)
@@ -247,11 +233,11 @@ class HomeSpecTest {
         for ((amount, percent) in listOf("¥39.80" to "69%", "¥0.00" to "100%")) {
             val value = labels.getValue(amount).boundsInRoot
             val ring = labels.getValue(percent).boundsInRoot
-            assertTrue("月景不能挤掉金额或进度", value.width > 0 && ring.width > 0 && value.right < ring.left)
+            assertTrue("金额和预算进度不得重叠", value.width > 0 && ring.width > 0 && value.right < ring.left)
         }
         assertTrue(labels.containsKey("已超支 ¥16.40"))
         assertTrue(labels.containsKey("未设置预算"))
-        labels.getValue("一键配置").config[SemanticsActions.OnClick].action?.invoke()
+        labels.getValue("设置预算").config[SemanticsActions.OnClick].action?.invoke()
         assertTrue("未配置时仍可打开预算设置", setupOpened)
     }
 
@@ -349,7 +335,7 @@ class HomeSpecTest {
         }
     }
 
-    /** 链里所有尺寸声明的最小值；`48.dp`、`Dimens.touchTargetMin`、`WalletGridSpec.MIN_HEIGHT` 都要能解析。 */
+    /** 链里所有尺寸声明的最小值；`48.dp`、`Dimens.touchTargetMin`、`WalletGridSpec.ROW_MIN_HEIGHT` 都要能解析。 */
     private fun smallestHitArea(chain: String): Float = Regex(
         "(?<![A-Za-z])(?:size|sizeIn|height|heightIn|width|widthIn)\\([^)]*\\)"
     ).findAll(chain).mapNotNull { decl ->

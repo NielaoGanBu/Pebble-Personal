@@ -1,5 +1,6 @@
 package com.quietledger.app.core.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,12 +12,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.core.view.WindowCompat
 
 /** 语义色板的 CompositionLocal；默认浅色，避免未包裹时抛异常。 */
 val LocalQuietLedgerColors = staticCompositionLocalOf { QuietLedgerLightColors }
@@ -35,6 +39,11 @@ object QuietLedgerTheme {
 
     val isDark: Boolean
         @Composable @ReadOnlyComposable get() = LocalQuietLedgerDark.current
+
+    /** 实心主按钮 / 选中胶囊底色，配白字。 */
+    val accentFill: Color
+        @Composable @ReadOnlyComposable get() =
+            Color(if (LocalQuietLedgerDark.current) ColorTokens.ACCENT_FILL_DARK else ColorTokens.ACCENT_FILL_LIGHT)
 }
 
 @Composable
@@ -45,26 +54,36 @@ fun QuietLedgerTheme(
     val colors = if (darkTheme) QuietLedgerDarkColors else QuietLedgerLightColors
     val scheme = if (darkTheme) {
         darkColorScheme(
-            primary = colors.green, onPrimary = colors.white, background = colors.bgGrouped,
+            primary = colors.blue, onPrimary = Color.Black, background = colors.bgGrouped,
             onBackground = colors.label, surface = colors.bgSecondary, onSurface = colors.label,
             surfaceVariant = colors.fill, onSurfaceVariant = colors.labelSecondary, error = colors.red,
             surfaceContainer = colors.bgSecondary,
             surfaceContainerHigh = colors.bgSecondary,
             surfaceContainerLow = colors.bgGrouped,
             surfaceContainerHighest = colors.fill,
-            secondaryContainer = colors.green.copy(alpha = 0.12f),
+            secondaryContainer = colors.blue.copy(alpha = 0.12f),
         )
     } else {
         lightColorScheme(
-            primary = colors.green, onPrimary = colors.white, background = colors.bgGrouped,
+            primary = colors.blue, onPrimary = colors.white, background = colors.bgGrouped,
             onBackground = colors.label, surface = colors.bgSecondary, onSurface = colors.label,
             surfaceVariant = colors.fill, onSurfaceVariant = colors.labelSecondary, error = colors.red,
             surfaceContainer = colors.bgSecondary,
             surfaceContainerHigh = colors.bgSecondary,
             surfaceContainerLow = colors.bgGrouped,
             surfaceContainerHighest = colors.fill,
-            secondaryContainer = colors.green.copy(alpha = 0.12f),
+            secondaryContainer = colors.blue.copy(alpha = 0.12f),
         )
+    }
+    // 状态栏 / 导航栏图标深浅跟随 App 内档位，否则深色外观下系统图标是黑底黑字。
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
     }
     CompositionLocalProvider(
         LocalQuietLedgerColors provides colors,

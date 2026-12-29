@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pebble</string>
+    <string name="app_name">Pebble Personal</string>
+    <string name="home_title">今天</string>
+    <string name="home_manual_entry">记一笔</string>
     <string name="head_theme">切换外观</string>
     <string name="head_me">打开我的</string>
     <string name="pending_title">待核对 %1$d 笔</string>
-    <string name="pending_sub">晚间收件箱 · 确认后自动记住商户</string>
+    <string name="pending_sub">在收件箱查看并确认账单</string>
     <string name="overview_today_quota">今日可花</string>
     <string name="overview_net_worth">总净资产</string>
     <string name="overview_wallets_connected">已连 %1$d 个钱包</string>
     <string name="overview_overspent">已超支 %1$s</string>
     <string name="overview_no_budget">未设置预算</string>
-    <string name="overview_budget_setup">一键配置</string>
+    <string name="overview_budget_setup">设置预算</string>
     <string name="overview_budget_footnote">月预算 %1$s · 固定存款 %2$s · 剩余 %3$d 天均摊</string>
     <string name="section_wallets">钱包</string>
     <string name="section_wallets_note">余额本地维护</string>

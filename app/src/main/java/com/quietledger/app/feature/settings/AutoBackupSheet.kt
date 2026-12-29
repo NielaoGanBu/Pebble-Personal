@@ -150,8 +150,7 @@ fun AutoBackupSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val onGreenFg = if (isDark) Color(0xFF0D100F) else colors.white
+    val onAccentFg = colors.white
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var draftEnabled by rememberSaveable { mutableStateOf(config.enabled) }
@@ -225,7 +224,7 @@ fun AutoBackupSheet(
 
             // 1. 紧凑头部：标题 + 主账本标签 + 轻巧关闭圆钮
             AutoBackupHeader(
-                onGreenFg = colors.green,
+                onAccentFg = colors.blue,
                 onDismiss = onDismiss,
             )
 
@@ -251,7 +250,7 @@ fun AutoBackupSheet(
                     folderName = config.folderName,
                     hasUri = !config.treeUri.isNullOrBlank(),
                     retentionCount = draftRetention,
-                    onGreenFg = onGreenFg,
+                    onAccentFg = onAccentFg,
                     onToggle = { wantEnable ->
                         if (wantEnable && config.treeUri.isNullOrBlank()) {
                             pendingEnableOnFolderPick = true
@@ -272,7 +271,7 @@ fun AutoBackupSheet(
                     customDays = draftCustomDays,
                     hour = draftHour,
                     minute = draftMinute,
-                    onGreenFg = onGreenFg,
+                    onAccentFg = onAccentFg,
                     onSelectInterval = { draftIntervalKey = it.key },
                     onChangeCustomDays = {
                         draftCustomDays = it.coerceIn(
@@ -297,7 +296,7 @@ fun AutoBackupSheet(
                 nowMillis = nowMillis,
                 isRunning = isRunning,
                 canRunNow = !isRunning && !config.treeUri.isNullOrBlank(),
-                onGreenFg = onGreenFg,
+                onAccentFg = onAccentFg,
                 onRunNow = onRunNow,
                 onSave = {
                     if (draftEnabled && config.treeUri.isNullOrBlank()) {
@@ -321,7 +320,7 @@ fun AutoBackupSheet(
 
 @Composable
 private fun AutoBackupHeader(
-    onGreenFg: Color,
+    onAccentFg: Color,
     onDismiss: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
@@ -343,13 +342,13 @@ private fun AutoBackupHeader(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(Dimens.radiusPill))
-                    .background(onGreenFg.copy(alpha = 0.11f))
+                    .background(onAccentFg.copy(alpha = 0.11f))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 QuietLedgerText(
                     "仅主账本 JSON",
                     token = TypeTokens.caption2.copy(weight = 600),
-                    color = onGreenFg,
+                    color = onAccentFg,
                     tabular = false,
                 )
             }
@@ -422,7 +421,7 @@ private fun AutoBackupCoreSettingsCard(
     folderName: String?,
     hasUri: Boolean,
     retentionCount: Int,
-    onGreenFg: Color,
+    onAccentFg: Color,
     onToggle: (Boolean) -> Unit,
     onPickFolder: () -> Unit,
     onSelectRetention: (Int) -> Unit,
@@ -464,8 +463,8 @@ private fun AutoBackupCoreSettingsCard(
                 onCheckedChange = onToggle,
                 modifier = Modifier.scale(0.86f),
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = onGreenFg,
-                    checkedTrackColor = colors.green,
+                    checkedThumbColor = onAccentFg,
+                    checkedTrackColor = QuietLedgerTheme.accentFill,
                     uncheckedThumbColor = colors.labelSecondary,
                     uncheckedTrackColor = colors.fillStrong,
                     uncheckedBorderColor = colors.separator,
@@ -498,7 +497,7 @@ private fun AutoBackupCoreSettingsCard(
                 QuietLedgerText(
                     if (hasUri) (folderName ?: "已授权本地目录") else "未选择文件夹",
                     token = TypeTokens.footnote.copy(weight = 600),
-                    color = if (hasUri) colors.green else colors.labelTertiary,
+                    color = if (hasUri) colors.blue else colors.labelTertiary,
                     tabular = false,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -542,7 +541,7 @@ private fun AutoBackupCoreSettingsCard(
                         Modifier
                             .heightIn(min = 28.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) colors.green else Color.Transparent)
+                            .background(if (active) QuietLedgerTheme.accentFill else Color.Transparent)
                             .clickable(role = Role.Button) { onSelectRetention(option.count) }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
@@ -550,7 +549,7 @@ private fun AutoBackupCoreSettingsCard(
                         QuietLedgerText(
                             shortText,
                             token = TypeTokens.labelSmall.copy(weight = if (active) 700 else 550),
-                            color = if (active) onGreenFg else colors.labelSecondary,
+                            color = if (active) onAccentFg else colors.labelSecondary,
                             tabular = true,
                         )
                     }
@@ -568,7 +567,7 @@ private fun AutoBackupScheduleCard(
     customDays: Int,
     hour: Int,
     minute: Int,
-    onGreenFg: Color,
+    onAccentFg: Color,
     onSelectInterval: (AutoBackupInterval) -> Unit,
     onChangeCustomDays: (Int) -> Unit,
     onHourChange: (Int) -> Unit,
@@ -599,7 +598,7 @@ private fun AutoBackupScheduleCard(
             QuietLedgerText(
                 nextLabel,
                 token = TypeTokens.labelSmall.copy(weight = 650),
-                color = if (previewConfig.enabled && !previewConfig.treeUri.isNullOrBlank()) colors.green else colors.labelTertiary,
+                color = if (previewConfig.enabled && !previewConfig.treeUri.isNullOrBlank()) colors.blue else colors.labelTertiary,
                 tabular = true,
             )
         }
@@ -630,7 +629,7 @@ private fun AutoBackupScheduleCard(
                             .weight(1f)
                             .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) colors.green else Color.Transparent)
+                            .background(if (active) QuietLedgerTheme.accentFill else Color.Transparent)
                             .clickable(role = Role.Button) { onSelectInterval(option) }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center,
@@ -638,7 +637,7 @@ private fun AutoBackupScheduleCard(
                         QuietLedgerText(
                             option.shortLabel,
                             token = TypeTokens.labelSmall.copy(weight = if (active) 700 else 550),
-                            color = if (active) onGreenFg else colors.label,
+                            color = if (active) onAccentFg else colors.label,
                             tabular = false,
                             maxLines = 1,
                         )
@@ -726,10 +725,10 @@ private fun AutoBackupScheduleCard(
                             .weight(1f)
                             .heightIn(min = 30.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) colors.green.copy(alpha = 0.12f) else colors.bgSecondary)
+                            .background(if (active) colors.blue.copy(alpha = 0.12f) else colors.bgSecondary)
                             .border(
                                 width = 1.dp,
-                                color = if (active) colors.green else colors.separatorSoft,
+                                color = if (active) colors.blue else colors.separatorSoft,
                                 shape = RoundedCornerShape(8.dp),
                             )
                             .clickable(role = Role.Button) { onPresetSelect(presetH, presetM) },
@@ -738,7 +737,7 @@ private fun AutoBackupScheduleCard(
                         QuietLedgerText(
                             "%02d:%02d".format(presetH, presetM),
                             token = TypeTokens.labelSmall.copy(weight = if (active) 700 else 550),
-                            color = if (active) colors.green else colors.labelSecondary,
+                            color = if (active) colors.blue else colors.labelSecondary,
                             tabular = true,
                         )
                     }
@@ -856,7 +855,7 @@ private fun AutoBackupFooterBar(
     nowMillis: Long,
     isRunning: Boolean,
     canRunNow: Boolean,
-    onGreenFg: Color,
+    onAccentFg: Color,
     onRunNow: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -922,7 +921,7 @@ private fun AutoBackupFooterBar(
                     .weight(1.4f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.green)
+                    .background(QuietLedgerTheme.accentFill)
                     .pressClickable(onClick = onSave)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
@@ -930,7 +929,7 @@ private fun AutoBackupFooterBar(
                 QuietLedgerText(
                     "保存设置",
                     token = TypeTokens.button.copy(sizeSp = 15, weight = 700),
-                    color = onGreenFg,
+                    color = onAccentFg,
                     tabular = false,
                 )
             }

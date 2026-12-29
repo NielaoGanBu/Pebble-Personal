@@ -88,9 +88,6 @@ object SheetSpec {
 private enum class DetailSubPage { MAIN, EDIT_CATEGORY, SPLIT_AA, LINK_REFUND, CONVERT_TO_TRANSFER }
 
 private object SheetPalette {
-    val pineInk = Color(0xFF194336)
-    val pineSoft = Color(0xFFE9F2EE)
-    val cardEmbed = Color(0xFFF3F1EA)
     val dangerInk = Color(0xFFB9473B)
     val dangerSoft = Color(0xFFFCF3F2)
     val amberInk = Color(0xFFA55D14)
@@ -186,9 +183,9 @@ fun TransactionDetailSheet(
 
     val colors = QuietLedgerTheme.colors
     val isDark = QuietLedgerTheme.isDark
-    val embedBg = if (isDark) colors.fill else SheetPalette.cardEmbed
-    val pinePrimary = if (isDark) colors.green else SheetPalette.pineInk
-    val pineBg = if (isDark) colors.green.copy(alpha = 0.14f) else SheetPalette.pineSoft
+    val embedBg = colors.fill
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
     val dangerFg = if (isDark) colors.red else SheetPalette.dangerInk
     val dangerBg = if (isDark) colors.red.copy(alpha = 0.12f) else SheetPalette.dangerSoft
     val excludeExpenseBorder = Color(0xFFC8524B)
@@ -294,7 +291,7 @@ fun TransactionDetailSheet(
                                 .background(embedBg).clickable { editingBudget = true }.padding(14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween) {
                                 QuietLedgerText("预算方式", token = TypeTokens.footnote, color = colors.labelSecondary)
-                                QuietLedgerText("${currentBudget.label}  ›", token = TypeTokens.button, color = colors.green)
+                                QuietLedgerText("${currentBudget.label}  ›", token = TypeTokens.button, color = colors.blue)
                             }
                         }
 
@@ -350,8 +347,8 @@ fun TransactionDetailSheet(
                         // AA 垫付明细卡：横向 4 列紧凑指标格
                         detail.aaDetail?.let { aa ->
                             Spacer(Modifier.height(10.dp))
-                            val aaCardBg = if (aa.settled) pineBg else colors.purple.copy(alpha = 0.08f)
-                            val aaAccent = if (aa.settled) pinePrimary else colors.purple
+                            val aaCardBg = if (aa.settled) colors.green.copy(alpha = 0.08f) else colors.purple.copy(alpha = 0.08f)
+                            val aaAccent = if (aa.settled) colors.green else colors.purple
                             Column(
                                 Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
@@ -383,7 +380,7 @@ fun TransactionDetailSheet(
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     AaMetricCell("支付", "¥${Money.format(aa.totalPaidCents)}", colors.label, Modifier.weight(1f))
-                                    AaMetricCell("已收", "¥${Money.format(aa.repaidCents)}", pinePrimary, Modifier.weight(1f))
+                                    AaMetricCell("已收", "¥${Money.format(aa.repaidCents)}", colors.green, Modifier.weight(1f))
                                     AaMetricCell("自付", "¥${Money.format(aa.selfShareCents)}", colors.label, Modifier.weight(1f))
                                     AaMetricCell("待收", if (aa.settled) "¥0.00" else "¥${Money.format(aa.remainingCents)}", aaAccent, Modifier.weight(1f))
                                 }
@@ -391,7 +388,7 @@ fun TransactionDetailSheet(
                                     Box(
                                         Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(pinePrimary)
+                                            .background(QuietLedgerTheme.accentFill)
                                             .clickable(role = Role.Button, onClick = onMarkAaSettled),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -419,12 +416,12 @@ fun TransactionDetailSheet(
                                     QuietLedgerText(
                                         "关联退款 · 共 ${detail.relatedRefunds.size} 笔",
                                         token = TypeTokens.caption2.copy(weight = 700),
-                                        color = pinePrimary,
+                                        color = accent,
                                     )
                                     QuietLedgerText(
                                         "共 +¥" + Money.format(detail.relatedRefunds.filter { !it.isIgnored }.sumOf { it.amountCents }),
                                         token = TypeTokens.caption2.copy(weight = 650),
-                                        color = pinePrimary,
+                                        color = colors.green,
                                     )
                                 }
                                 detail.relatedRefunds.forEachIndexed { idx, refund ->
@@ -445,7 +442,7 @@ fun TransactionDetailSheet(
                                                 QuietLedgerText(
                                                     "+¥${Money.format(refund.amountCents)}",
                                                     token = TypeTokens.subheadline.copy(weight = 650),
-                                                    color = if (refund.isIgnored) colors.labelTertiary else pinePrimary,
+                                                    color = if (refund.isIgnored) colors.labelTertiary else colors.green,
                                                 )
                                                 if (!refund.balanceApplied || refund.isIgnored) {
                                                     Box(
@@ -469,7 +466,7 @@ fun TransactionDetailSheet(
                                             )
                                             if (refund.differenceCents > 0L) {
                                                 QuietLedgerText("差额计入净收入 +¥${Money.format(refund.differenceCents)}",
-                                                    token = TypeTokens.footnote, color = pinePrimary)
+                                                    token = TypeTokens.footnote, color = colors.green)
                                             }
                                         }
                                         if (onDeleteRelatedRefund != null) {
@@ -530,7 +527,7 @@ fun TransactionDetailSheet(
                             ) {
                                 var hasPrevious = false
                                 if (detail.refundOptions != null && onLinkRefund != null) {
-                                    SheetMenuRow("关联原支出", GlyphKind.SPLIT, pineBg, pinePrimary, false) {
+                                    SheetMenuRow("关联原支出", GlyphKind.SPLIT, accentSoft, accent, false) {
                                         subPage = DetailSubPage.LINK_REFUND
                                     }
                                     hasPrevious = true
@@ -539,8 +536,8 @@ fun TransactionDetailSheet(
                                     SheetMenuRow(
                                         title = "修改分类 / 商户",
                                         glyph = GlyphKind.TAG,
-                                        iconBg = pineBg,
-                                        iconTint = pinePrimary,
+                                        iconBg = accentSoft,
+                                        iconTint = accent,
                                         showSeparator = hasPrevious,
                                         onClick = { subPage = DetailSubPage.EDIT_CATEGORY },
                                     )
@@ -561,8 +558,8 @@ fun TransactionDetailSheet(
                                     SheetMenuRow(
                                         title = "改为内部转账",
                                         glyph = GlyphKind.GIFT,
-                                        iconBg = pineBg,
-                                        iconTint = pinePrimary,
+                                        iconBg = accentSoft,
+                                        iconTint = accent,
                                         showSeparator = hasPrevious,
                                         onClick = { subPage = DetailSubPage.CONVERT_TO_TRANSFER },
                                     )
@@ -696,8 +693,8 @@ fun TransactionDetailSheet(
                             val shape = RoundedCornerShape(14.dp)
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
-                                    .clip(shape).background(if (active) pineBg else embedBg)
-                                    .border(1.dp, if (active) pinePrimary else colors.separatorSoft, shape)
+                                    .clip(shape).background(if (active) accentSoft else embedBg)
+                                    .border(1.dp, if (active) accent else colors.separatorSoft, shape)
                                     .clickable(role = Role.RadioButton) { selectedTargetId = target.accountId }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -705,19 +702,19 @@ fun TransactionDetailSheet(
                             ) {
                                 LedgerGlyph(
                                     GlyphKind.BANK,
-                                    if (active) pinePrimary else colors.labelSecondary,
+                                    if (active) accent else colors.labelSecondary,
                                     Modifier.size(18.dp),
                                 )
                                 QuietLedgerText(
                                     target.label,
                                     token = TypeTokens.subheadline.copy(weight = 650),
-                                    color = if (active) pinePrimary else colors.label,
+                                    color = if (active) accent else colors.label,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (active) {
-                                    LedgerGlyph(GlyphKind.CHECK, pinePrimary, Modifier.size(16.dp))
+                                    LedgerGlyph(GlyphKind.CHECK, accent, Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -730,10 +727,10 @@ fun TransactionDetailSheet(
                             QuietLedgerText(
                                 infoText,
                                 token = TypeTokens.footnote,
-                                color = pinePrimary,
+                                color = accent,
                                 modifier = Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(pineBg)
+                                    .background(accentSoft)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 tabular = false,
                             )
@@ -750,7 +747,7 @@ fun TransactionDetailSheet(
                             Box(
                                 Modifier.weight(1.5f).heightIn(min = Dimens.touchTargetMin)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selectedTarget != null) pinePrimary else colors.fill)
+                                    .background(if (selectedTarget != null) QuietLedgerTheme.accentFill else colors.fill)
                                     .clickable(enabled = selectedTarget != null, role = Role.Button) {
                                         selectedTarget?.let { target ->
                                             subPage = DetailSubPage.MAIN
@@ -817,13 +814,13 @@ fun TransactionDetailSheet(
                                 val active = headcountDraft == n
                                 Box(
                                     Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin).clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) pineBg else colors.bgSecondary)
-                                        .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(10.dp))
+                                        .background(if (active) accentSoft else colors.bgSecondary)
+                                        .border(1.dp, if (active) accent else colors.separatorSoft, RoundedCornerShape(10.dp))
                                         .clickable(role = Role.RadioButton) { headcountDraft = n },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     QuietLedgerText("${n} 人", token = TypeTokens.footnote.copy(weight = 650),
-                                        color = if (active) pinePrimary else colors.labelSecondary)
+                                        color = if (active) accent else colors.labelSecondary)
                                 }
                             }
                         }
@@ -834,15 +831,15 @@ fun TransactionDetailSheet(
                     val othersPreview = detail.row.amountCents - selfPreview
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(pineBg).padding(12.dp),
+                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(accentSoft).padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             QuietLedgerText(
                                 if (headcountDraft == 1) "我的实付（全额）" else "我的实付",
                                 token = TypeTokens.caption2.copy(weight = 650),
-                                color = pinePrimary,
+                                color = accent,
                             )
-                            QuietLedgerText("¥${Money.format(selfPreview)}", token = SheetSpec.SPLIT_VALUE, color = pinePrimary,
+                            QuietLedgerText("¥${Money.format(selfPreview)}", token = SheetSpec.SPLIT_VALUE, color = accent,
                                 modifier = Modifier.tabularNumbers())
                         }
                         Column(
@@ -866,7 +863,7 @@ fun TransactionDetailSheet(
                         }
                         Box(
                             Modifier.weight(1.4f).heightIn(min = Dimens.touchTargetMin)
-                                .clip(RoundedCornerShape(14.dp)).background(pinePrimary)
+                                .clip(RoundedCornerShape(14.dp)).background(QuietLedgerTheme.accentFill)
                                 .clickable(role = Role.Button) {
                                     subPage = DetailSubPage.MAIN
                                     onSplitAa?.invoke(headcountDraft)
@@ -903,7 +900,7 @@ fun TransactionDetailSheet(
                                     onValueChange = { merchantDraft = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.label, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(pinePrimary),
+                                    cursorBrush = SolidColor(accent),
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (merchantDraft.isNotEmpty()) {
@@ -954,15 +951,15 @@ fun TransactionDetailSheet(
                                 Box(
                                     Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) pineBg else embedBg)
-                                        .border(1.dp, if (selected) pinePrimary else colors.separatorSoft, RoundedCornerShape(12.dp))
+                                        .background(if (selected) accentSoft else embedBg)
+                                        .border(1.dp, if (selected) accent else colors.separatorSoft, RoundedCornerShape(12.dp))
                                         .clickable(role = Role.RadioButton) { categoryDraft = uncategorized.first },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     QuietLedgerText(
                                         "暂归「待分类」",
                                         token = TypeTokens.footnote.copy(weight = 600),
-                                        color = if (selected) pinePrimary else colors.labelSecondary,
+                                        color = if (selected) accent else colors.labelSecondary,
                                     )
                                 }
                             }
@@ -990,8 +987,8 @@ fun TransactionDetailSheet(
                             ) {
                                 Box(
                                     Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
-                                        .background(if (applyToFutureDraft) pinePrimary else Color.Transparent)
-                                        .border(1.5.dp, if (applyToFutureDraft) pinePrimary else colors.labelTertiary, RoundedCornerShape(5.dp)),
+                                        .background(if (applyToFutureDraft) QuietLedgerTheme.accentFill else Color.Transparent)
+                                        .border(1.5.dp, if (applyToFutureDraft) QuietLedgerTheme.accentFill else colors.labelTertiary, RoundedCornerShape(5.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (applyToFutureDraft) {
@@ -1017,7 +1014,7 @@ fun TransactionDetailSheet(
                             }
                             Box(
                                 Modifier.weight(1.4f).heightIn(min = Dimens.touchTargetMin)
-                                    .clip(RoundedCornerShape(14.dp)).background(pinePrimary)
+                                    .clip(RoundedCornerShape(14.dp)).background(QuietLedgerTheme.accentFill)
                                     .clickable(role = Role.Button) {
                                         subPage = DetailSubPage.MAIN
                                         onUpdate?.invoke(categoryDraft, merchantDraft, canApplyFuture && applyToFutureDraft)
@@ -1292,7 +1289,7 @@ private fun CalibrationEntry(
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QuietLedgerText(if (editing) "校准余额（元）" else "校准余额", token = TypeTokens.subheadline,
                 color = colors.label, tabular = false, modifier = Modifier.weight(1f))
-            ActionPill(if (editing) "取消" else "去校准", TypeTokens.button, colors.fill, colors.green, canCalibrate, onToggle)
+            ActionPill(if (editing) "取消" else "去校准", TypeTokens.button, colors.fill, colors.blue, canCalibrate, onToggle)
         }
         if (!editing) return@Column
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1301,12 +1298,12 @@ private fun CalibrationEntry(
                 .background(colors.fill).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
                 BasicTextField(value = draft, onValueChange = onDraft, singleLine = true,
                     textStyle = TextStyle(color = colors.label, fontSize = 17.sp).tabularNumbers(),
-                    cursorBrush = SolidColor(colors.green))
+                    cursorBrush = SolidColor(colors.blue))
                 if (draft.isEmpty()) {
                     QuietLedgerText("余额为 0.00", token = TypeTokens.subheadline, color = colors.labelTertiary)
                 }
             }
-            ActionPill("保存", TypeTokens.buttonLarge, colors.green.copy(alpha = if (parsed == null) 0.4f else 1f),
+            ActionPill("保存", TypeTokens.buttonLarge, QuietLedgerTheme.accentFill.copy(alpha = if (parsed == null) 0.4f else 1f),
                 Color.White, parsed != null, onConfirm, horizontal = 14.dp)
         }
         QuietLedgerText(if (invalid) "余额必须是非负金额，最多两位小数" else "余额恒非负；负债账户请填待还金额",
@@ -1443,7 +1440,7 @@ private fun BudgetPicker(
     val days = detail.budgetDays.coerceAtLeast(1)
     val net = detail.effectiveAmountCents
     val perDay = net / days + if ((net % days) * 2 >= days) 1L else 0L
-    val onGreenFg = if (isDark) Color(0xFF0D100F) else colors.white
+    val onAccentFg = colors.white
     val unselectedIconBorder = if (isDark) Color.White.copy(alpha = ColorTokens.CARD_BORDER_ALPHA_DARK) else Color(ColorTokens.CARD_BORDER_LIGHT)
 
     fun dismissThen(action: () -> Unit) {
@@ -1544,7 +1541,7 @@ private fun BudgetPicker(
                         selected = choice == option,
                         entered = entered,
                         enterIndex = index,
-                        onGreenFg = onGreenFg,
+                        onAccentFg = onAccentFg,
                         unselectedIconBorder = unselectedIconBorder,
                         onSelect = { choice = option },
                     )
@@ -1594,8 +1591,8 @@ private fun BudgetPicker(
                 )
                 BudgetActionButton(
                     text = "保存",
-                    background = colors.green,
-                    foreground = onGreenFg,
+                    background = QuietLedgerTheme.accentFill,
+                    foreground = onAccentFg,
                     modifier = Modifier.weight(1.45f),
                     onClick = { dismissThen { save(choice, applyDefault) } },
                 )
@@ -1611,7 +1608,7 @@ private fun BudgetModeOptionCard(
     selected: Boolean,
     entered: Boolean,
     enterIndex: Int,
-    onGreenFg: Color,
+    onAccentFg: Color,
     unselectedIconBorder: Color,
     onSelect: () -> Unit,
 ) {
@@ -1620,17 +1617,17 @@ private fun BudgetModeOptionCard(
     val pressScale = rememberBudgetPressScale(interaction)
     val shape = RoundedCornerShape(13.dp)
     val cardBg by animateColorAsState(
-        targetValue = if (selected) colors.green.copy(alpha = 0.09f) else colors.bgGrouped,
+        targetValue = if (selected) colors.blue.copy(alpha = 0.09f) else colors.bgGrouped,
         animationSpec = tween(200),
         label = "budget_card_bg",
     )
     val cardBorder by animateColorAsState(
-        targetValue = if (selected) colors.green.copy(alpha = 0.55f) else Color.Transparent,
+        targetValue = if (selected) colors.blue.copy(alpha = 0.55f) else Color.Transparent,
         animationSpec = tween(200),
         label = "budget_card_border",
     )
     val iconBoxBg by animateColorAsState(
-        targetValue = if (selected) colors.green else colors.bgSecondary,
+        targetValue = if (selected) QuietLedgerTheme.accentFill else colors.bgSecondary,
         animationSpec = tween(200),
         label = "budget_icon_bg",
     )
@@ -1640,7 +1637,7 @@ private fun BudgetModeOptionCard(
         label = "budget_icon_border",
     )
     val iconFg by animateColorAsState(
-        targetValue = if (selected) onGreenFg else colors.labelSecondary,
+        targetValue = if (selected) onAccentFg else colors.labelSecondary,
         animationSpec = tween(200),
         label = "budget_icon_fg",
     )
@@ -1650,7 +1647,7 @@ private fun BudgetModeOptionCard(
         label = "budget_badge_scale",
     )
     val checkBg by animateColorAsState(
-        targetValue = if (selected) colors.green else Color.Transparent,
+        targetValue = if (selected) QuietLedgerTheme.accentFill else Color.Transparent,
         animationSpec = tween(200),
         label = "budget_check_bg",
     )
@@ -1701,7 +1698,7 @@ private fun BudgetModeOptionCard(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = onGreenFg,
+                    tint = onAccentFg,
                     modifier = Modifier.size(12.dp),
                 )
             }
@@ -1717,12 +1714,11 @@ private fun BudgetRememberSwitchCard(
     onToggle: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressScale = rememberBudgetPressScale(interaction)
     val shape = RoundedCornerShape(12.dp)
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.green else if (isDark) colors.fillStrong else Color(0xFFD5D2C8),
+        targetValue = if (checked) QuietLedgerTheme.accentFill else colors.fillStrong,
         animationSpec = tween(200),
         label = "budget_switch_track",
     )

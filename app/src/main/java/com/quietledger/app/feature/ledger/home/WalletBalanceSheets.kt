@@ -53,10 +53,6 @@ import com.quietledger.app.feature.ledger.common.LedgerGlyph
 import com.quietledger.app.feature.ledger.common.QuietCloseHitArea
 import com.quietledger.app.feature.ledger.ledger.SheetSpec
 
-private val PinePrimaryLight = Color(0xFF194336)
-private val PineSoftLight = Color(0xFFE9F2EE)
-private val CardEmbedLight = Color(0xFFF3F1EA)
-
 /** 单钱包当前余额编辑弹层：支持负数校准与点击铅笔内联修改卡片名称。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,10 +84,9 @@ fun WalletBalanceEditContent(
     onRename: ((String) -> Unit)? = null,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val pinePrimary = if (isDark) colors.green else PinePrimaryLight
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else PineSoftLight
-    val embedBg = if (isDark) colors.fill else CardEmbedLight
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val embedBg = colors.fill
 
     var currentName by remember(wallet.accountId, wallet.name) { mutableStateOf(wallet.name) }
     var isRenaming by remember(wallet.accountId) { mutableStateOf(false) }
@@ -145,10 +140,10 @@ fun WalletBalanceEditContent(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
-                                    Modifier.size(28.dp).clip(CircleShape).background(pineSoft),
+                                    Modifier.size(28.dp).clip(CircleShape).background(accentSoft),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    LedgerGlyph(GlyphKind.EDIT, pinePrimary, Modifier.size(14.dp))
+                                    LedgerGlyph(GlyphKind.EDIT, accent, Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -162,7 +157,7 @@ fun WalletBalanceEditContent(
                         Box(
                             Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin)
                                 .clip(RoundedCornerShape(12.dp)).background(embedBg)
-                                .border(1.dp, pinePrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
@@ -171,7 +166,7 @@ fun WalletBalanceEditContent(
                                 onValueChange = { nameField = it },
                                 singleLine = true,
                                 textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                                cursorBrush = SolidColor(pinePrimary),
+                                cursorBrush = SolidColor(accent),
                                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                             )
                         }
@@ -179,7 +174,7 @@ fun WalletBalanceEditContent(
                         Box(
                             Modifier.heightIn(min = Dimens.touchTargetMin)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(pinePrimary.copy(alpha = if (validRename) 1f else 0.4f))
+                                .background(QuietLedgerTheme.accentFill.copy(alpha = if (validRename) 1f else 0.4f))
                                 .clickable(enabled = validRename, role = Role.Button) {
                                     val trimmed = nameField.text.trim()
                                     currentName = trimmed
@@ -231,7 +226,7 @@ fun WalletBalanceEditContent(
             currentCents != null && parsed != null -> {
                 val diff = parsed - currentCents
                 when {
-                    diff < 0L -> "比账面少 ¥${Money.format(-diff)}（可能有漏记支出，建议先同步）" to androidx.compose.ui.graphics.Color(0xFFA55D14)
+                    diff < 0L -> "比账面少 ¥${Money.format(-diff)}（可能有漏记支出，建议先同步）" to colors.orange
                     diff > 0L -> "比账面多 ¥${Money.format(diff)}（可能有未同步收入或退款）" to colors.green
                     else -> "与当前账面一致" to colors.labelTertiary
                 }
@@ -298,10 +293,9 @@ fun SavingsFundContent(
     onOpenLedgerSavings: (() -> Unit)? = null,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val pinePrimary = if (isDark) colors.green else PinePrimaryLight
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else PineSoftLight
-    val embedBg = if (isDark) colors.fill else CardEmbedLight
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val embedBg = colors.fill
 
     var transferDraft by remember { mutableStateOf("") }
     var noteDraft by remember { mutableStateOf("") }
@@ -360,10 +354,10 @@ fun SavingsFundContent(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(30.dp).clip(CircleShape).background(pineSoft),
+                            Modifier.size(30.dp).clip(CircleShape).background(accentSoft),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LedgerGlyph(GlyphKind.EDIT, pinePrimary, Modifier.size(14.dp))
+                            LedgerGlyph(GlyphKind.EDIT, accent, Modifier.size(14.dp))
                         }
                     }
                 }
@@ -378,7 +372,7 @@ fun SavingsFundContent(
                             .clip(RoundedCornerShape(12.dp)).background(colors.bgSecondary)
                             .border(
                                 1.dp,
-                                if (directInvalid) colors.red else pinePrimary.copy(alpha = 0.5f),
+                                if (directInvalid) colors.red else accent.copy(alpha = 0.5f),
                                 RoundedCornerShape(12.dp),
                             )
                             .padding(horizontal = 12.dp),
@@ -392,7 +386,7 @@ fun SavingsFundContent(
                             onValueChange = { directField = it },
                             singleLine = true,
                             textStyle = TypeTokens.amount.style.tabularNumbers().copy(color = colors.label),
-                            cursorBrush = SolidColor(pinePrimary),
+                            cursorBrush = SolidColor(accent),
                             modifier = Modifier.fillMaxWidth().focusRequester(calibrateFocusRequester),
                         )
                     }
@@ -400,7 +394,7 @@ fun SavingsFundContent(
                     Box(
                         Modifier.heightIn(min = Dimens.touchTargetMin)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(pinePrimary.copy(alpha = if (canSave) 1f else 0.4f))
+                            .background(QuietLedgerTheme.accentFill.copy(alpha = if (canSave) 1f else 0.4f))
                             .clickable(enabled = canSave, role = Role.Button) {
                                 val target = directCents ?: return@clickable
                                 isCalibrating = false
@@ -467,7 +461,7 @@ fun SavingsFundContent(
                 onValueChange = { if (it.length <= 40) noteDraft = it },
                 singleLine = true,
                 textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                cursorBrush = SolidColor(pinePrimary),
+                cursorBrush = SolidColor(accent),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -509,7 +503,7 @@ fun SavingsFundContent(
                 QuietLedgerText(
                     "前往「账单 · 存款」查看与管理全部记录 →",
                     token = TypeTokens.footnote.copy(weight = 600),
-                    color = pinePrimary,
+                    color = accent,
                     tabular = false,
                 )
             }
@@ -551,7 +545,7 @@ internal fun SheetHeader(kicker: String, title: String, onClose: () -> Unit) {
 @Composable
 internal fun ActionSubmitButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = QuietLedgerTheme.colors
-    val submitBg = if (QuietLedgerTheme.isDark) colors.green else PinePrimaryLight
+    val submitBg = QuietLedgerTheme.accentFill
     Box(
         Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
             .clip(RoundedCornerShape(Dimens.radiusCard))

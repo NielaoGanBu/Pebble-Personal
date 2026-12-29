@@ -15,10 +15,11 @@ import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TimeWindows
 import com.quietledger.app.core.model.TxType
 
-/** 普通手机银行只消费通知。回放、待核对、账单和余额共用入账事务。 */
+/** 普通银行的推送和短信共用入账事务，统一处理回放、待核对、账单和余额。 */
 internal object BankNotificationLedger {
     enum class Outcome { SKIPPED, REPLAY, HELD, INSERTED, MERGED }
     private const val PREFIX = "bank-notice:"
+    private const val SMS_SOURCE = "bank.sms"
     const val DEBIT_EVENT = "BANK_DEBIT"
 
     fun cards(bank: BankApp, accounts: List<AccountEntity>) = accounts.filter {
@@ -27,6 +28,8 @@ internal object BankNotificationLedger {
     }
 
     fun owns(key: String) = key.startsWith(PREFIX)
+
+    fun isSms(key: String) = key.substringAfterLast(':').startsWith("sms-")
 
     private fun BankMovement.review(card: Long, token: String) = SyncReviewEntity(
         "$PREFIX${bank.name}:${kind.name}:$token", card, amountCents, occurredAt, merchantRaw,
@@ -45,7 +48,7 @@ internal object BankNotificationLedger {
     fun choices(event: BankMovement, accounts: List<AccountEntity>) =
         cards(event.bank, accounts).filter { event.cardLast4 == null || it.cardLast4 == event.cardLast4 }
 
-    suspend fun record(db: AppDatabase, event: BankMovement, token: String): Outcome =
+    suspend fun record(db: AppDatabase, event: BankMovement, token: String, smsDigest: String? = null): Outcome =
         UnifiedLedgerWriter.withIngestLock(db) {
             val accounts = choices(event, db.accountDao().getEnabled())
             if (accounts.isEmpty()) return@withIngestLock Outcome.SKIPPED
@@ -60,34 +63,60 @@ internal object BankNotificationLedger {
             }
             if (event.kind == Kind.REFUND) return@withIngestLock refund(db, card.id, event, token).first
 
-            val sameCard = cardMatches(db, review)
-            val wallet = BankWalletMatcher.walletCandidates(db, event)
-            if (sameCard.isNotEmpty() || wallet.size > 1 || wallet.singleOrNull()?.confident == false) {
+            val receipts = recentReceipts(db, review, smsDigest)
+            val sameCard = cardMatches(db, review, receipts)
+            val wallet = BankWalletMatcher.walletCandidates(db, event, isSms(token))
+            // 首条短信也可能尚在核对，暂时没有关联流水。重发不能绕过它重新扣款。
+            val heldRepeat = smsDigest != null && receipts.any {
+                it.linkedTransactionId == null && " sms=$smsDigest" in it.rawTextSanitized
+            }
+            if (heldRepeat || sameCard.isNotEmpty() || wallet.size > 1 || wallet.singleOrNull()?.confident == false) {
                 val origin = (sameCard + wallet.map { it.tx }).singleOrNull()?.id
                 dao.addReview(review.copy(originTxId = origin ?: 0L))
-                audit(db, event, token, "held", null)
+                audit(db, event, token, "held", null, smsDigest)
                 return@withIngestLock Outcome.HELD
             }
             val original = wallet.singleOrNull()?.tx
             if (original != null) {
                 val channel = BankWalletMatcher.moveToCard(db, original, card.id, event)
                 dao.addReview(review.copy(resolved = true, originTxId = original.id))
-                audit(db, event.copy(channel = channel), token, "merge", original.id)
+                audit(db, event.copy(channel = channel), token, "merge", original.id, smsDigest)
                 Outcome.MERGED
             } else {
-                insert(db, card.id, event, token)
+                insert(db, card.id, event, token, smsDigest)
                 Outcome.INSERTED
             }
         }
 
-    private suspend fun cardMatches(db: AppDatabase, review: SyncReviewEntity): List<TransactionEntity> {
-        val from = review.occurredAt - CmbNotificationGuard.WINDOW_MS
-        val to = review.occurredAt + CmbNotificationGuard.WINDOW_MS
+    private fun List<RawCaptureEventEntity>.smsDigestFor(token: String) =
+        firstOrNull { it.rawTextSanitized.startsWith("notice=$token ") }?.rawTextSanitized
+            ?.substringAfter(" sms=", "")?.substringBefore(' ')?.ifBlank { null }
+
+    private suspend fun recentReceipts(
+        db: AppDatabase, review: SyncReviewEntity, smsDigest: String? = null,
+    ): List<RawCaptureEventEntity> {
+        val at = review.occurredAt
+        val window = TimeWindows.TRANSFER_WINDOW_MS
+        val sms = isSms(review.dedupHash)
         val kind = if (review.isCredit) "BANK_CREDIT" else DEBIT_EVENT
-        val ids = db.rawCaptureEventDao().recentNotifications(from, to, review.amountCents, kind)
-            .mapNotNull { it.linkedTransactionId }.distinct()
+        // 按回执时间查关联流水，钱包先到时流水时间可能早得多。打开收件箱时从留痕恢复同一摘要。
+        val events = db.rawCaptureEventDao().recentNotifications(at - window, at + window, review.amountCents, kind)
+        val digest = smsDigest ?: if (sms) events.smsDigestFor(review.dedupHash.substringAfterLast(':')) else null
+        // 同正文换时间戳只能提示重发，允许确认为另一笔。不同正文和推送仍沿用同源 5 秒窗口。
+        return events.filter {
+            sms != (it.packageName == SMS_SOURCE) || TimeWindows.within(it.capturedAt, at, CmbNotificationGuard.WINDOW_MS) ||
+                (digest != null && " sms=$digest" in it.rawTextSanitized)
+        }
+    }
+
+    private suspend fun cardMatches(
+        db: AppDatabase, review: SyncReviewEntity, receipts: List<RawCaptureEventEntity>,
+    ): List<TransactionEntity> {
+        val at = review.occurredAt
+        val ids = receipts.mapNotNull { it.linkedTransactionId }.distinct()
         val dao = db.transactionDao()
-        val rows = dao.findByAmountWithin(review.amountCents, from, to)
+        val rows = dao.findByAmountWithin(review.amountCents, at - CmbNotificationGuard.WINDOW_MS,
+            at + CmbNotificationGuard.WINDOW_MS)
         return (rows + if (ids.isEmpty()) emptyList() else dao.findByIds(ids)).distinctBy { it.id }.filter {
             it.amountCents == review.amountCents && it.reviewStatus != ReviewStatus.IGNORED &&
                 CmbNotificationGuard.onCard(it, review.accountId, review.isCredit)
@@ -99,12 +128,16 @@ internal object BankNotificationLedger {
         if (event.kind == Kind.REFUND) return emptyList()
         val ids = choices(event, db.accountDao().getEnabled()).map { it.id }
             .filter { review.accountId == 0L || review.accountId == it }
-        val same = ids.flatMap { cardMatches(db, review.copy(accountId = it)) }
-        if (review.accountId == 0L || ids.isEmpty()) return same
-        return same + BankWalletMatcher.walletCandidates(db, event).map { it.tx }
+        if (ids.isEmpty()) return emptyList()
+        val receipts = recentReceipts(db, review)
+        val same = ids.flatMap { cardMatches(db, review.copy(accountId = it), receipts) }
+        if (review.accountId == 0L) return same
+        return same + BankWalletMatcher.walletCandidates(db, event, isSms(review.dedupHash)).map { it.tx }
     }
 
-    private suspend fun insert(db: AppDatabase, card: Long, event: BankMovement, token: String): Long {
+    private suspend fun insert(
+        db: AppDatabase, card: Long, event: BankMovement, token: String, smsDigest: String? = null,
+    ): Long {
         val target = if (event.kind == Kind.DEBIT) CmbCaptureCoordinator.campusTarget(db, event.merchantRaw) else null
         val credit = event.kind == Kind.CREDIT
         val signal = CaptureSignal(
@@ -124,7 +157,7 @@ internal object BankNotificationLedger {
         )
         val result = UnifiedLedgerWriter.ingestInTx(db, signal)
         check(result is UnifiedLedgerWriter.ItemOutcome.Inserted)
-        audit(db, event, token, "insert", result.entity.id)
+        audit(db, event, token, "insert", result.entity.id, smsDigest)
         if (!credit) BankWalletMatcher.linkPendingAlipayOrder(db, event, result.entity.id)
         return result.entity.id
     }
@@ -182,11 +215,21 @@ internal object BankNotificationLedger {
             true
         }
 
-    private suspend fun audit(db: AppDatabase, event: BankMovement, token: String, action: String, id: Long?) {
-        db.rawCaptureEventDao().insert(RawCaptureEventEntity(
-            eventKind = "BANK_" + event.kind.name, source = CaptureSource.BANK_APP_NOTIF,
-            packageName = event.bank.packageName, parsedAmountCents = event.amountCents,
-            rawTextSanitized = "notice=$token channel=${event.channel?.name ?: "-"} decision=$action",
+    private suspend fun audit(
+        db: AppDatabase, event: BankMovement, token: String, action: String, id: Long?, smsDigest: String? = null,
+    ) {
+        val kind = "BANK_" + event.kind.name
+        val dao = db.rawCaptureEventDao()
+        // 人工确认后保留原回执的摘要，用于识别随后到来的重发。
+        val digest = smsDigest ?: if (isSms(token)) dao.recentNotifications(
+            event.occurredAt, event.occurredAt, event.amountCents, kind,
+        ).smsDigestFor(token) else null
+        dao.insert(RawCaptureEventEntity(
+            eventKind = kind, source = CaptureSource.BANK_APP_NOTIF,
+            packageName = if (isSms(token)) SMS_SOURCE else event.bank.packageName,
+            parsedAmountCents = event.amountCents,
+            rawTextSanitized = "notice=$token channel=${event.channel?.name ?: "-"} decision=$action" +
+                digest?.let { " sms=$it" }.orEmpty(),
             linkedTransactionId = id, capturedAt = event.occurredAt,
         ))
     }

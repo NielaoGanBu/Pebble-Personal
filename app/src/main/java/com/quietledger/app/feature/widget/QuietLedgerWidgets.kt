@@ -17,7 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/** 4×2 宣纸墨松风主卡小组件：今日可花 + 预算进度 + 总净资产 + 待核对/记一笔快捷入口。 */
+/** 4×2 白底蓝色主卡小组件：今日可花 + 预算进度 + 总净资产 + 待核对/记一笔快捷入口。 */
 class HeroWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         val pending = goAsync()
@@ -41,7 +41,7 @@ class HeroWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_hero_quota, quotaText)
             views.setTextColor(
                 R.id.widget_hero_quota,
-                Color.parseColor(if (overspent) "#FB7185" else "#F3F2ED"),
+                Color.parseColor(if (overspent) "#D70015" else "#1C1C1E"),
             )
 
             val badgeText = when {
@@ -52,7 +52,7 @@ class HeroWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_hero_badge, badgeText)
             views.setTextColor(
                 R.id.widget_hero_badge,
-                Color.parseColor(if (overspent) "#FB7185" else "#34D399"),
+                Color.parseColor(if (overspent) "#D70015" else "#0066D6"),
             )
             views.setTextViewText(R.id.widget_hero_net_worth, "净资产 ${Money.formatYuan(snap.netWorthCents)}")
             views.setProgressBar(R.id.widget_hero_progress, 100, snap.usedPercent, false)
@@ -90,7 +90,7 @@ class CompactWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_compact_quota, quotaText)
             views.setTextColor(
                 R.id.widget_compact_quota,
-                Color.parseColor(if (overspent) "#D6453A" else "#141B18"),
+                Color.parseColor(if (overspent) "#D70015" else "#1C1C1E"),
             )
             views.setTextViewText(R.id.widget_compact_pending, "${snap.pendingCount} 待核对")
             views.setTextViewText(R.id.widget_compact_net_worth, "净资产 ${Money.formatYuan(snap.netWorthCents)}")

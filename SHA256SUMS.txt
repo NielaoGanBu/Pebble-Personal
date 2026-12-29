@@ -1,1 +1,1 @@
-0f2b59bf76f2329490382ca5dc9ef2dc833bd958dcee6e51dae0a7c11925599d  Pebble-1.2.1.apk
+a4a374cafc3383b0ed30d29468d958905bc525827e91afd8dcf26f8f1e19f0e1  Pebble-Personal-1.2.1-personal.1.apk

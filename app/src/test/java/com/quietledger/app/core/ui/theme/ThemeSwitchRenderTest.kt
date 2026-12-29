@@ -134,13 +134,13 @@ class ThemeSwitchRenderTest {
         assertEquals(QuietLedgerLightColors.bgSecondary, l.surfaceContainerHigh)
         assertEquals(QuietLedgerLightColors.bgGrouped, l.surfaceContainerLow)
         assertEquals(QuietLedgerLightColors.fill, l.surfaceContainerHighest)
-        assertEquals(QuietLedgerLightColors.green.copy(alpha = 0.12f), l.secondaryContainer)
+        assertEquals(QuietLedgerLightColors.blue.copy(alpha = 0.12f), l.secondaryContainer)
 
         val d = darkScheme!!
         assertEquals(QuietLedgerDarkColors.bgSecondary, d.surfaceContainer)
         assertEquals(QuietLedgerDarkColors.bgSecondary, d.surfaceContainerHigh)
         assertEquals(QuietLedgerDarkColors.bgGrouped, d.surfaceContainerLow)
         assertEquals(QuietLedgerDarkColors.fill, d.surfaceContainerHighest)
-        assertEquals(QuietLedgerDarkColors.green.copy(alpha = 0.12f), d.secondaryContainer)
+        assertEquals(QuietLedgerDarkColors.blue.copy(alpha = 0.12f), d.secondaryContainer)
     }
 }

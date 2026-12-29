@@ -16,7 +16,9 @@ import com.quietledger.app.core.engine.fusion.CaptureRole
 import com.quietledger.app.core.engine.fusion.FusionEngine
 import com.quietledger.app.core.engine.fusion.FusionTx
 import com.quietledger.app.core.engine.fusion.SignalLink
+import com.quietledger.app.core.engine.ledger.AccountRefundRules
 import com.quietledger.app.core.engine.notify.NotifyEvent
+import com.quietledger.app.core.engine.payment.PayChannel
 import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.ClassifyTier
@@ -45,6 +47,25 @@ import com.quietledger.app.core.model.TxType
  * 本阶段缺目标账户无法配对，故**只留原始事件不落交易行**，绝不猜成支出虚增净支出。
  */
 object CmbCaptureCoordinator {
+
+    // 普通银行把财付通和微信支付都归到微信。招行仅凭财付通不能自动迁移零钱账单。
+    internal fun smsMerchant(channel: PayChannel?, merchant: String, body: String): String {
+        if (channel != PayChannel.WECHAT) {
+            return listOfNotNull(channel?.label, merchant.ifBlank { null }).joinToString("-")
+        }
+        // 排除商户名自身含“微信支付”的情况，只把渠道标记与已脱敏的商户交给招行匹配器。
+        val shop = when (merchant) {
+            "微信支付", "WX支付", "财付通", "財付通" -> ""
+            else -> merchant
+        }
+        val evidence = if (shop.isBlank()) body else body.replace(shop, "")
+        val prefix = when {
+            "微信支付" in evidence || "微信快捷支付" in evidence || "WX支付" in evidence -> "微信支付"
+            "财付通" in evidence || "財付通" in evidence -> "财付通"
+            else -> return merchant
+        }
+        return "$prefix-$shop"
+    }
 
     /**
      * 转换结果。[deduplicated] 区分「本次真的插了新行」与「同指纹已存在、幂等返回原行」——
@@ -317,15 +338,34 @@ object CmbCaptureCoordinator {
             ?: return AccountRefundLedger.Result.Unmatched("尾号 ${event.cardLast4} 无对应启用账户")
         val title = if (event.merchantRaw.isBlank()) "招行退款" else "${event.merchantRaw}-退款"
         return UnifiedLedgerWriter.withIngestLock(db) {
+            // 旧指纹没有账户维度。仅继承本卡已入账或已交核对的记录，避免吞掉另一张卡的退款。
+            val legacy = DedupHash.txHash(event.occurredAt, event.amountCents, "${title}#招行退款")
+            val dao = db.transactionDao()
+            if (dao.findByDedupHash(legacy)?.accountId == account.id ||
+                dao.review("refund:$legacy")?.accountId == account.id) {
+                return@withIngestLock AccountRefundLedger.Result.Duplicate("该卡退款已处理")
+            }
             AccountRefundLedger.recordInTx(
                 db,
                 AccountRefundLedger.Request(
                     accountId = account.id, amountCents = event.amountCents, occurredAt = event.occurredAt,
                     title = title, merchantHint = event.merchantRaw,
-                    dedupHash = DedupHash.txHash(event.occurredAt, event.amountCents, "${title}#招行退款"),
+                    dedupHash = DedupHash.sha256Hex("cmb-refund", account.id.toString(), legacy),
                     captureSource = CaptureSource.CMB_APP_NOTIF, packageName = event.packageName,
                 ),
-            )
+            ) { origin ->
+                // 同卡唯一同额也可能是另一笔消费。短信必须有同名商户，推送保留只有渠道名的旧模板。
+                val paid = refundShop(origin.merchantRaw)
+                val refunded = refundShop(event.merchantRaw)
+                if (paid == null || refunded == null) event.packageName != "bank.sms" else paid == refunded
+            }
+        }
+    }
+
+    private fun refundShop(raw: String): String? {
+        val name = CmbQueryParser.merchant(AccountRefundRules.stripRefundWords(raw))
+        return MerchantNormalizer.normalize(name).takeUnless {
+            AlipayCmbCrossMerger.isPlaceholderMerchant(it) || it == "网银在线" || it == "银联在线支付"
         }
     }
 

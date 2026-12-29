@@ -140,15 +140,15 @@ object QuietToastController {
     }
 }
 
-private val HudCapsuleBg = Color(0xF0194336)
-private val HudWarmText = Color(0xFFF6F4EE)
-private val HudCapsuleBorder = Color(0x2EF6F4EE)
+private val HudCapsuleBg = Color(0xF02C2C2E)
+private val HudWarmText = Color(0xFFFFFFFF)
+private val HudCapsuleBorder = Color(0x24FFFFFF)
 private val DotSuccess = Color(0xFF66D19E)
 private val DotWarning = Color(0xFFF2C14E)
 private val DotError = Color(0xFFFF7D75)
 
 /**
- * 悬浮于顶层透明非聚焦 [Dialog] 窗口中的深松墨绿胶囊 HUD：
+ * 悬浮于顶层透明非聚焦 [Dialog] 窗口中的深灰胶囊 HUD：
  * - 浮在 `ModalBottomSheet` 等任意弹层之上，且彻底不拦截底层触摸、不抢焦点；
  * - 缓存 [lastPayload] 与 [MutableTransitionState]，保证 1600ms 到期后完整播放 160ms 淡出 + 180ms 下沉动画。
  */

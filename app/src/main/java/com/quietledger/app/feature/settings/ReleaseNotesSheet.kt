@@ -100,10 +100,10 @@ internal fun ReleaseNotesContent(startWithHistory: Boolean, onDismiss: () -> Uni
                     QuietLedgerText("全部版本", token = TypeTokens.button, color = colors.labelSecondary)
                 }
                 Box(
-                    button.background(colors.green).clickable(role = Role.Button, onClick = onDismiss),
+                    button.background(QuietLedgerTheme.accentFill).clickable(role = Role.Button, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    QuietLedgerText("我知道了", token = TypeTokens.button, color = colors.bgSecondary)
+                    QuietLedgerText("我知道了", token = TypeTokens.button, color = colors.white)
                 }
             }
         }
@@ -119,7 +119,7 @@ private fun VersionChanges(note: ReleaseNote, latest: Boolean) {
             "Pebble " + note.version,
             modifier = Modifier.semantics { heading() }.padding(end = 8.dp),
             token = TypeTokens.subheadline,
-            color = if (latest) colors.green else colors.label,
+            color = if (latest) colors.blue else colors.label,
         )
         QuietLedgerText(note.date.replace('-', '.'), token = TypeTokens.footnote, color = colors.labelSecondary)
     }
@@ -130,10 +130,10 @@ private fun VersionChanges(note: ReleaseNote, latest: Boolean) {
         ) {
             QuietLedgerText(
                 kind,
-                Modifier.clip(RoundedCornerShape(6.dp)).background(colors.green.copy(alpha = 0.10f))
+                Modifier.clip(RoundedCornerShape(6.dp)).background(colors.blue.copy(alpha = 0.10f))
                     .padding(horizontal = 7.dp, vertical = 2.dp),
                 token = TypeTokens.labelSmall,
-                color = colors.green,
+                color = colors.blue,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 changes.forEach { change ->

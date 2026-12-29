@@ -60,16 +60,16 @@ class ThemeTokensTest {
     @Test
     fun testColorsMatchFrozenTokens() {
         val expectedLight = mapOf(
-            "bgGrouped" to 0xFFF6F4EFL, "bgSecondary" to 0xFFFFFFFFL, "label" to 0xFF141B18L,
-            "labelSecondary" to 0xFF5B6660L, "labelTertiary" to 0xFF8B958FL,
-            "green" to 0xFF0E7C66L, "red" to 0xFFD6453AL, "orange" to 0xFFB86E08L,
-            "purple" to 0xFF6B4EFFL, "blue" to 0xFF2358C8L,
+            "bgGrouped" to 0xFFF2F2F7L, "bgSecondary" to 0xFFFFFFFFL, "label" to 0xFF1C1C1EL,
+            "labelSecondary" to 0xFF545458L, "labelTertiary" to 0xFF6A6A6EL,
+            "green" to 0xFF1F7A36L, "red" to 0xFFD70015L, "orange" to 0xFFA84B00L,
+            "purple" to 0xFF8944ABL, "blue" to 0xFF0066D6L,
         )
         val expectedDark = mapOf(
-            "bgGrouped" to 0xFF0D100FL, "bgSecondary" to 0xFF151A18L, "label" to 0xFFF3F2EDL,
-            "labelSecondary" to 0xFF98A39DL, "labelTertiary" to 0xFF65706AL,
-            "green" to 0xFF34D399L, "red" to 0xFFFB7185L, "orange" to 0xFFFBBF24L,
-            "purple" to 0xFFA78BFAL, "blue" to 0xFF60A5FAL,
+            "bgGrouped" to 0xFF000000L, "bgSecondary" to 0xFF1C1C1EL, "label" to 0xFFFFFFFFL,
+            "labelSecondary" to 0xFFAEAEB2L, "labelTertiary" to 0xFF98989DL,
+            "green" to 0xFF30D158L, "red" to 0xFFFF6961L, "orange" to 0xFFFFB340L,
+            "purple" to 0xFFDA8FFFL, "blue" to 0xFF409CFFL,
         )
         assertEquals("light 语义色数量", 17, ColorTokens.light.size)
         assertEquals("dark 语义色数量", 17, ColorTokens.dark.size)

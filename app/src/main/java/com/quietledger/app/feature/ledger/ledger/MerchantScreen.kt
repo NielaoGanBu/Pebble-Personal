@@ -130,7 +130,7 @@ internal fun MerchantPages(
                         Name(row.name.label)
                         Caption(row.category + if (row.name.group != null) " · 已归并" else "")
                         Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)).background(c.fill)) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((value.toFloat()/max).coerceIn(0f, 1f)).background(c.green))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((value.toFloat()/max).coerceIn(0f, 1f)).background(c.blue))
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -176,10 +176,9 @@ private fun MerchantSummary(
     period: ShopPeriod, mode: CategoryExpenseMode, total: ShopStats, shops: Int,
     onMode: (CategoryExpenseMode) -> Unit,
 ) {
-    val dark = QuietLedgerTheme.isDark
     val c = QuietLedgerTheme.colors
-    val paper = if (dark) Color(0xFF202D29) else Color(0xFFE7EEE9)
-    val text = if (dark) c.label else Color(0xFF203B33)
+    val paper = c.bgSecondary
+    val text = c.label
     val switchWidth = (110 * LocalDensity.current.fontScale.coerceIn(1f, 1.45f)).dp
     Column(Modifier.fillMaxWidth().clip(Dimens.cardShape).background(paper)
         .border(Dimens.cardBorderWidth, c.separatorSoft, Dimens.cardShape)) {
@@ -189,10 +188,7 @@ private fun MerchantSummary(
                 ShopTabs(CategoryExpenseMode.entries.map { it.label }, mode.ordinal,
                     Modifier.width(switchWidth), onSummary = true) { onMode(CategoryExpenseMode.entries[it]) }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                QuietLedgerText(Money.formatYuan(total.total), token = TypeTokens.overviewValue, color = text)
-                MerchantLandscape(Modifier.weight(1f).padding(start = 8.dp))
-            }
+            QuietLedgerText(Money.formatYuan(total.total), token = TypeTokens.overviewValue, color = text)
         }
         Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 13.dp)) {
             ShopMetrics(listOf("消费商家" to "$shops 家", "消费次数" to "${total.count} 次",
@@ -292,8 +288,8 @@ private fun ShopDetail(
                                         color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Box(Modifier.padding(vertical = 5.dp).width(22.dp)
                                         .height((amount.toFloat() / peak * 70f).coerceAtLeast(3f).dp)
-                                        .clip(RoundedCornerShape(5.dp)).background(if (active) c.green else c.green.copy(.27f)))
-                                    QuietLedgerText("${ym.monthValue}月", token = TypeTokens.labelSmall, color = if (active) c.green else c.labelSecondary)
+                                        .clip(RoundedCornerShape(5.dp)).background(if (active) c.blue else c.blue.copy(.27f)))
+                                    QuietLedgerText("${ym.monthValue}月", token = TypeTokens.labelSmall, color = if (active) c.blue else c.labelSecondary)
                                 }
                             }
                         }
@@ -458,15 +454,15 @@ private fun MergePage(
                     val active = row.name.key in picked
                     val shape = RoundedCornerShape(15.dp)
                     Row(Modifier.fillMaxWidth().clip(shape)
-                        .background(if (active) c.green.copy(.09f) else c.bgSecondary)
-                        .border(1.dp, if (active) c.green else c.separatorSoft, shape)
+                        .background(if (active) c.blue.copy(.09f) else c.bgSecondary)
+                        .border(1.dp, if (active) c.blue else c.separatorSoft, shape)
                         .semantics { selected = active }.clickable(role = Role.Checkbox) { toggle(row) }
                         .padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(Modifier.size(21.dp).clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, if (active) c.green else c.labelSecondary, RoundedCornerShape(6.dp)),
+                            .border(1.dp, if (active) c.blue else c.labelSecondary, RoundedCornerShape(6.dp)),
                             contentAlignment = Alignment.Center) {
-                            if (active) LedgerGlyph(GlyphKind.CHECK, c.green, Modifier.size(16.dp))
+                            if (active) LedgerGlyph(GlyphKind.CHECK, c.blue, Modifier.size(16.dp))
                         }
                         Column(Modifier.weight(1f)) {
                             Name(row.name.title)

@@ -36,8 +36,8 @@ android {
         applicationId = "com.quietledger.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.2.1"
+        versionCode = 21
+        versionName = "1.2.1-personal.1"
     }
 
     signingConfigs {
@@ -63,6 +63,7 @@ android {
             isMinifyEnabled = false
         }
         release {
+            applicationIdSuffix = ".personal"
             isMinifyEnabled = false
             isShrinkResources = false
             if (keystorePropertiesFile.isFile) signingConfig = signingConfigs.getByName("release")

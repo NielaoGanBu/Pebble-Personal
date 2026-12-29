@@ -4,49 +4,40 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background; import androidx.compose.foundation.border; import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*; import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.material.icons.Icons; import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List; import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person; import androidx.compose.material3.AlertDialog; import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold; import androidx.compose.material3.Text; import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*; import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment; import androidx.compose.ui.Modifier; import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind; import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color; import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext; import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role; import androidx.compose.ui.text.TextStyle; import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp; import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.quietledger.app.core.model.Money
-import com.quietledger.app.core.ui.theme.ColorTokens
-import com.quietledger.app.core.ui.theme.Dimens; import com.quietledger.app.core.ui.theme.QuietLedgerText
-import com.quietledger.app.core.ui.theme.QuietLedgerTheme; import com.quietledger.app.core.ui.theme.TABULAR_NUMBERS_FEATURE
-import com.quietledger.app.core.ui.theme.TypeTokens; import com.quietledger.app.core.ui.theme.ThemeMode
+import com.quietledger.app.core.ui.theme.QuietLedgerText
+import com.quietledger.app.core.ui.theme.QuietLedgerTheme
+import com.quietledger.app.core.ui.theme.ThemeMode
+import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.feature.ledger.common.QuietToastController
 import com.quietledger.app.feature.ledger.common.QuietToastHost
-import com.quietledger.app.feature.ledger.common.pressScale
 import com.quietledger.app.feature.inbox.InboxContent; import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.feature.ledger.home.HomeContent; import com.quietledger.app.feature.ledger.home.HomeViewModel
+import com.quietledger.app.feature.ledger.home.LocalManualEntryKey
+import com.quietledger.app.feature.ledger.home.manualEntrySession
 import com.quietledger.app.feature.ledger.ledger.LedgerContent; import com.quietledger.app.feature.ledger.ledger.LedgerDetailHost
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
 import com.quietledger.app.feature.ledger.ledger.LedgerSearchScreen
@@ -59,13 +50,9 @@ import com.quietledger.app.feature.settings.CsvImportSheet
 import com.quietledger.app.feature.settings.MerchantMemoryScreen
 import com.quietledger.app.feature.settings.SettingsContent; import com.quietledger.app.feature.settings.SettingsViewModel
 import com.quietledger.app.feature.settings.readRulesJson; import com.quietledger.app.feature.settings.rememberSettingsActions
-/** 四个主 Tab，顺序与冻结原型 `components.tabBar.items` 一致。 */
-enum class AppTab(val labelRes: Int, val icon: ImageVector) {
-    HOME(R.string.tab_home, Icons.Filled.Home), LEDGER(R.string.tab_ledger, Icons.Filled.List),
-    INBOX(R.string.tab_inbox, Icons.Filled.Notifications), ME(R.string.tab_me, Icons.Filled.Person),
-}
+
 /**
- * 应用外壳：Scaffold + 自绘 Tab 栏（94% 不透明底 + 0.5dp 顶线，绝不做实时模糊）。
+ * 应用外壳。底栏只负责选择主页面，搜索、详情和二级页仍由各自的返回操作关闭。
  *
  * @param themeMode 当前外观档位，由 [MainActivity] 按 `ThemeModeStore` 初始化并透传下来。
  *   主题包裹必须留在 Activity 层（`QuietLedgerTheme` 要在 `Surface` 之外），
@@ -79,7 +66,7 @@ fun AppRoot(
     onConsumedRoute: () -> Unit = {},
 ) {
     var current by rememberSaveable { mutableIntStateOf(AppTab.HOME.ordinal) }
-    var openManualTrigger by remember { mutableIntStateOf(0) }
+    val ledgerManual = manualEntrySession(AppTab.LEDGER.name)
     val colors = QuietLedgerTheme.colors; val context = LocalContext.current
     val container = remember(context) { QuietLedgerApp.containerOf(context) }
     val viewModel: HomeViewModel = viewModel(factory = container.homeViewModelFactory)
@@ -114,39 +101,36 @@ fun AppRoot(
         showMerchantMemory = true
     }
     var captureWarning by remember { mutableStateOf(captureWarningText(context)) }
-    var lastHomeBackAtMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(current) {
-        if (current != AppTab.HOME.ordinal) {
-            lastHomeBackAtMs = 0L
-        }
+    val currentTab = AppTab.entries[current]
+    val showingSubpage = showCapturePermissions || showMerchantMemory
+    var lastHomeBackAtMs by remember(currentTab, showingSubpage) { mutableLongStateOf(0L) }
+    val closeCapture = {
+        showCapturePermissions = false
+        captureWarning = captureWarningText(context)
     }
-    // 系统返回键/手势：二级页 → 非首页主 Tab 回首页 → 首页 2 秒内连按两次退出 App。
-    val noSecondaryOpen = !showCapturePermissions && !showMerchantMemory && !showLedgerSearch
-    BackHandler(enabled = showCapturePermissions) { showCapturePermissions = false }
-    BackHandler(enabled = showMerchantMemory && !showCapturePermissions) {
-        showMerchantMemory = false
-    }
-    BackHandler(enabled = noSecondaryOpen && current != AppTab.HOME.ordinal) {
-        ledgerSubTab = LedgerSubTab.DETAILS
-        current = AppTab.HOME.ordinal
-    }
-    BackHandler(enabled = noSecondaryOpen && current == AppTab.HOME.ordinal) {
+    // 搜索和页面内的选择模式由各自的 BackHandler 优先处理。
+    BackHandler(enabled = !showLedgerSearch) {
         val nowMs = android.os.SystemClock.elapsedRealtime()
         when (
             val action = resolveRootBackAction(
                 showCapturePermissions = showCapturePermissions,
                 showMerchantMemory = showMerchantMemory,
-                currentTab = AppTab.entries[current],
+                currentTab = currentTab,
                 lastHomeBackAtMs = lastHomeBackAtMs,
                 nowMs = nowMs,
             )
         ) {
+            MainBackAction.CloseCapturePermissions -> closeCapture()
+            MainBackAction.CloseMerchantMemory -> showMerchantMemory = false
+            MainBackAction.BackToHome -> {
+                ledgerSubTab = LedgerSubTab.DETAILS
+                current = AppTab.HOME.ordinal
+            }
             MainBackAction.ExitApp -> (context as? android.app.Activity)?.finish()
             is MainBackAction.PromptExitAgain -> {
                 lastHomeBackAtMs = action.recordedAtMs
-                QuietToastController.show("再按一次退出静账")
+                QuietToastController.show("再按一次退出${context.getString(R.string.app_name)}")
             }
-            else -> Unit
         }
     }
     // 冷启动 20 秒宽限期结束后重测一次：避免刚进首页系统还在绑定时误弹，超时仍未连上则自动浮出提示。
@@ -161,44 +145,28 @@ fun AppRoot(
     var ledgerHint by remember { mutableStateOf<String?>(null) }
     // 桌面小组件和晚间提醒直达目标 Tab。
     LaunchedEffect(pendingRoute) {
-        when (pendingRoute) {
-            MainActivity.ROUTE_INBOX -> {
-                showCapturePermissions = false
-                showMerchantMemory = false
-                showLedgerSearch = false
-                current = AppTab.INBOX.ordinal
-                onConsumedRoute()
-            }
-            MainActivity.ROUTE_LEDGER -> {
-                showCapturePermissions = false
-                showMerchantMemory = false
-                showLedgerSearch = false
-                ledgerSubTab = LedgerSubTab.DETAILS
-                current = AppTab.LEDGER.ordinal
-                onConsumedRoute()
-            }
-            MainActivity.ROUTE_MANUAL -> {
-                showCapturePermissions = false
-                showMerchantMemory = false
-                showLedgerSearch = false
-                ledgerSubTab = LedgerSubTab.DETAILS
-                current = AppTab.LEDGER.ordinal
-                openManualTrigger++
-                onConsumedRoute()
-            }
-            MainActivity.ROUTE_HOME -> {
-                showCapturePermissions = false
-                showMerchantMemory = false
-                showLedgerSearch = false
-                current = AppTab.HOME.ordinal
-                onConsumedRoute()
-            }
-            else -> if (pendingRoute != null) onConsumedRoute()
+        val route = pendingRoute ?: return@LaunchedEffect
+        val target = when (route) {
+            MainActivity.ROUTE_INBOX -> AppTab.INBOX
+            MainActivity.ROUTE_LEDGER, MainActivity.ROUTE_MANUAL -> AppTab.LEDGER
+            MainActivity.ROUTE_HOME -> AppTab.HOME
+            else -> null
         }
+        if (target != null) {
+            showCapturePermissions = false
+            showMerchantMemory = false
+            showLedgerSearch = false
+            if (target == AppTab.LEDGER) ledgerSubTab = LedgerSubTab.DETAILS
+            current = target.ordinal
+            // 与路由消费同步，避免切页后、账单页首次组合前重建丢失请求。
+            if (route == MainActivity.ROUTE_MANUAL) ledgerManual.visible.value = true
+        }
+        onConsumedRoute()
     }
     // 回到前台时刷新账本与权限体检：保证通知/无障碍入账与设置改动立即反映在当前页。
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, current) {
+    // 切页已有独立的刷新逻辑，避免重新注册观察器时重复触发 ON_RESUME。
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 captureWarning = captureWarningText(context)
@@ -215,21 +183,17 @@ fun AppRoot(
     Box(Modifier.fillMaxSize()) {
         Scaffold(Modifier.fillMaxSize(), containerColor = colors.bgGrouped,
             bottomBar = {
-                QuietLedgerTabBar(AppTab.entries[current], inboxState.pendingCount) { tab ->
-                    showCapturePermissions = false
-                    showMerchantMemory = false
-                    showLedgerSearch = false
-                    ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
-                    current = tab.ordinal
+                if (!showingSubpage && !showLedgerSearch) {
+                    QuietLedgerTabBar(currentTab, inboxState.pendingCount) { tab ->
+                        ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
+                        current = tab.ordinal
+                    }
                 }
             },
         ) { inner ->
-            Box(Modifier.fillMaxSize().padding(inner)) {
+            TabPage(inner, if (showingSubpage) null else currentTab) {
                 if (showCapturePermissions) {
-                    CapturePermissionsContent(onBack = {
-                        showCapturePermissions = false
-                        captureWarning = captureWarningText(context)
-                    })
+                    CapturePermissionsContent(onBack = closeCapture)
                 } else if (showMerchantMemory) {
                     MerchantMemoryScreen(
                         memories = merchantMemories,
@@ -241,7 +205,7 @@ fun AppRoot(
                         onBack = { showMerchantMemory = false },
                         accounts = accounts,
                     )
-                } else when (AppTab.entries[current]) {
+                } else when (currentTab) {
                     AppTab.HOME -> HomeContent(state, { current = AppTab.INBOX.ordinal },
                         { ledgerSubTab = LedgerSubTab.DETAILS; current = AppTab.LEDGER.ordinal },
                         { current = AppTab.ME.ordinal },
@@ -322,8 +286,6 @@ fun AppRoot(
                             manualAccounts = state.accounts,
                             manualCategories = state.categoryOptions,
                             onRecordManual = viewModel::recordManual,
-                            openManualTrigger = openManualTrigger,
-                            onConsumedManualTrigger = { openManualTrigger = 0 },
                             onOpenSearch = { showLedgerSearch = true },
                         )
                         // 删除/编辑流水：ViewModel 内部做事务，结果通过即时胶囊 HUD 回报。
@@ -471,7 +433,7 @@ fun AppRoot(
         }.orEmpty()
         AlertDialog(
             onDismissRequest = viewModel::dismissWeChatBalanceMismatch,
-            containerColor = if (QuietLedgerTheme.isDark) colors.bgSecondary else Color(0xFFF6F4EE),
+            containerColor = colors.bgSecondary,
             title = {
                 QuietLedgerText("微信钱包余额不一致", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
             },
@@ -491,7 +453,7 @@ fun AppRoot(
                     QuietLedgerText(
                         "校准为 $observedText",
                         token = TypeTokens.button,
-                        color = if (QuietLedgerTheme.isDark) colors.green else Color(0xFF194336),
+                        color = colors.blue,
                     )
                 }
             },
@@ -503,101 +465,18 @@ fun AppRoot(
         )
     }
 }
-/** 悬浮胶囊 Tab 栏：距底与左右各 12dp、圆角 24dp、1dp 细描边、选中态墨松绿弹簧滑块。 */
+
+/** 每个主页面保存自己的滚动位置和 rememberSaveable 状态，二级页不覆盖来源页。 */
 @Composable
-private fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (AppTab) -> Unit) {
-    val colors = QuietLedgerTheme.colors
-    val borderColor = if (QuietLedgerTheme.isDark) {
-        Color.White.copy(alpha = ColorTokens.CARD_BORDER_ALPHA_DARK)
-    } else {
-        Color(ColorTokens.CARD_BORDER_LIGHT)
-    }
-    Box(
-        Modifier.fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-    ) {
-        BoxWithConstraints(
-            Modifier.fillMaxWidth()
-                .height(64.dp)
-                .clip(Dimens.tabCapsuleShape)
-                .background(colors.bgSecondary.copy(alpha = TAB_BAR_BG_ALPHA))
-                .border(Dimens.cardBorderWidth, borderColor, Dimens.tabCapsuleShape)
-                .padding(4.dp),
-        ) {
-            val tabWidth = maxWidth / AppTab.entries.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * current.ordinal,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                label = "tab_capsule_indicator",
-            )
-            Box(
-                Modifier.offset(x = indicatorOffset)
-                    .width(tabWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.green.copy(alpha = 0.11f)),
-            )
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                AppTab.entries.forEach { tab ->
-                    TabItem(tab, tab == current, if (tab == AppTab.INBOX) pendingCount else 0) { onSelect(tab) }
-                }
-            }
+internal fun TabPage(padding: PaddingValues, tab: AppTab?, content: @Composable () -> Unit) {
+    val states = rememberSaveableStateHolder()
+    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+        if (tab == null) content() else states.SaveableStateProvider(tab.name) {
+            CompositionLocalProvider(LocalManualEntryKey provides tab.name, content = content)
         }
     }
 }
-@Composable
-private fun RowScope.TabItem(tab: AppTab, selected: Boolean, badgeCount: Int, onClick: () -> Unit) {
-    val colors = QuietLedgerTheme.colors
-    val tint = if (selected) colors.green else colors.labelTertiary
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp))
-            .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-    ) {
-        Box {
-            Icon(tab.icon, stringResource(tab.labelRes), tint = tint, modifier = Modifier.size(22.dp))
-            if (badgeCount > 0) InboxBadge(badgeCount)
-        }
-        QuietLedgerText(stringResource(tab.labelRes), token = TypeTokens.caption2, color = tint, tabular = false)
-    }
-}
-/**
- * 收件箱角标：紧凑微信 / iOS 风格微胶囊（高 15dp、最小宽 15dp、左右 4dp 内边距、9.5sp 粗体、`> 99` 显示 `99+`，
- * `#D64B45` 底色 + `1.5dp` 白色描边），紧凑贴合在铃铛图标右上角，count == 0 时隐藏。
- */
-@Composable
-private fun InboxBadge(count: Int) {
-    if (count <= 0) return
-    val text = if (count > 99) "99+" else count.toString()
-    val badgeShape = CircleShape
-    Box(
-        Modifier
-            .offset(x = 11.dp, y = (-4).dp)
-            .height(15.dp)
-            .widthIn(min = 15.dp)
-            .clip(badgeShape)
-            .background(Color(0xFFD64B45))
-            .border(1.5.dp, Color.White, badgeShape)
-            .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            text = text,
-            style = TextStyle(
-                color = Color.White,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 11.sp,
-                fontFeatureSettings = TABULAR_NUMBERS_FEATURE,
-            ),
-            maxLines = 1,
-        )
-    }
-}
+
 private fun captureWarningText(context: android.content.Context): String? =
     CapturePermissions.warningText(context)
 
@@ -629,8 +508,3 @@ internal fun resolveRootBackAction(
     lastHomeBackAtMs > 0L && (nowMs - lastHomeBackAtMs) in 0L..BACK_EXIT_WINDOW_MS -> MainBackAction.ExitApp
     else -> MainBackAction.PromptExitAgain(nowMs)
 }
-/** `components.tabBar.background`：94% 不透明底替代实时模糊。 */
-private const val TAB_BAR_BG_ALPHA = 0.94f
-/** 供测试断言：Tab 栏高度与热区下限取自令牌。 */
-val TAB_BAR_MIN_HEIGHT = Dimens.tabBarHeight
-val TAB_TOUCH_TARGET = Dimens.touchTargetMin

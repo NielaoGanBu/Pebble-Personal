@@ -6,7 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background; import androidx.compose.foundation.border; import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*; import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape; import androidx.compose.foundation.text.BasicText; import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable; import androidx.compose.foundation.shape.RoundedCornerShape; import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog; import androidx.compose.material3.ExperimentalMaterial3Api; import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch; import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text; import androidx.compose.material3.TextButton
@@ -16,9 +16,8 @@ import androidx.compose.runtime.*; import androidx.compose.ui.Alignment; import 
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip; import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription; import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow; import androidx.compose.ui.unit.dp; import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription; import androidx.compose.ui.semantics.heading; import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp;
 import androidx.lifecycle.ViewModel; import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.quietledger.app.core.backup.BackupRepository; import com.quietledger.app.core.backup.RestoreResult
@@ -38,20 +37,23 @@ object SettingsSpec {
     /** listGroup.title：16sp / 400；subtitle：11sp / 500 / labelTertiary。 */
     val TITLE = TypeTokens.buttonLarge.copy(sizeSp = 16, weight = 400, letterSpacingSp = -0.2f)
     val SUBTITLE = TypeTokens.caption2.copy(weight = 500, letterSpacingSp = 0f)
-    val GROUP_TITLE = TypeTokens.labelSmall.copy(weight = 650, letterSpacingSp = 0.6f)
-    val CHIP_RADIUS = 5.dp
+    /** 「我的」分组列表：行内说明、分组标题与组尾说明统一 13sp。 */
+    val DETAIL = TypeTokens.footnote.copy(lineHeightSp = 18)
+    val GROUP_TITLE = TypeTokens.footnote.copy(weight = 600)
+    val GROUP_GAP = 24.dp; val GROUP_INSET = 13.dp
+    /** 分隔线与标题左缘对齐：行内边距 + 图标 + 间距。 */
+    val DIVIDER_INSET = ROW_PADDING_X + ICON + ROW_GAP
 }
 /** 设置页可触发动作；UI 只把用户意图翻译为 SAF 请求。 */
 enum class SettingsAction { BACKUP, RESTORE, AUTO_BACKUP, EXPORT_CSV, IMPORT_CSV, ABOUT, OPEN_CAPTURE, OPEN_MERCHANT_MEMORY, RELEASE_NOTES }
-/** 一行设置项：图标 + 标题/11sp 副标题 + 尾部（chip 或 chevron）。 */
+/** 一行设置项：图标 + 标题 + 可选说明 + 可选当前值 + chevron。 */
 data class SettingsRow(
-    val title: String, val subtitle: String, val glyph: GlyphKind, val tint: LedgerTint,
-    val action: SettingsAction, val chip: String? = null,
+    val title: String, val glyph: GlyphKind, val tint: LedgerTint, val action: SettingsAction,
+    val subtitle: String? = null, val value: String? = null, val alert: Boolean = false,
 )
 /** 设置页一次性反馈：原型 `.toast` 只承载不需决策的信息。 */
 data class SettingsUiState(
-    val name: String = "Pebble", val subtitle: String = "本地账本 · 无联网权限",
-    val badge: String = "隐私优先", val toast: String? = null,
+    val toast: String? = null,
     val autoBackup: com.quietledger.app.core.work.AutoBackupConfig = com.quietledger.app.core.work.AutoBackupConfig(),
     val autoBackupRunning: Boolean = false,
 )
@@ -325,7 +327,8 @@ class SettingsViewModel(
             }
         }
     }
-}/** 「我的」页：账户卡 + 分组卡（备份 / 恢复 / 导出 CSV / 演示回放 / 关于），全程零存储权限。 */
+}
+/** 「我的」页：记账 / 备份与导出 / 恢复 / 关于 四组列表，全程零存储权限。 */
 @Composable
 fun SettingsContent(
     state: SettingsUiState, onAction: (SettingsAction) -> Unit, onDismissToast: () -> Unit,
@@ -357,91 +360,61 @@ fun SettingsContent(
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Dimens.screenPaddingX,
             Dimens.pageHeadTop, Dimens.screenPaddingX, Dimens.screenPaddingBottom)) {
-            QuietPageHead(eyebrow = "本地优先", title = "我的")
-            ProfileCard(state)
-            // 「采集」分组：采集入口的授权状态此前在 App 里完全看不到，
-            // 而每次覆盖安装都会清空无障碍授权，用户装完新版打开 App 其实采集是断的却不自知。
-            val captureRows = buildList {
-                if (onOpenCapturePermissions != null) {
-                    add(
-                        SettingsRow(
-                            "采集与权限",
-                            "查看权限与服务状态",
-                            GlyphKind.RADAR,
-                            LedgerTint.BLUE,
-                            SettingsAction.OPEN_CAPTURE,
-                        ),
-                    )
-                }
-            }
-            if (captureRows.isNotEmpty()) {
-                SettingsGroup("采集", captureRows) { action ->
-                    when (action) {
-                        SettingsAction.OPEN_CAPTURE -> onOpenCapturePermissions?.invoke()
-                        else -> Unit
-                    }
-                }
-            }
+            QuietPageHead(eyebrow = "", title = "我的")
             IngestFailureHistory()
-            EveningReminderToggleGroup()
-            if (onOpenMerchantMemory != null) {
-                SettingsGroup(
-                    "智能分类",
-                    listOf(
-                        SettingsRow(
-                            "商户记忆",
-                            "别名映射、修改分类或清除误记记忆",
-                            GlyphKind.TAG,
-                            LedgerTint.PURPLE,
-                            SettingsAction.OPEN_MERCHANT_MEMORY,
-                            chip = "已学习 $merchantMemoryCount 条",
-                        ),
-                    ),
-                ) { action ->
-                    if (action == SettingsAction.OPEN_MERCHANT_MEMORY) onOpenMerchantMemory()
+            SettingsGroup("记账") {
+                if (onOpenCapturePermissions != null) {
+                    SettingsRowView(SettingsRow("采集与权限", GlyphKind.RADAR, LedgerTint.BLUE,
+                        SettingsAction.OPEN_CAPTURE), onOpenCapturePermissions)
+                    SettingsDivider()
                 }
+                if (onOpenMerchantMemory != null) {
+                    SettingsRowView(SettingsRow("商户记忆", GlyphKind.TAG, LedgerTint.PURPLE,
+                        SettingsAction.OPEN_MERCHANT_MEMORY, value = "$merchantMemoryCount 条"), onOpenMerchantMemory)
+                    SettingsDivider()
+                }
+                EveningReminderRows()
             }
-            SettingsGroup("账本与备份", buildList {
-                add(SettingsRow("备份账本", "不含存款基金 · 存款请在账单页单独导出", GlyphKind.BACKUP_RESTORE, LedgerTint.BLUE, SettingsAction.BACKUP))
-                add(SettingsRow("恢复账本", "事务内清空再写入，失败整体回滚", GlyphKind.BACKUP_RESTORE, LedgerTint.GREEN, SettingsAction.RESTORE))
+            SettingsGroup("备份与导出", footer = "备份不含存款基金，存款请在账单页单独导出。") {
                 if (onOpenAutoBackup != null) {
-                    val (autoSub, autoChip) = autoBackupRowSummary(state.autoBackup)
-                    val autoTint = if (autoChip == "异常") LedgerTint.RED else LedgerTint.TEAL
-                    add(SettingsRow("自动备份", autoSub, GlyphKind.BACKUP_RESTORE, autoTint, SettingsAction.AUTO_BACKUP, chip = autoChip))
+                    val (summary, status) = autoBackupRowSummary(state.autoBackup)
+                    val failed = status == "异常"
+                    SettingsRowView(SettingsRow("自动备份", GlyphKind.BACKUP_RESTORE,
+                        if (failed) LedgerTint.RED else LedgerTint.TEAL, SettingsAction.AUTO_BACKUP,
+                        subtitle = summary.takeIf { state.autoBackup.enabled || state.autoBackup.lastBackupAt > 0L }, value = status, alert = failed),
+                        onOpenAutoBackup)
+                    SettingsDivider()
                 }
-                add(SettingsRow("导出 CSV", "表头固定 · RFC 4180 转义", GlyphKind.CSV_TABLE, LedgerTint.TEAL, SettingsAction.EXPORT_CSV))
+                SettingsRowView(SettingsRow("备份账本", GlyphKind.BACKUP_RESTORE, LedgerTint.BLUE, SettingsAction.BACKUP)) {
+                    handleAction(SettingsAction.BACKUP)
+                }
+                SettingsDivider()
+                SettingsRowView(SettingsRow("导出 CSV", GlyphKind.CSV_TABLE, LedgerTint.TEAL, SettingsAction.EXPORT_CSV,
+                    subtitle = "可用表格软件打开")) { handleAction(SettingsAction.EXPORT_CSV) }
                 if (onOpenCsvImport != null) {
-                    add(SettingsRow("增量导入账单（CSV）", "支持 AI 整理标准 CSV · 不清空现有账本", GlyphKind.CSV_TABLE, LedgerTint.GREEN, SettingsAction.IMPORT_CSV))
-                }
-            }) { action ->
-                when (action) {
-                    SettingsAction.AUTO_BACKUP -> onOpenAutoBackup?.invoke()
-                    SettingsAction.IMPORT_CSV -> onOpenCsvImport?.invoke()
-                    else -> handleAction(action)
+                    SettingsDivider()
+                    SettingsRowView(SettingsRow("导入 CSV", GlyphKind.CSV_TABLE, LedgerTint.BLUE, SettingsAction.IMPORT_CSV,
+                        subtitle = "追加账单，保留现有记录"), onOpenCsvImport)
                 }
             }
-            SettingsGroup("关于", listOf(
-                SettingsRow("更新说明", "查看历次新增功能、优化和修复", GlyphKind.GIFT, LedgerTint.GREEN, SettingsAction.RELEASE_NOTES),
-                SettingsRow("隐私说明", "本地记账 · 无联网权限", GlyphKind.PRIVACY, LedgerTint.GRAY, SettingsAction.ABOUT, "本地"),
-            ), handleAction)
-            QuietLedgerText("所有数据保存在本机 Room 数据库\nJSON / CSV 备份仅写入你选择的目录",
-                token = TypeTokens.labelSmall, color = colors.labelTertiary, tabular = false,
-                modifier = Modifier.fillMaxWidth().padding(top = Dimens.sectionGapTop))
-            versionBadge?.let { badge ->
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.fill)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    QuietLedgerText(
-                        badge.formattedLabel(),
-                        token = TypeTokens.caption2.copy(weight = 550),
-                        color = colors.labelSecondary,
-                        modifier = Modifier.tabularNumbers(),
-                    )
+            // 恢复会替换整个账本，单独成组并用红色图标，避免与备份误触。
+            SettingsGroup(footer = "恢复会替换当前账本，失败时保留原数据。") {
+                SettingsRowView(SettingsRow("恢复账本", GlyphKind.BACKUP_RESTORE, LedgerTint.RED, SettingsAction.RESTORE)) {
+                    handleAction(SettingsAction.RESTORE)
                 }
+            }
+            SettingsGroup("关于") {
+                SettingsRowView(SettingsRow("更新说明", GlyphKind.GIFT, LedgerTint.BLUE, SettingsAction.RELEASE_NOTES)) {
+                    handleAction(SettingsAction.RELEASE_NOTES)
+                }
+                SettingsDivider()
+                SettingsRowView(SettingsRow("隐私说明", GlyphKind.PRIVACY, LedgerTint.GRAY, SettingsAction.ABOUT)) {
+                    handleAction(SettingsAction.ABOUT)
+                }
+            }
+            versionBadge?.let { badge ->
+                QuietLedgerText(badge.formattedLabel(), token = SettingsSpec.DETAIL, color = colors.labelSecondary,
+                    modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
         // toast 与滚动 Column 平级（都是 Box 子项），不得挪进 Column。
@@ -530,29 +503,9 @@ internal fun readAppVersionBadge(context: Context): AppVersionBadge? = runCatchi
     AppVersionBadge(versionName = name, versionCode = code, isUpgrade = info.lastUpdateTime > info.firstInstallTime)
 }.getOrNull()
 
-/** 原型 `.profile`：52dp 蓝色圆角标记 + 名称 / 副标题 + 绿色 chip。 */
+/** 每晚核对提醒：开关与时间各占一行，时间不再和说明、开关挤在同一行。 */
 @Composable
-private fun ProfileCard(state: SettingsUiState) {
-    QuietLedgerCard(Modifier.fillMaxWidth().padding(bottom = Dimens.cardGap)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Box(Modifier.size(52.dp).clip(RoundedCornerShape(15.dp))
-                .background(QuietLedgerTheme.colors.green), contentAlignment = Alignment.Center) {
-                LedgerGlyph(GlyphKind.PRIVACY, QuietLedgerTheme.colors.white, Modifier.size(28.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                QuietLedgerText(state.name, token = TypeTokens.netWorth.copy(weight = 700), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                QuietLedgerText(state.subtitle, token = SettingsSpec.SUBTITLE,
-                    color = QuietLedgerTheme.colors.labelSecondary, tabular = false, maxLines = 1,
-                    modifier = Modifier.padding(top = 2.dp))
-            }
-            SettingsChip(state.badge, LedgerTint.GREEN)
-        }
-    }
-}
-@Composable
-private fun EveningReminderToggleGroup() {
+private fun EveningReminderRows() {
     val context = LocalContext.current
     val colors = QuietLedgerTheme.colors
     var enabled by remember { mutableStateOf(com.quietledger.app.core.work.EveningReviewReminderStore.isEnabled(context)) }
@@ -562,75 +515,30 @@ private fun EveningReminderToggleGroup() {
     var showTimePicker by remember { mutableStateOf(false) }
     val timeLabel = "%02d:%02d".format(reminderTime.hour, reminderTime.minute)
 
-    QuietLedgerText(
-        "提醒",
-        token = SettingsSpec.GROUP_TITLE,
-        color = colors.labelSecondary,
-        tabular = false,
-        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
-    )
-    QuietLedgerCard(Modifier.fillMaxWidth().padding(bottom = Dimens.cardGap)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = SettingsSpec.ROW_HEIGHT)
-                .clickable(role = Role.Button) { showTimePicker = true }
-                .padding(horizontal = SettingsSpec.ROW_PADDING_X, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SettingsSpec.ROW_GAP),
-        ) {
-            Box(
-                Modifier.size(SettingsSpec.ICON).clip(RoundedCornerShape(SettingsSpec.ICON_RADIUS))
-                    .background(tintOf(LedgerTint.GREEN)),
-                contentAlignment = Alignment.Center,
-            ) {
-                LedgerGlyph(GlyphKind.CHECK, LedgerVisuals.foreground(LedgerTint.GREEN), Modifier.size(SettingsSpec.GLYPH))
-            }
-            Column(Modifier.weight(1f)) {
-                QuietLedgerText("每晚核对提醒", token = SettingsSpec.TITLE, color = colors.label, tabular = false)
-                QuietLedgerText(
-                    "仅在有待核对账单时发送本地通知",
-                    token = SettingsSpec.SUBTITLE,
-                    color = colors.labelTertiary,
-                    tabular = false,
-                )
-            }
-            val isDark = QuietLedgerTheme.isDark
-            val timePillFg = if (isDark) colors.green else Color(0xFF1E7E5E)
-            val timePillBg = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFF5FAF7)
-            val timePillBorder = timePillFg.copy(alpha = 0.45f)
-            Row(
-                Modifier.heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(timePillBg)
-                    .border(1.5.dp, timePillBorder, RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Button) { showTimePicker = true }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                BasicText(
-                    text = timeLabel,
-                    style = TypeTokens.buttonLarge.style.tabularNumbers().copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = timePillFg,
-                    ),
-                    maxLines = 1,
-                )
-                LedgerGlyph(GlyphKind.EDIT, timePillFg, Modifier.size(13.dp))
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = { next ->
-                    enabled = next
-                    com.quietledger.app.core.work.EveningReviewReminderStore.setEnabled(context, next)
-                    com.quietledger.app.core.work.EveningReviewReminderWorker.syncSchedule(context)
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colors.white,
-                    checkedTrackColor = colors.green,
-                ),
-            )
-        }
+    SettingsLine(
+        title = "每晚核对提醒", subtitle = "仅在有待核对账单时通知", glyph = GlyphKind.CHECK, tint = LedgerTint.BLUE,
+        modifier = Modifier.toggleable(value = enabled, role = Role.Switch) { next ->
+            enabled = next
+            com.quietledger.app.core.work.EveningReviewReminderStore.setEnabled(context, next)
+            com.quietledger.app.core.work.EveningReviewReminderWorker.syncSchedule(context)
+        },
+    ) {
+        Switch(
+            checked = enabled,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.white,
+                checkedTrackColor = QuietLedgerTheme.accentFill,
+            ),
+        )
+    }
+    SettingsDivider()
+    SettingsLine(
+        title = "提醒时间", subtitle = null, glyph = null, tint = LedgerTint.BLUE,
+        modifier = Modifier.clickable(role = Role.Button) { showTimePicker = true },
+    ) {
+        QuietLedgerText(timeLabel, token = SettingsSpec.TITLE, color = colors.blue, maxLines = 1)
+        LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(SettingsSpec.CHEVRON))
     }
     if (showTimePicker) {
         EveningReminderTimePickerDialog(
@@ -697,10 +605,10 @@ private fun EveningReminderTimePickerDialog(
                         Box(
                             Modifier.weight(1f).heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) colors.green.copy(alpha = 0.14f) else colors.fill)
+                                .background(if (active) colors.blue.copy(alpha = 0.14f) else colors.fill)
                                 .border(
                                     1.dp,
-                                    if (active) colors.green else colors.separatorSoft,
+                                    if (active) colors.blue else colors.separatorSoft,
                                     RoundedCornerShape(8.dp),
                                 )
                                 .clickable(role = Role.Button) {
@@ -712,7 +620,7 @@ private fun EveningReminderTimePickerDialog(
                             QuietLedgerText(
                                 "%02d:%02d".format(h, m),
                                 token = TypeTokens.caption2.copy(weight = 600),
-                                color = if (active) colors.green else colors.labelSecondary,
+                                color = if (active) colors.blue else colors.labelSecondary,
                             )
                         }
                     }
@@ -759,52 +667,66 @@ private fun TimeNumberStepper(
         }
     }
 }
-/** 分组卡：标题 12sp/650 + 12dp 圆角卡 + 行间 0.5dp 分隔线（首行不画线）。 */
+/** 分组列表：组标题 + 白色圆角卡 + 组尾说明；标题与说明按需出现。 */
 @Composable
-private fun SettingsGroup(title: String, rows: List<SettingsRow>, onAction: (SettingsAction) -> Unit) {
-    QuietLedgerText(title, token = SettingsSpec.GROUP_TITLE, color = QuietLedgerTheme.colors.labelSecondary,
-        tabular = false, modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
-    QuietLedgerCard(Modifier.fillMaxWidth().padding(bottom = Dimens.cardGap)) {
-        Column(Modifier.fillMaxWidth()) {
-            rows.forEachIndexed { index, row -> SettingsRowView(row, index > 0) { onAction(row.action) } }
+private fun SettingsGroup(title: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val colors = QuietLedgerTheme.colors
+    Column(Modifier.fillMaxWidth().padding(bottom = SettingsSpec.GROUP_GAP)) {
+        title?.let {
+            QuietLedgerText(it, token = SettingsSpec.GROUP_TITLE, color = colors.labelSecondary, tabular = false,
+                modifier = Modifier.padding(start = SettingsSpec.GROUP_INSET, end = SettingsSpec.GROUP_INSET, bottom = 6.dp)
+                    .semantics { heading() })
+        }
+        QuietLedgerCard(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth(), content = content) }
+        footer?.let {
+            QuietLedgerText(it, token = SettingsSpec.DETAIL, color = colors.labelSecondary, tabular = false,
+                modifier = Modifier.padding(start = SettingsSpec.GROUP_INSET, end = SettingsSpec.GROUP_INSET, top = 6.dp))
         }
     }
 }
 @Composable
-private fun SettingsRowView(row: SettingsRow, showSeparator: Boolean, onClick: () -> Unit) {
+private fun SettingsDivider() {
+    Box(Modifier.fillMaxWidth().padding(start = SettingsSpec.DIVIDER_INSET).height(Dimens.tabBarTopLine)
+        .background(QuietLedgerTheme.colors.separator))
+}
+@Composable
+private fun SettingsRowView(row: SettingsRow, onClick: () -> Unit) {
     val colors = QuietLedgerTheme.colors
-    Column(Modifier.fillMaxWidth()) {
-        if (showSeparator) Box(Modifier.fillMaxWidth().height(Dimens.tabBarTopLine).background(colors.separatorSoft))
-        Row(Modifier.fillMaxWidth().heightIn(min = SettingsSpec.ROW_HEIGHT)
-            .semantics { contentDescription = row.title }
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = SettingsSpec.ROW_PADDING_X, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SettingsSpec.ROW_GAP)) {
-            Box(Modifier.size(SettingsSpec.ICON).clip(RoundedCornerShape(SettingsSpec.ICON_RADIUS))
-                .background(tintOf(row.tint)), contentAlignment = Alignment.Center) {
-                LedgerGlyph(row.glyph, LedgerVisuals.foreground(row.tint), Modifier.size(SettingsSpec.GLYPH))
-            }
-            Column(Modifier.weight(1f)) {
-                QuietLedgerText(row.title, token = SettingsSpec.TITLE, color = colors.label, tabular = false,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                QuietLedgerText(row.subtitle, token = SettingsSpec.SUBTITLE, color = colors.labelTertiary,
-                    tabular = false, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    val spoken = listOfNotNull(row.title, row.value, row.subtitle).joinToString("，")
+    SettingsLine(row.title, row.subtitle, row.glyph, row.tint,
+        Modifier.semantics { contentDescription = spoken }.clickable(role = Role.Button, onClick = onClick)) {
+        row.value?.let {
+            QuietLedgerText(it, token = SettingsSpec.TITLE, color = if (row.alert) colors.red else colors.labelSecondary,
+                maxLines = 1)
+        }
+        LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(SettingsSpec.CHEVRON))
+    }
+}
+/** 列表行骨架：[glyph] 为 null 时留出图标位，使子项标题与上一行对齐；文字放大时换行增高，不截断。 */
+@Composable
+private fun SettingsLine(
+    title: String, subtitle: String?, glyph: GlyphKind?, tint: LedgerTint, modifier: Modifier,
+    trailing: @Composable RowScope.() -> Unit,
+) {
+    val colors = QuietLedgerTheme.colors
+    Row(modifier.fillMaxWidth().heightIn(min = SettingsSpec.ROW_HEIGHT)
+        .padding(horizontal = SettingsSpec.ROW_PADDING_X, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SettingsSpec.ROW_GAP)) {
+        if (glyph == null) Spacer(Modifier.width(SettingsSpec.ICON))
+        else Box(Modifier.size(SettingsSpec.ICON).clip(RoundedCornerShape(SettingsSpec.ICON_RADIUS))
+            .background(tintOf(tint)), contentAlignment = Alignment.Center) {
+            LedgerGlyph(glyph, LedgerVisuals.foreground(tint), Modifier.size(SettingsSpec.GLYPH))
+        }
+        Column(Modifier.weight(1f)) {
+            QuietLedgerText(title, token = SettingsSpec.TITLE, color = colors.label, tabular = false)
+            subtitle?.let {
+                QuietLedgerText(it, token = SettingsSpec.DETAIL, color = colors.labelSecondary,
                     modifier = Modifier.padding(top = 1.dp))
             }
-            // 令牌 `listGroup.trailing`：chevron 15dp / 状态 chip。
-            if (row.chip != null) SettingsChip(row.chip, row.tint)
-            else LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(SettingsSpec.CHEVRON))
         }
-    }
-}
-/** 令牌 `components.chip`：高 18、左右 6、圆角 5、11sp/650；语义由文字承载而非颜色。 */
-@Composable
-private fun SettingsChip(text: String, tint: LedgerTint) {
-    Box(Modifier.height(18.dp).clip(RoundedCornerShape(SettingsSpec.CHIP_RADIUS))
-        .background(tintOf(tint)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-        QuietLedgerText(text, token = SettingsSpec.SUBTITLE.copy(weight = 650),
-            color = LedgerVisuals.foreground(tint), tabular = false, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            content = trailing)
     }
 }
 @Composable private fun tintOf(tint: LedgerTint) = LedgerVisuals.foreground(tint).copy(alpha = 0.14f)
@@ -873,7 +795,7 @@ private fun IngestFailureHistory() {
     var show by remember { mutableStateOf(false) }
     if (items.isEmpty()) return
     val colors = QuietLedgerTheme.colors
-    QuietLedgerCard(Modifier.fillMaxWidth().clickable { show = true }) {
+    QuietLedgerCard(Modifier.fillMaxWidth().padding(bottom = SettingsSpec.GROUP_GAP).clickable { show = true }) {
         Column(Modifier.padding(16.dp)) {
             QuietLedgerText("入账失败 · ${items.size} 笔", token = TypeTokens.subheadline, color = colors.red)
             QuietLedgerText("成功的已保留，点击查看失败记录", token = TypeTokens.footnote, color = colors.labelSecondary)
@@ -898,12 +820,12 @@ private fun IngestFailureHistory() {
                             TextButton(onClick = {
                                 IngestFailures.dismiss(item.id)
                                 if (items.size == 1) show = false
-                            }) { QuietLedgerText("已核对，移除提示", color = colors.green) }
+                            }) { QuietLedgerText("已核对，移除提示", color = colors.blue) }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { show = false }) { QuietLedgerText("关闭", color = colors.green) } },
+            confirmButton = { TextButton(onClick = { show = false }) { QuietLedgerText("关闭", color = colors.blue) } },
         )
     }
 }

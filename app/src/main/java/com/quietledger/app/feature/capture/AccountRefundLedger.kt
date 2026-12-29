@@ -60,7 +60,9 @@ object AccountRefundLedger {
         data class Unmatched(val reason: String) : Result
     }
 
-    suspend fun recordInTx(db: AppDatabase, req: Request): Result {
+    suspend fun recordInTx(
+        db: AppDatabase, req: Request, acceptsOrigin: (Transaction) -> Boolean = { true },
+    ): Result {
         if (req.amountCents <= 0L) return Result.Unmatched("退款金额非法")
         db.transactionDao().findByDedupHash(req.dedupHash)?.let { return Result.Duplicate("该笔退款已入库") }
         val dao = db.transactionDao()
@@ -92,6 +94,7 @@ object AccountRefundLedger {
             }
         }
 
+        if (!acceptsOrigin(origin)) return unmatched(db, req, "退款商户需确认原支出")
         val alreadyRefunded = mapOf(origin.id to dao.findRefundsOf(origin.id).sumOf { it.amountCents })
         val refund = Transaction(
             type = TxType.INCOME, amountCents = req.amountCents, effectiveAmountCents = 0L, accountId = req.accountId,

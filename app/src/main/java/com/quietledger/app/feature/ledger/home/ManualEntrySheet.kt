@@ -1,5 +1,6 @@
 package com.quietledger.app.feature.ledger.home
 
+import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,10 +29,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +52,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.os.bundleOf
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.quietledger.app.core.engine.manual.ManualEntry
 import com.quietledger.app.core.model.LedgerZone
 import com.quietledger.app.core.model.Money
@@ -54,8 +63,11 @@ import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerText
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
+import com.quietledger.app.core.ui.theme.QuietLedgerLightColors
 import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.core.ui.theme.tabularNumbers
+import com.quietledger.app.feature.ledger.common.QuietToastController
+import com.quietledger.app.feature.ledger.common.ToastTone
 import com.quietledger.app.feature.ledger.common.GlyphKind
 import com.quietledger.app.feature.ledger.common.LedgerGlyph
 import com.quietledger.app.feature.ledger.common.LedgerVisuals
@@ -199,9 +211,92 @@ object ManualEntryForm {
     }
 }
 
-/**
- * 「记一笔」一屏紧凑弹层（宣纸墨松配色）。
- */
+/** 保留未完成的输入（包括空时间格），不把提交动作或回调放进实例状态。 */
+class ManualEntryEditor internal constructor(
+    initial: ManualEntryForm.State,
+    shortcut: ManualEntryForm.TimeShortcut? = ManualEntryForm.TimeShortcut.NOW,
+) {
+    internal val form = mutableStateOf(initial)
+    internal val timeShortcut = mutableStateOf(shortcut)
+    internal var saving by mutableStateOf(false)
+
+    internal fun snapshot(): Bundle = with(form.value) {
+        bundleOf(
+            "amount" to amountDraft, "type" to type.name,
+            "category" to categoryId, "merchant" to merchant,
+            "time" to with(timeDraft) { arrayOf(year, month, day, hour, minute) },
+            "shortcut" to timeShortcut.value?.name,
+        ).apply { accountId?.let { putLong("account", it) } }
+    }
+
+    internal companion object {
+        fun restore(data: Bundle): ManualEntryEditor {
+            val time = requireNotNull(data.getStringArray("time"))
+            return ManualEntryEditor(
+                ManualEntryForm.State(
+                    amountDraft = data.getString("amount").orEmpty(),
+                    type = TxType.valueOf(requireNotNull(data.getString("type"))),
+                    accountId = if (data.containsKey("account")) data.getLong("account") else null,
+                    categoryId = data.getString("category").orEmpty(),
+                    merchant = data.getString("merchant").orEmpty(),
+                    timeDraft = ManualEntryForm.TimeDraft(time[0], time[1], time[2], time[3], time[4]),
+                ),
+                data.getString("shortcut")?.let { ManualEntryForm.TimeShortcut.valueOf(it) },
+            )
+        }
+    }
+}
+
+internal val LocalManualEntryKey = staticCompositionLocalOf { "manual" }
+
+@Composable
+internal fun manualEntrySession(key: String = LocalManualEntryKey.current): ManualEntrySession =
+    viewModel(key = "manual-entry-$key")
+
+/** 同一主页面和异步入账回调共用实例。切走页面后完成的入账也能清掉原草稿。 */
+internal class ManualEntrySession(savedState: SavedStateHandle) : ViewModel() {
+    val visible: MutableState<Boolean>
+    private var current: ManualEntryEditor?
+
+    init {
+        val restored = savedState.remove<Bundle>("sheet")
+        visible = mutableStateOf(restored?.getBoolean("open") == true)
+        current = restored?.getBundle("draft")?.let { ManualEntryEditor.restore(it) }
+        savedState.setSavedStateProvider("sheet") {
+            // 进程被回收后无法确定在途交易是否已落库，不能把它恢复成可再次提交的草稿。
+            if (!visible.value || current?.saving == true) Bundle()
+            else bundleOf("open" to true, "draft" to current?.snapshot())
+        }
+    }
+
+    fun editor(): ManualEntryEditor = current ?: ManualEntryEditor(ManualEntryForm.State()).also { current = it }
+
+    fun startSaving(editor: ManualEntryEditor): Boolean {
+        if (current !== editor || editor.saving) return false
+        editor.saving = true
+        return true
+    }
+
+    fun close(editor: ManualEntryEditor): Boolean {
+        if (current !== editor) return false
+        editor.saving = false
+        current = null
+        visible.value = false
+        return true
+    }
+}
+
+private val editorSaver = Saver<ManualEntryEditor, Bundle>(
+    save = { it.snapshot() },
+    restore = { ManualEntryEditor.restore(it) },
+)
+
+@Composable
+private fun rememberEditor(nowMillis: () -> Long, zone: ZoneId) = rememberSaveable(saver = editorSaver) {
+    ManualEntryEditor(ManualEntryForm.State(timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis(), zone)))
+}
+
+/** 「记一笔」一屏紧凑弹层。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManualEntrySheet(
@@ -209,11 +304,12 @@ fun ManualEntrySheet(
     categories: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onSubmit: (ManualEntry.Draft) -> Unit,
-    nowMillis: Long = System.currentTimeMillis(),
+    nowMillis: () -> Long = System::currentTimeMillis,
+    saving: Boolean = false,
+    editor: ManualEntryEditor = rememberEditor(nowMillis, LedgerZone.current),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isDark = QuietLedgerTheme.isDark
-    val canvasBg = if (isDark) QuietLedgerTheme.colors.bgGrouped else Color(0xFFF6F4EE)
+    val canvasBg = QuietLedgerTheme.colors.bgSecondary
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -223,7 +319,7 @@ fun ManualEntrySheet(
         tonalElevation = 0.dp,
         dragHandle = null,
     ) {
-        ManualEntryContent(accounts, categories, onDismiss, onSubmit, nowMillis)
+        ManualEntryContent(accounts, categories, onDismiss, onSubmit, nowMillis, saving = saving, editor = editor)
     }
 }
 
@@ -235,37 +331,40 @@ fun ManualEntryContent(
     categories: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onSubmit: (ManualEntry.Draft) -> Unit,
-    nowMillis: Long = System.currentTimeMillis(),
+    nowMillis: () -> Long = System::currentTimeMillis,
     zone: ZoneId = LedgerZone.current,
+    saving: Boolean = false,
+    editor: ManualEntryEditor = rememberEditor(nowMillis, zone),
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val embedBg = if (isDark) colors.fill else Color(0xFFF4F2EB)
-    val cardBg = if (isDark) colors.bgSecondary else Color.White
-    val pinePrimary = if (isDark) colors.green else Color(0xFF194336)
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
-    val incomeGreen = if (isDark) colors.green else Color(0xFF1E7A56)
-    val errorRed = if (isDark) colors.red else Color(0xFFD1433A)
+    val embedBg = colors.fill
+    val cardBg = colors.bgSecondary
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val incomeGreen = colors.green
+    val errorRed = colors.red
 
     val pickable = accounts.filter { it.isEnabled && !it.isLiability }
-    val defaultAccount = remember(pickable) { pickable.firstOrNull()?.accountId }
-    var form by remember(defaultAccount, categories, nowMillis) {
-        mutableStateOf(
-            ManualEntryForm.State(
-                accountId = defaultAccount,
-                categoryId = categories.firstOrNull()?.first.orEmpty(),
-                timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis, zone),
-            ),
-        )
+    val defaultAccount = pickable.firstOrNull()?.accountId
+    val defaultCategory = categories.firstOrNull()?.first.orEmpty()
+    // 一个弹层只初始化一次。时钟前进、账户刷新和保存反馈都不能覆盖用户的草稿。
+    var form by editor.form
+    // 小组件直达记账时，账户和分类可能在弹层打开后才加载。
+    LaunchedEffect(editor, defaultAccount, defaultCategory) {
+        if (form.accountId == null || form.categoryId.isBlank()) {
+            form = form.copy(
+                accountId = form.accountId ?: defaultAccount,
+                categoryId = form.categoryId.ifBlank { defaultCategory },
+            )
+        }
     }
-    var timeShortcut by remember(nowMillis) {
-        mutableStateOf<ManualEntryForm.TimeShortcut?>(ManualEntryForm.TimeShortcut.NOW)
-    }
+    var timeShortcut by editor.timeShortcut
 
     val cents = ManualEntryForm.parseAmount(form.amountDraft)
     val amountBad = ManualEntryForm.amountInvalid(form.amountDraft)
     val timeBad = ManualEntryForm.timeInvalid(form.timeDraft, zone)
-    val saveEnabled = ManualEntryForm.canSave(form, pickable.any { it.accountId == form.accountId }, zone)
+    val saveEnabled = !saving && categories.any { it.first == form.categoryId } &&
+        ManualEntryForm.canSave(form, pickable.any { it.accountId == form.accountId }, zone)
     val amountInk = if (form.type == TxType.INCOME) incomeGreen else colors.label
 
     Column(
@@ -299,14 +398,14 @@ fun ManualEntryContent(
                 TypeCapsuleButton(
                     label = "支出",
                     active = form.type == TxType.EXPENSE,
-                    activeBg = pinePrimary,
+                    activeBg = QuietLedgerTheme.accentFill,
                     inactiveBg = embedBg,
                     onClick = { form = form.copy(type = TxType.EXPENSE) },
                 )
                 TypeCapsuleButton(
                     label = "收入",
                     active = form.type == TxType.INCOME,
-                    activeBg = incomeGreen,
+                    activeBg = QuietLedgerLightColors.green,
                     inactiveBg = embedBg,
                     onClick = { form = form.copy(type = TxType.INCOME) },
                 )
@@ -347,7 +446,7 @@ fun ManualEntryContent(
                         fontFamily = FontFamily.Monospace,
                         color = amountInk,
                     ),
-                    cursorBrush = SolidColor(if (amountBad) errorRed else pinePrimary),
+                    cursorBrush = SolidColor(if (amountBad) errorRed else accent),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f).semantics { contentDescription = "金额" },
                     decorationBox = { inner ->
@@ -383,7 +482,7 @@ fun ManualEntryContent(
                     onValueChange = { form = form.copy(merchant = it) },
                     singleLine = true,
                     textStyle = TypeTokens.footnote.style.copy(color = colors.label),
-                    cursorBrush = SolidColor(pinePrimary),
+                    cursorBrush = SolidColor(accent),
                     modifier = Modifier.weight(1f).semantics { contentDescription = "商户或说明" },
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
@@ -447,8 +546,8 @@ fun ManualEntryContent(
                     Box(
                         Modifier.height(32.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (active) pinePrimary else cardBg)
-                            .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(999.dp))
+                            .background(if (active) QuietLedgerTheme.accentFill else cardBg)
+                            .border(1.dp, if (active) accent else colors.separatorSoft, RoundedCornerShape(999.dp))
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -486,8 +585,8 @@ fun ManualEntryContent(
                             Modifier.weight(1f)
                                 .heightIn(min = 54.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) pineSoft else cardBg)
-                                .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(12.dp))
+                                .background(if (active) accentSoft else cardBg)
+                                .border(1.dp, if (active) accent else colors.separatorSoft, RoundedCornerShape(12.dp))
                                 .clickable(role = Role.RadioButton) { form = form.copy(categoryId = id) }
                                 .padding(vertical = 6.dp, horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -495,14 +594,14 @@ fun ManualEntryContent(
                         ) {
                             LedgerGlyph(
                                 style.kind,
-                                if (active) pinePrimary else colors.labelSecondary,
+                                if (active) accent else colors.labelSecondary,
                                 Modifier.size(17.dp),
                             )
                             Spacer(Modifier.height(3.dp))
                             QuietLedgerText(
                                 shortName,
                                 token = TypeTokens.caption2.copy(weight = if (active) 650 else 500),
-                                color = if (active) pinePrimary else colors.label,
+                                color = if (active) accent else colors.label,
                                 tabular = false,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -527,22 +626,22 @@ fun ManualEntryContent(
                 TimeShortcutCapsule(
                     label = "现在",
                     active = timeShortcut == ManualEntryForm.TimeShortcut.NOW,
-                    pinePrimary = pinePrimary,
+                    accent = accent,
                     inactiveBg = cardBg,
                     onClick = {
                         timeShortcut = ManualEntryForm.TimeShortcut.NOW
-                        form = form.copy(timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis, zone))
+                        form = form.copy(timeDraft = ManualEntryForm.timeDraftFromMillis(nowMillis(), zone))
                     },
                 )
                 TimeShortcutCapsule(
                     label = "今天",
                     active = timeShortcut == ManualEntryForm.TimeShortcut.TODAY,
-                    pinePrimary = pinePrimary,
+                    accent = accent,
                     inactiveBg = cardBg,
                     onClick = {
                         timeShortcut = ManualEntryForm.TimeShortcut.TODAY
                         form = form.copy(
-                            timeDraft = ManualEntryForm.todayPreservingTime(form.timeDraft, nowMillis, zone),
+                            timeDraft = ManualEntryForm.todayPreservingTime(form.timeDraft, nowMillis(), zone),
                         )
                     },
                 )
@@ -561,7 +660,7 @@ fun ManualEntryContent(
                 maxLen = 4,
                 invalid = timeBad,
                 boxBg = cardBg,
-                cursorColor = pinePrimary,
+                cursorColor = accent,
                 errorBorderColor = errorRed,
                 modifier = Modifier.weight(1.45f),
                 onValueChange = { digits ->
@@ -575,7 +674,7 @@ fun ManualEntryContent(
                 maxLen = 2,
                 invalid = timeBad,
                 boxBg = cardBg,
-                cursorColor = pinePrimary,
+                cursorColor = accent,
                 errorBorderColor = errorRed,
                 modifier = Modifier.weight(1f),
                 onValueChange = { digits ->
@@ -589,7 +688,7 @@ fun ManualEntryContent(
                 maxLen = 2,
                 invalid = timeBad,
                 boxBg = cardBg,
-                cursorColor = pinePrimary,
+                cursorColor = accent,
                 errorBorderColor = errorRed,
                 modifier = Modifier.weight(1f),
                 onValueChange = { digits ->
@@ -603,7 +702,7 @@ fun ManualEntryContent(
                 maxLen = 2,
                 invalid = timeBad,
                 boxBg = cardBg,
-                cursorColor = pinePrimary,
+                cursorColor = accent,
                 errorBorderColor = errorRed,
                 modifier = Modifier.weight(1f),
                 onValueChange = { digits ->
@@ -617,7 +716,7 @@ fun ManualEntryContent(
                 maxLen = 2,
                 invalid = timeBad,
                 boxBg = cardBg,
-                cursorColor = pinePrimary,
+                cursorColor = accent,
                 errorBorderColor = errorRed,
                 modifier = Modifier.weight(1f),
                 onValueChange = { digits ->
@@ -638,12 +737,12 @@ fun ManualEntryContent(
 
         Spacer(Modifier.height(14.dp))
 
-        // 6. 底部满宽深松墨主按钮「记下」
+        // 6. 底部满宽主按钮「记下」
         Box(
             Modifier.fillMaxWidth()
                 .heightIn(min = 50.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (saveEnabled) pinePrimary else colors.fillStrong)
+                .background(if (saveEnabled) QuietLedgerTheme.accentFill else colors.fillStrong)
                 .clickable(role = Role.Button, enabled = saveEnabled) {
                     val draft = ManualEntryForm.toDraft(form, zone) ?: return@clickable
                     onSubmit(draft)
@@ -651,7 +750,11 @@ fun ManualEntryContent(
             contentAlignment = Alignment.Center,
         ) {
             QuietLedgerText(
-                if (cents != null) "记下 ${Money.formatSigned(cents, form.type)}" else "记下",
+                when {
+                    saving -> "正在记账…"
+                    cents != null -> "记下 ${Money.formatSigned(cents, form.type)}"
+                    else -> "记下"
+                },
                 token = TypeTokens.buttonLarge,
                 color = if (saveEnabled) Color.White else colors.labelTertiary,
             )
@@ -699,7 +802,7 @@ private fun TypeCapsuleButton(
 private fun TimeShortcutCapsule(
     label: String,
     active: Boolean,
-    pinePrimary: Color,
+    accent: Color,
     inactiveBg: Color,
     onClick: () -> Unit,
 ) {
@@ -713,8 +816,8 @@ private fun TimeShortcutCapsule(
         Box(
             Modifier.height(28.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(if (active) pinePrimary else inactiveBg)
-                .border(1.dp, if (active) pinePrimary else colors.separatorSoft, RoundedCornerShape(999.dp))
+                .background(if (active) QuietLedgerTheme.accentFill else inactiveBg)
+                .border(1.dp, if (active) accent else colors.separatorSoft, RoundedCornerShape(999.dp))
                 .padding(horizontal = 11.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -769,9 +872,47 @@ private fun TimeNumberBox(
         Spacer(Modifier.height(2.dp))
         QuietLedgerText(
             unit,
-            token = TypeTokens.caption2.copy(sizeSp = 10, weight = 500),
+            token = TypeTokens.caption2.copy(weight = 500),
             color = colors.labelTertiary,
             tabular = false,
         )
     }
+}
+
+/** 首页与账单页共享提交逻辑；失败或重复时保留表单内容。 */
+@Composable internal fun ManualEntryFlow(
+    accounts: List<WalletCardModel>,
+    categories: List<Pair<String, String>>,
+    onRecord: (ManualEntry.Draft, (ManualLedger.Result) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val session = manualEntrySession()
+    val editor = session.editor()
+    ManualEntrySheet(
+        accounts = accounts,
+        categories = categories,
+        editor = editor,
+        saving = editor.saving,
+        onDismiss = { if (session.close(editor)) onDismiss() },
+        onSubmit = submit@ { draft ->
+            if (!session.startSaving(editor)) return@submit
+            onRecord(draft) { result ->
+                // 用户主动关闭后，旧回调不能再关闭新打开的表单。
+                if (!editor.saving) return@onRecord
+                editor.saving = false
+                when (result) {
+                    is ManualLedger.Result.Inserted -> {
+                        if (session.close(editor)) onDismiss()
+                        QuietToastController.show("已记一笔 ${Money.formatSigned(draft.amountCents, draft.type)}")
+                    }
+                    is ManualLedger.Result.Duplicated -> QuietToastController.show(
+                        "相同时间、金额和商户的流水已存在，未重复记账", ToastTone.WARNING,
+                    )
+                    is ManualLedger.Result.Rejected -> QuietToastController.show(
+                        "未记账，${ManualEntryForm.rejectionText(result.reason)}", ToastTone.ERROR,
+                    )
+                }
+            }
+        },
+    )
 }

@@ -129,7 +129,7 @@ object CrossSourceMerger {
         )
 
         if (shouldMigrateAuthority) {
-            db.accountDao().applyBalanceDelta(target.accountId, target.amountCents, target.occurredAt)
+            BankWalletMatcher.releaseWalletDebit(db, target, target.occurredAt)
             db.accountDao().applyBalanceDelta(incomingAccountId!!, -target.amountCents, incoming.occurredAt)
             if (incomingType == TxType.TRANSFER && incomingTargetAccountId != null) {
                 db.accountDao().applyBalanceDelta(incomingTargetAccountId, target.amountCents, incoming.occurredAt)

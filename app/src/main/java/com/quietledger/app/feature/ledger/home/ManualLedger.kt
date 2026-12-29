@@ -27,7 +27,7 @@ object ManualLedger {
     sealed interface Result {
         data class Inserted(val txId: Long) : Result
 
-        /** 同一指纹已存在：同一毫秒同一金额同标题**且**都是手记才会命中，属正常幂等。 */
+        /** 同一账户、方向、分钟、金额和说明的手记已存在。 */
         data class Duplicated(val txId: Long) : Result
 
         data class Rejected(val reason: ManualEntry.Rejection) : Result
@@ -49,7 +49,16 @@ object ManualLedger {
             is ManualEntry.Outcome.Accepted -> db.withTransaction {
                 val entry = outcome.entry
                 // 幂等闸：指纹唯一索引是最后一道防线，先查一次给出准确语义（而不是等 ABORT 异常）。
-                db.transactionDao().findByDedupHash(entry.dedupHash)?.let {
+                val transactions = db.transactionDao()
+                transactions.findByDedupHash(entry.dedupHash)?.let {
+                    return@withTransaction Result.Duplicated(it.id)
+                }
+                // 旧指纹没有账户和方向，按原记录的毫秒重算，避免把同额自动采集误判为手记。
+                val minute = ManualEntry.minuteWindow(entry.occurredAt)
+                transactions.findByAmountWithin(entry.amountCents, minute.first, minute.last).firstOrNull { row ->
+                    row.accountId == entry.accountId && row.type == entry.type && row.merchantRaw == entry.merchantRaw &&
+                        row.dedupHash == ManualEntry.dedupHashOf(row.occurredAt, row.amountCents, row.merchantRaw)
+                }?.let {
                     return@withTransaction Result.Duplicated(it.id)
                 }
                 val entity = TransactionEntity(
@@ -70,7 +79,7 @@ object ManualLedger {
                     occurredAt = entry.occurredAt,
                     createdAt = nowMillis,
                 )
-                val id = db.transactionDao().insert(entity)
+                val id = transactions.insert(entity)
                 // 同一个余额扣减函数，方向由 type 决定（支出负、收入正）。
                 applyBalanceDelta(db, entry.accountId, entry.type, entry.amountCents, nowMillis)
                 // 用户手填商户并指定具体分类时（非内部转账/社交转账），一并反哺商户记忆，供后续自动采集直接命中。

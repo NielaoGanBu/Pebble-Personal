@@ -16,6 +16,7 @@ import com.quietledger.app.core.database.entity.RawCaptureEventEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.database.entity.MerchantBudgetEntity
 import com.quietledger.app.core.database.entity.SyncReviewEntity
+import com.quietledger.app.core.engine.fusion.CaptureRole
 import com.quietledger.app.core.model.AaStatus
 import com.quietledger.app.core.model.AccountType
 import com.quietledger.app.core.model.ClassifyTier
@@ -96,15 +97,18 @@ interface AccountDao {
     @Query("UPDATE accounts SET balance_cents = :balanceCents, updated_at = :updatedAt WHERE id = :id")
     suspend fun setBalanceValue(id: Long, balanceCents: Long?, updatedAt: Long)
 
-    // 用户用实际零钱重新校准后，后到的银行卡凭据不能再把此前的暂扣加回零钱。
+    // 微信通知和成功页可能早于账单列表。校准时把已暂扣的付款一起标记，后到的银行凭据不能再加回零钱。
     @Query("""UPDATE transactions SET payment_channel='WECHAT_CALIBRATED'
-        WHERE account_id=:id AND type='EXPENSE' AND payment_channel='' AND wechat_bill_key IS NOT NULL
+        WHERE account_id=:id AND type='EXPENSE' AND payment_channel=''
+        AND (wechat_bill_key IS NOT NULL OR (merged_roles_mask & :paymentRoles) != 0)
         AND cmb_bill_key IS NULL AND review_status!='IGNORED' AND balance_applied=1""")
-    suspend fun markCalibratedWechatBills(id: Long)
+    suspend fun markCalibratedWechatBills(id: Long, paymentRoles: Int)
 
     @androidx.room.Transaction
     suspend fun updateBalance(id: Long, balanceCents: Long?, updatedAt: Long) {
-        if (findById(id)?.accountKey == "WECHAT_BALANCE") markCalibratedWechatBills(id)
+        if (findById(id)?.accountKey == "WECHAT_BALANCE") {
+            markCalibratedWechatBills(id, CaptureRole.PAYMENT_NOTIFY.bit or CaptureRole.PAYMENT_PAGE.bit)
+        }
         setBalanceValue(id, balanceCents, updatedAt)
     }
 

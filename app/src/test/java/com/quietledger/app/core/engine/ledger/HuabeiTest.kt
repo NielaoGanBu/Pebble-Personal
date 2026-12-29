@@ -349,7 +349,7 @@ class HuabeiTest {
     }
 
     @Test
-    fun testFifthCardRendersInsideScrollableGrid() {
+    fun testFifthAccountRendersInsideScrollableList() {
         val state = HomeUiState(
             loading = false, dateLabel = "2026年11月22日 · 周日", pendingCount = 0,
             netWorthCents = 700_00L, connectedWallets = 4,
@@ -375,13 +375,13 @@ class HuabeiTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue("第 5 张卡必须完成测量", decor.measuredWidth > 0 && decor.measuredHeight > 0)
         assertEquals("整页高度由外层滚动容器独占", 2600, decor.measuredHeight)
-        // 第 5 张卡真实渲染出「待还 ¥300.00」，且卡片高度不低于令牌 112dp。
-        val minCardPx = (112 * activity.resources.displayMetrics.density).toInt()
+        // 第 5 张卡真实渲染出「待还 ¥300.00」，且卡片高度不低于令牌 64dp。
+        val minCardPx = (64 * activity.resources.displayMetrics.density).toInt()
         val hits = semanticsNodes(decor).filter { node ->
             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains("待还 ¥300.00") }
         }
         assertTrue("第 5 张卡必须渲染「待还 ¥300.00」语义文本", hits.isNotEmpty())
-        assertTrue("负债卡高度需 ≥112dp（实测 ${hits.maxOf { it.size.height }}px / 门槛 ${minCardPx}px）",
+        assertTrue("负债卡高度需 ≥64dp（实测 ${hits.maxOf { it.size.height }}px / 门槛 ${minCardPx}px）",
             hits.any { it.size.height >= minCardPx })
     }
 }

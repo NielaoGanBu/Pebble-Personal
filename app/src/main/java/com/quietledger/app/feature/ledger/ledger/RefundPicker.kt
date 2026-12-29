@@ -32,9 +32,6 @@ import com.quietledger.app.core.model.Money
 import com.quietledger.app.core.ui.theme.*
 import com.quietledger.app.feature.ledger.common.*
 
-internal val pineButton: Color @Composable get() =
-    if (QuietLedgerTheme.isDark) Color(0xFF26674F) else Color(0xFF194336)
-
 @Composable
 internal fun SmallAction(text: String, modifier: Modifier = Modifier, primary: Boolean = false,
                          enabled: Boolean = true, compact: Boolean = false, onClick: () -> Unit) {
@@ -44,11 +41,11 @@ internal fun SmallAction(text: String, modifier: Modifier = Modifier, primary: B
     val hitArea = if (compact) Modifier.minimumInteractiveComponentSize() else Modifier
     Box(modifier.then(hitArea).heightIn(min = height).widthIn(min = if (pill) 64.dp else 0.dp)
         .clip(if (pill) Dimens.pillShape else RoundedCornerShape(13.dp))
-        .background(if (primary && enabled) pineButton else c.fill)
+        .background(if (primary && enabled) QuietLedgerTheme.accentFill else c.fill)
         .clickable(enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = if (pill) 4.dp else 8.dp), contentAlignment = Alignment.Center) {
         QuietLedgerText(text, token = TypeTokens.button,
-            color = if (!enabled) c.labelSecondary else if (primary) Color.White else c.green)
+            color = if (!enabled) c.labelSecondary else if (primary) Color.White else c.blue)
     }
 }
 
@@ -60,7 +57,7 @@ internal fun ShopInput(value: String, hint: String, modifier: Modifier = Modifie
         .semantics { contentDescription = hint }.clip(RoundedCornerShape(13.dp)).background(c.fill)
         .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 9.dp),
         textStyle = TypeTokens.subheadline.style.copy(color = c.label), singleLine = true,
-        cursorBrush = SolidColor(c.green), keyboardOptions = KeyboardOptions(
+        cursorBrush = SolidColor(c.blue), keyboardOptions = KeyboardOptions(
             keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Text
         ), decorationBox = { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
@@ -76,15 +73,11 @@ internal fun ShopTabs(labels: List<String>, active: Int, modifier: Modifier = Mo
     val c = QuietLedgerTheme.colors
     val shape = if (onSummary) Dimens.pillShape else RoundedCornerShape(12.dp)
     val dark = QuietLedgerTheme.isDark
-    val track = when {
-        !onSummary -> c.fill
-        dark -> Color(0xFF293B37)
-        else -> Color(0xFFCFDCD5)
-    }
+    val track = c.fill
     val indicator = when {
         !onSummary -> c.bgSecondary
-        dark -> Color(0xFF4B635C)
-        else -> Color(0xFFF9FBF8)
+        dark -> c.fillStrong
+        else -> c.bgSecondary
     }
     BoxWithConstraints(modifier.clip(shape).background(track).padding(if (onSummary) 2.dp else 3.dp)) {
         val width = maxWidth / labels.size
@@ -103,9 +96,9 @@ internal fun ShopTabs(labels: List<String>, active: Int, modifier: Modifier = Mo
                     contentAlignment = Alignment.Center) {
                     QuietLedgerText(label, token = TypeTokens.labelSmall.copy(weight = if (chosen) 650 else 550),
                         color = when {
-                            onSummary && chosen -> if (dark) c.label else Color(0xFF28483E)
-                            onSummary -> if (dark) Color(0xFFCDDBD6) else Color(0xFF465D54)
-                            chosen -> c.green
+                            onSummary && chosen -> c.label
+                            onSummary -> c.labelSecondary
+                            chosen -> c.blue
                             else -> c.labelSecondary
                         })
                 }
@@ -238,7 +231,7 @@ internal fun AmountRow(label: String, cents: Long, prominent: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietLedgerText(label, Modifier.weight(1f), TypeTokens.footnote, c.labelSecondary)
         QuietLedgerText(Money.formatYuan(cents), token = if (prominent) TypeTokens.amount else TypeTokens.subheadline,
-            color = if (prominent) c.green else c.label)
+            color = if (prominent) c.blue else c.label)
     }
 }
 
@@ -247,20 +240,20 @@ private fun RefundRow(option: RefundOption, chosen: Boolean, click: () -> Unit) 
     val c = QuietLedgerTheme.colors
     val shape = RoundedCornerShape(14.dp)
     Row(Modifier.fillMaxWidth().clip(shape)
-        .background(if (chosen) c.green.copy(.08f) else c.bgSecondary)
-        .border(1.dp, if (chosen) c.green else c.separatorSoft, shape)
+        .background(if (chosen) c.blue.copy(.08f) else c.bgSecondary)
+        .border(1.dp, if (chosen) c.blue else c.separatorSoft, shape)
         .clickable(role = Role.RadioButton, onClick = click).padding(horizontal = 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 5.dp)) {
             QuietLedgerText(option.merchant.ifBlank { "未识别商家" }, token = TypeTokens.subheadline,
                 maxLines = if (chosen) 3 else 1, overflow = TextOverflow.Ellipsis)
             QuietLedgerText(option.date, token = TypeTokens.labelSmall, color = c.labelSecondary)
-            if (option.reason.isNotEmpty()) QuietLedgerText(option.reason, token = TypeTokens.labelSmall, color = c.green)
+            if (option.reason.isNotEmpty()) QuietLedgerText(option.reason, token = TypeTokens.labelSmall, color = c.blue)
         }
         Column(horizontalAlignment = Alignment.End) {
             QuietLedgerText("−${Money.formatYuan(option.paidCents)}", token = TypeTokens.subheadline)
             if (option.refunded > 0) QuietLedgerText("已退 ${Money.formatYuan(option.refunded)}", token = TypeTokens.labelSmall, color = c.labelSecondary)
-            QuietLedgerText("可退 ${Money.formatYuan(option.available)}", token = TypeTokens.labelSmall, color = c.green)
+            QuietLedgerText("可退 ${Money.formatYuan(option.available)}", token = TypeTokens.labelSmall, color = c.blue)
         }
     }
 }

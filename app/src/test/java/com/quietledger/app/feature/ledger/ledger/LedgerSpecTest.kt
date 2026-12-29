@@ -272,8 +272,8 @@ class LedgerSpecTest {
         assertTrue(screen.contains("padding(start = 5.dp, top = 14.dp, bottom = 14.dp)"))
         assertTrue("黑色多选操作栏应收紧为 48dp 等高条", screen.contains(".height(48.dp)"))
         assertTrue("多选条右侧按钮视觉高 32dp 胶囊", screen.contains("SelectionBarPill(") && screen.contains(".height(32.dp)"))
-        assertTrue("深色绿色按钮文字对比度应切换为 colors.bgGrouped",
-            screen.contains("if (QuietLedgerTheme.isDark) colors.bgGrouped else colors.white"))
+        assertTrue("实心主按钮应使用深浅主题下白字均可读的 accentFill",
+            screen.contains(".background(QuietLedgerTheme.accentFill)"))
 
         // 非明细子页（存款）须隐藏顶栏「＋ 记一笔」
         val savingsActivity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -765,12 +765,12 @@ class LedgerSpecTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val expectedName = when (ctx.packageName) {
             "com.quietledger.app.debug" -> "Pebble debug"
-            "com.quietledger.app" -> "Pebble"
+            "com.quietledger.app.personal" -> "Pebble Personal"
             else -> error("非预期包名 ${ctx.packageName}")
         }
         assertEquals(expectedName, ctx.getString(R.string.app_name))
         val mainStrings = File(root, "app/src/main/res/values/strings.xml").readText()
-        assertTrue(mainStrings.contains("<string name=\"app_name\">Pebble</string>"))
+        assertTrue(mainStrings.contains("<string name=\"app_name\">Pebble Personal</string>"))
     }
 
     @Test

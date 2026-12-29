@@ -1,5 +1,12 @@
 package com.quietledger.app.feature.settings
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.selection.toggleable
+import com.quietledger.app.feature.capture.BankSms
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -73,15 +80,18 @@ fun CapturePermissionsContent(
     val colors = QuietLedgerTheme.colors
     var snapshot by remember { mutableStateOf(CapturePermissions.snapshot(context)) }
     var withinGrace by remember { mutableStateOf(CapturePermissions.isWithinColdStartGrace()) }
+    var sms by remember(context) { mutableStateOf(BankSms.status(context)) }
+    fun refresh() {
+        snapshot = CapturePermissions.snapshot(context)
+        withinGrace = CapturePermissions.isWithinColdStartGrace()
+        sms = BankSms.status(context)
+    }
 
     // 从系统设置返回时自动重测：用户开完或重连后必须立刻反映实时连接状态。
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                snapshot = CapturePermissions.snapshot(context)
-                withinGrace = CapturePermissions.isWithinColdStartGrace()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -135,7 +145,7 @@ fun CapturePermissionsContent(
             )
         }
 
-        QuietLedgerText("采集入口（${snapshot.effectiveCount}/${snapshot.entries.size} 已生效）",
+        QuietLedgerText("通知与账单读取（${snapshot.effectiveCount}/${snapshot.entries.size} 已生效）",
             token = TypeTokens.captionStrong, color = colors.labelSecondary, tabular = false,
             modifier = Modifier.padding(top = Dimens.sectionGapTop, bottom = Dimens.sectionGapBottom,
                 start = 4.dp, end = 4.dp))
@@ -157,13 +167,16 @@ fun CapturePermissionsContent(
             modifier = Modifier.padding(top = Dimens.cardGap, start = 4.dp, end = 4.dp),
         )
 
+        Spacer(Modifier.height(Dimens.cardGap))
+        BankSmsSetting(sms) { enable ->
+            BankSms.setEnabled(context, enable)
+            sms = BankSms.status(context)
+        }
+
         Spacer(Modifier.height(Dimens.sectionGapTop))
         Box(Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
             .clip(RoundedCornerShape(Dimens.radiusCard)).background(colors.fill)
-            .clickable(role = Role.Button) {
-                snapshot = CapturePermissions.snapshot(context)
-                withinGrace = CapturePermissions.isWithinColdStartGrace()
-            },
+            .clickable(role = Role.Button) { refresh() },
             contentAlignment = Alignment.Center) {
             QuietLedgerText("重新检测", token = TypeTokens.buttonLarge, color = colors.label, tabular = false)
         }
@@ -288,6 +301,45 @@ private fun openSettings(context: Context, item: CapturePermissions.Item) {
                     .setData("package:${context.packageName}".toUri())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
+        }
+    }
+}
+
+@Composable
+private fun BankSmsSetting(status: BankSms.Status, update: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val colors = QuietLedgerTheme.colors
+    val on = status.enabled
+    var denied by remember(status.granted) { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        update(granted)
+        denied = !granted
+    }
+    QuietLedgerCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch) { enable ->
+                denied = false
+                if (enable && !status.granted) permission.launch(Manifest.permission.RECEIVE_SMS) else update(enable)
+            }, verticalAlignment = Alignment.CenterVertically) {
+                QuietLedgerText("银行短信记账", token = TypeTokens.captionStrong, color = colors.label,
+                    modifier = Modifier.weight(1f))
+                Switch(checked = on, onCheckedChange = null, colors = SwitchDefaults.colors(
+                    checkedTrackColor = QuietLedgerTheme.accentFill, checkedThumbColor = colors.white))
+            }
+            QuietLedgerText("开启后接收新短信，只解析支持的银行服务号发来的动账信息。请先添加银行卡并填写尾号。不读历史短信，不保存短信原文。疑似重复的交易请在收件箱核对。",
+                token = TypeTokens.footnote, color = colors.labelSecondary, modifier = Modifier.padding(top = 8.dp))
+            if (status.granted && !on) {
+                QuietLedgerText("已获得接收短信权限。打开上方开关后才会接收银行短信。",
+                    token = TypeTokens.footnote, color = colors.labelSecondary, modifier = Modifier.padding(top = 8.dp))
+            } else if (!status.granted && (denied || status.receiverEnabled)) {
+                QuietLedgerText("未获得接收短信权限。若系统不允许授权，可继续使用银行 App 通知记账。",
+                    token = TypeTokens.footnote, color = colors.orange, modifier = Modifier.padding(top = 8.dp))
+                QuietLedgerText("查看应用权限", token = TypeTokens.footnote, color = colors.blue,
+                    modifier = Modifier.clickable {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            ("package:" + context.packageName).toUri()))
+                    }.padding(vertical = 12.dp))
+            }
         }
     }
 }

@@ -27,6 +27,7 @@ import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.BankNotificationLedger.Outcome
 import com.quietledger.app.feature.capture.accessibility.AlipayBillWriter
+import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -103,6 +104,111 @@ class BankNotificationLedgerTest {
         channel, PaymentKind.PAYMENT, 1200L, merchant, method, time,
         if (channel == PayChannel.ALIPAY) PackageWhitelist.ALIPAY else PackageWhitelist.WECHAT,
     ), identity)
+
+    // S = 银行短信，A = 银行 App，P = 支付平台。检查全部到达顺序和实际余额。
+    @Test fun threeSourcesWithDelays() = runBlocking {
+        val problems = mutableListOf<String>()
+        var index = 0
+        for (channel in PayChannel.entries) {
+            for (offsets in listOf(listOf(0L, 1000L, 75000L), listOf(0L, 65000L, 75000L), listOf(0L, 30000L, 119000L))) {
+                for (order in listOf("SAP","SPA","ASP","APS","PSA","PAS")) {
+                    val start = at + index++ * 600000L
+                    val before = balance(bank) + balance(wallet(channel))
+                    val count = dao.count()
+                    val body = "尾号1234通过${channel.label}快捷支付12.00元，商户：青竹书店，余额100.00元"
+                    order.forEachIndexed { i, source ->
+                        val moment = start + offsets[i]
+                        when (source) {
+                            'S' -> BankSms.handle(db, "95588", body, moment)
+                            'A' -> post(body, key="app-$moment", time=moment)
+                            'P' -> pay(channel, moment)
+                        }
+                    }
+                    val charged = before - balance(bank) - balance(wallet(channel))
+                    val entries = dao.count() - count
+                    if (charged != 1200L || entries != 1)
+                        problems += "$channel $order $offsets cents=$charged count=$entries"
+                }
+            }
+        }
+        assertTrue(problems.joinToString(), problems.isEmpty())
+    }
+
+    @Test fun smsAppAndAlipayChargeOnceInAllSixOrders() = runBlocking {
+        val body = "【工商银行】尾号1234通过支付宝快捷支付12.00元，商户：青竹书店，余额100.00元"
+        listOf("SAP", "SPA", "ASP", "APS", "PSA", "PAS").forEachIndexed { i, order ->
+            val time = at + i * 300_000L
+            order.forEachIndexed { j, source ->
+                val whenMs = time + j * 10_000
+                when (source) {
+                    'S' -> repeat(2) { BankSms.handle(db, "+8695588", body, whenMs) }
+                    'A' -> post(body, time = whenMs)
+                    'P' -> pay(PayChannel.ALIPAY, whenMs)
+                }
+            }
+            assertEquals(order, i + 1, dao.count())
+            assertEquals(order, 10_000L - (i + 1) * 1200L, balance(bank))
+            assertEquals(order, 10_000L, balance(wallet(PayChannel.ALIPAY)))
+        }
+    }
+
+    @Test fun smsRejectsUnknownSendersCodesAndWrongCards() = runBlocking {
+        for (sender in listOf("10695588", "1".repeat(11), "95533", "工商银行")) {
+            BankSms.handle(db, sender, debit, at)
+        }
+        listOf("验证码123456，$debit", "交易失败，$debit", "尾号1234可用余额99元", "消费12元",
+            "尾号4321消费12元", "尾号1234消费12元，另消费9元", "尾号1234消费USD12元").forEach {
+            BankSms.handle(db, "95588", it, at)
+        }
+        assertEquals(0, dao.count())
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "95588", credit, at)
+        assertEquals(11_200L, balance(bank))
+        assertEquals(1, dao.count())
+    }
+
+    @Test fun smsDelayedAfterBankCanBeLinkedWithoutAnotherDebit() = runBlocking {
+        post()
+        BankSms.handle(db, "95588", "您1234账户消费12元，余额88元【工商银行】", at + 95_000)
+        val review = dao.reviews().single { !it.resolved }
+        val original = rows().single()
+        assertEquals(original.id, BankNotificationLedger.matches(db, review).single().id)
+        assertTrue(BankNotificationLedger.resolve(db, review.dedupHash, original.id))
+        assertEquals(8800L, balance(bank))
+        assertEquals(1, dao.count())
+    }
+
+    @Test fun cmbSmsAndAppInBothOrders() = runBlocking {
+        val cmb = card("招商银行", "5678")
+        val body = "您尾号5678的账户消费人民币12.00元，余额800元【招商银行】"
+        suspend fun app(time: Long) {
+            val event = NotifyEvent.CmbDebit("5678", 1200, "青竹书店", time, PackageWhitelist.CMB)
+            val trace = CmbNotificationGuard.Trace(LedgerCaptureBridge.persistInto(db, event), "app-$time")
+            CmbCaptureCoordinator.record(db, event, LedgerCaptureBridge.rulesJson, trace = trace)
+        }
+        BankSms.handle(db, "95555", body, at)
+        app(at + 30_000)
+        app(at + 300_000)
+        BankSms.handle(db, "95555", body, at + 350_000)
+        assertEquals(7600L, balance(cmb))
+        assertEquals(2, dao.count())
+        assertEquals(2, dao.reviews().count { !it.resolved })
+    }
+
+    @Test fun smsRequiresBothOptInAndSystemPermission() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val permission = android.Manifest.permission.RECEIVE_SMS
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+        shadow.grantPermissions(permission)
+        assertFalse(BankSms.enabled(app))
+        BankSms.setEnabled(app, true)
+        assertTrue(BankSms.enabled(app))
+        shadow.denyPermissions(permission)
+        assertFalse(BankSms.enabled(app))
+        BankSms.setEnabled(app, false)
+        shadow.grantPermissions(permission)
+        assertFalse(BankSms.enabled(app))
+    }
 
     @Test fun thirteenBanksSameSuffixIndependentAndReplaySafe() = runBlocking {
         BankApp.entries.forEach { app ->
@@ -283,6 +389,71 @@ class BankNotificationLedgerTest {
         assertEquals(7600L, balance(bank))
         assertEquals(2, dao.count())
         assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun calibratedWechatNoticeMovesToOrdinaryBankWithoutCreditingChange() = runBlocking {
+        val wx = wallet(PayChannel.WECHAT)
+        val id = pay(PayChannel.WECHAT, at)
+        assertEquals(8_800L, balance(wx))
+        accounts.updateBalance(wx, 10_000L, at + 5_000)
+        repeat(2) { BankSms.handle(db, "95588", "尾号1234消费12元，商户：微信支付-青竹书店", at + 75_000) }
+        assertEquals(id, rows().single().id)
+        assertEquals(bank, rows().single().accountId)
+        assertEquals(10_000L, balance(wx))
+        assertEquals(8_800L, balance(bank))
+        assertTrue(dao.reviews().isEmpty())
+
+        // 校准只覆盖当时已有的暂扣。后来新收到的微信付款迁移时仍然需要恢复零钱。
+        pay(PayChannel.WECHAT, at + 300_000)
+        assertEquals(8_800L, balance(wx))
+        assertEquals(Outcome.MERGED, post("尾号1234消费12元，商户：微信支付-青竹书店", time = at + 310_000).single())
+        assertEquals(10_000L, balance(wx))
+        assertEquals(7_600L, balance(bank))
+    }
+
+    @Test fun calibratedWechatNoticeMovesToCmbWithoutCreditingChange() = runBlocking {
+        val cmb = card("招商银行", "5678")
+        val wx = wallet(PayChannel.WECHAT)
+        val id = pay(PayChannel.WECHAT, at)
+        assertEquals(8_800L, balance(wx))
+        accounts.updateBalance(wx, 7_654L, at + 2_000)
+        repeat(2) { BankSms.handle(db, "95555", "尾号5678消费12元，商户：微信支付-青竹书店", at + 10_000) }
+        assertEquals(id, rows().single().id)
+        assertEquals(cmb, rows().single().accountId)
+        assertEquals(7_654L, balance(wx))
+        assertEquals(8_800L, balance(cmb))
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun calibrationDuringBankReviewSurvivesManualMergeForBothBanks() = runBlocking {
+        val cmb = card("招商银行", "5678")
+        val wx = wallet(PayChannel.WECHAT)
+        val first = pay(PayChannel.WECHAT, at)
+        BankSms.handle(db, "95588", "尾号1234账户微信支付消费12元", at + 10_000)
+        accounts.updateBalance(wx, 9_123L, at + 15_000)
+        assertTrue(BankNotificationLedger.resolve(db, dao.reviews().single().dedupHash, first))
+        assertEquals(9_123L, balance(wx))
+        assertEquals(8_800L, balance(bank))
+        val second = pay(PayChannel.WECHAT, at + 300_000)
+        BankSms.handle(db, "95555", "尾号5678账户微信支付消费12元", at + 310_000)
+        accounts.updateBalance(wx, 7_321L, at + 315_000)
+        assertTrue(CmbBillWriter.resolveDuplicate(db, dao.reviews().single().dedupHash, second))
+        assertEquals(7_321L, balance(wx))
+        assertEquals(8_800L, balance(cmb))
+        assertEquals(2, dao.count())
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun cmbWithoutChannelAlsoPreservesCalibratedPlaceholderNotice() = runBlocking {
+        val cmb = card("招商银行", "5678")
+        val wx = wallet(PayChannel.WECHAT)
+        val id = pay(PayChannel.WECHAT, at, merchant = "")
+        accounts.updateBalance(wx, 9_000L, at + 2_000)
+        BankSms.handle(db, "95555", "尾号5678消费12元，商户：青竹书店", at + 10_000)
+        assertEquals(id, rows().single().id)
+        assertEquals(cmb, rows().single().accountId)
+        assertEquals(9_000L, balance(wx))
+        assertEquals(8_800L, balance(cmb))
     }
 
     @Test fun explicitWalletPaymentsStaySeparateInEitherOrder() = runBlocking {

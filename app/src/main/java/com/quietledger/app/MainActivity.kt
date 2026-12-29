@@ -46,7 +46,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ensureNotificationPermission()
-        pendingRoute = intent?.getStringExtra(EXTRA_WIDGET_ROUTE)
+        // 重建时原始 Intent 仍可能带有已处理的小组件入口，只恢复尚未消费的请求。
+        pendingRoute = if (savedInstanceState == null) {
+            intent?.getStringExtra(EXTRA_WIDGET_ROUTE)
+        } else {
+            savedInstanceState.getString(STATE_PENDING_ROUTE)
+        }
         pendingRelease = ReleaseNotesReminder.forLaunch(this, intent)
         setContent {
             val appContext = applicationContext
@@ -56,14 +61,15 @@ class MainActivity : ComponentActivity() {
             val darkTheme = ThemePreference.isDark(themeMode, isSystemInDarkTheme())
             QuietLedgerTheme(darkTheme = darkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                    val route = pendingRoute
                     AppRoot(
                         themeMode = themeMode,
                         onSelectThemeMode = { mode: ThemeMode ->
                             themeMode = mode
                             ThemeModeStore.write(appContext, mode)
                         },
-                        pendingRoute = pendingRoute,
-                        onConsumedRoute = { pendingRoute = null },
+                        pendingRoute = route,
+                        onConsumedRoute = { if (pendingRoute == route) pendingRoute = null },
                     )
                     if (!requestingNotifications) {
                         pendingRelease?.let { release ->
@@ -76,6 +82,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_PENDING_ROUTE, pendingRoute)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -94,6 +105,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val STATE_PENDING_ROUTE = "pending_widget_route"
         const val EXTRA_WIDGET_ROUTE = "extra_widget_route"
         const val ROUTE_HOME = "home"
         const val ROUTE_LEDGER = "ledger"

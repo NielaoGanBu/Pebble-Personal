@@ -40,7 +40,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background; import androidx.compose.foundation.border; import androidx.compose.foundation.clickable; import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*; import androidx.compose.foundation.lazy.LazyColumn
@@ -62,10 +61,8 @@ import androidx.compose.ui.Alignment; import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip; import androidx.compose.ui.draw.drawBehind; import androidx.compose.ui.geometry.CornerRadius; import androidx.compose.ui.graphics.Brush; import androidx.compose.ui.graphics.Color; import androidx.compose.ui.graphics.PathEffect; import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap; import androidx.compose.ui.graphics.drawscope.Stroke; import androidx.compose.ui.graphics.graphicsLayer; import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource; import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription; import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString; import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow; import androidx.compose.ui.unit.dp; import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -74,7 +71,7 @@ import com.quietledger.app.R; import com.quietledger.app.core.engine.budget.Budg
 import com.quietledger.app.core.model.Money; import com.quietledger.app.core.ui.theme.*
 import com.quietledger.app.core.ui.theme.tabularNumbers
 import com.quietledger.app.feature.ledger.common.*
-/** 首页：整页只有一个滚动容器；2×2 钱包用 `Column` + 两行 `Row` + `weight(1f)`，严禁嵌套 `LazyVerticalGrid`。 */
+/** 首页：整页只有一个滚动容器；钱包是一张分组列表卡，用 `Column` 逐行排布，不嵌套滚动列表。 */
 @Composable
 fun HomeContent(
     state: HomeUiState, onOpenInbox: () -> Unit, onOpenLedger: () -> Unit,
@@ -110,6 +107,7 @@ fun HomeContent(
     var settingsSheet by remember { mutableStateOf(false) }
     // 预算弹层：首页总览卡「一键配置」直接打开月预算与固定存款设置。
     var budgetSheet by remember { mutableStateOf(false) }
+    var manualSheet by manualEntrySession().visible
     val context = LocalContext.current
     val homeVm: HomeViewModel = viewModel(factory = QuietLedgerApp.containerOf(context).homeViewModelFactory)
     var savedBudget by remember { mutableStateOf<BudgetConfigEntity?>(null) }
@@ -128,28 +126,19 @@ fun HomeContent(
         ),
     ) {
         item(key = "home_head") {
-            HomePageHead(state.dateLabel, onOpenSettings, onOpenTheme = { settingsSheet = true })
-            if (captureWarning != null && onOpenCapturePermissions != null) {
-                CaptureWarningBanner(captureWarning, onOpenCapturePermissions)
-                Spacer(Modifier.height(Dimens.cardGap))
-            }
-            if (state.pendingCount > 0) {
-                PendingBanner(state.pendingCount, onOpenInbox); Spacer(Modifier.height(Dimens.cardGap))
-            }
+            HomePageHead(state.dateLabel, onOpenManual = { manualSheet = true }, onOpenTheme = { settingsSheet = true })
         }
         item(key = "home_overview") {
             OverviewCard(state.quota, state.netWorthCents, state.connectedWallets, openBudget)
+            if (state.pendingCount > 0) {
+                Spacer(Modifier.height(Dimens.cardGap))
+                PendingBanner(state.pendingCount, onOpenInbox)
+            }
         }
         item(key = "home_wallets") {
-            SectionHead(stringResource(R.string.section_wallets), action = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SyncAllEntry { (onSyncAll ?: { homeVm.syncAll(context) })() }
-                    AccountManageEntry { managing = true }
-                }
-            }) {
-                // 原型 `.section-note`：11sp/600（不是 caption2 的 650）。
-                QuietLedgerText(stringResource(R.string.section_wallets_note), token = TypeTokens.caption2.copy(weight = 600),
-                    color = QuietLedgerTheme.colors.labelTertiary)
+            SectionHead(stringResource(R.string.section_wallets)) {
+                SyncAllEntry { (onSyncAll ?: { homeVm.syncAll(context) })() }
+                AccountManageEntry { managing = true }
             }
             WalletGrid(
                 wallets = state.wallets + listOfNotNull(state.liability),
@@ -175,6 +164,13 @@ fun HomeContent(
                 onAddBankCard = { addBankCardSheet = true },
             )
         }
+        // 权限提示属于次级信息：放在钱包之后，不与净资产争首屏。
+        if (captureWarning != null && onOpenCapturePermissions != null) {
+            item(key = "home_capture_warning") {
+                Spacer(Modifier.height(Dimens.cardGap))
+                CaptureWarningBanner(captureWarning, onOpenCapturePermissions)
+            }
+        }
     }
     if (settingsSheet) {
         HomeSettingsSheet(
@@ -188,6 +184,14 @@ fun HomeContent(
                 settingsSheet = false
             },
             budgetPoolSpentCents = state.budgetPoolSpentCents,
+        )
+    }
+    if (manualSheet) {
+        ManualEntryFlow(
+            accounts = state.accounts,
+            categories = state.categoryOptions,
+            onRecord = homeVm::recordManual,
+            onDismiss = { manualSheet = false },
         )
     }
     if (managing) {
@@ -274,31 +278,48 @@ fun HomeContent(
         )
     }
 }
-/** 原型 `.icon-btn`：48×48 热区、圆角 14dp、图标 21dp、间距 2dp、`margin-bottom:-6px`。 */
+/** 页头图标按钮：48×48 热区、圆角 14dp、图标 21dp。 */
 object HeadSpec {
-    val ICON_RADIUS = 14.dp; val GLYPH = 21.dp; val GAP = 2.dp; val BOTTOM_OFFSET = (-6).dp
+    val ICON_RADIUS = 14.dp; val GLYPH = 21.dp; val GAP = 2.dp
 }
-/** `.page-head`：四主 Tab 统一左上角眉标（11.5sp）与大标题（25sp Bold），右上角仅保留设置按钮。 */
+/** 页头：日期 + 大标题「今天」；右侧设置为次级图标，「记一笔」固定在最右。 */
 @Composable private fun HomePageHead(
-    dateLabel: String, onOpenSettings: () -> Unit, onOpenTheme: () -> Unit,
+    dateLabel: String, onOpenManual: () -> Unit, onOpenTheme: () -> Unit,
 ) {
     QuietPageHead(
         eyebrow = dateLabel,
-        title = stringResource(R.string.app_name),
+        title = stringResource(R.string.home_title),
         trailing = {
-            Row(Modifier.offset(y = HeadSpec.BOTTOM_OFFSET)) {
-                HeadIconButton(Icons.Filled.Settings, stringResource(R.string.head_theme), onOpenTheme)
-            }
+            HeadIconButton(Icons.Filled.Settings, stringResource(R.string.head_theme), onOpenTheme)
+            Spacer(Modifier.width(HeadSpec.GAP))
+            ManualEntryButton(onOpenManual)
         },
     )
 }
+/** 首页主操作：蓝色「＋ 记一笔」，直接打开手记表单。 */
+@Composable private fun ManualEntryButton(onClick: () -> Unit) {
+    val colors = QuietLedgerTheme.colors
+    val label = stringResource(R.string.home_manual_entry)
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        Modifier.heightIn(min = Dimens.touchTargetMin)
+            .semantics { contentDescription = label }
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.heightIn(min = 38.dp).pressScale(interaction).clip(Dimens.pillShape)
+                .background(QuietLedgerTheme.accentFill).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            LedgerGlyph(GlyphKind.PLUS, colors.white, Modifier.size(16.dp))
+            QuietLedgerText(label, token = TypeTokens.button, color = colors.white, tabular = false, maxLines = 1)
+        }
+    }
+}
 @Composable private fun HeadIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     val colors = QuietLedgerTheme.colors
-    val borderColor = if (QuietLedgerTheme.isDark) {
-        Color.White.copy(alpha = ColorTokens.CARD_BORDER_ALPHA_DARK)
-    } else {
-        Color(ColorTokens.CARD_BORDER_LIGHT)
-    }
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier.size(Dimens.touchTargetMin)
@@ -310,26 +331,18 @@ object HeadSpec {
         Box(
             Modifier.size(38.dp)
                 .clip(RoundedCornerShape(HeadSpec.ICON_RADIUS))
-                .background(colors.bgSecondary)
-                .border(Dimens.cardBorderWidth, borderColor, RoundedCornerShape(HeadSpec.ICON_RADIUS)),
+                .background(colors.bgSecondary),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = colors.label, modifier = Modifier.size(HeadSpec.GLYPH))
+            Icon(icon, contentDescription = null, tint = colors.labelSecondary, modifier = Modifier.size(HeadSpec.GLYPH))
         }
     }
 }
-@Composable private fun SectionHead(
-    title: String,
-    action: (@Composable () -> Unit)? = null,
-    trailing: @Composable () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(top = Dimens.sectionGapTop, bottom = Dimens.sectionGapBottom),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        QuietLedgerText(title, token = TypeTokens.captionStrong, color = QuietLedgerTheme.colors.labelSecondary)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            action?.invoke()
-            trailing()
-        }
+@Composable private fun SectionHead(title: String, actions: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        QuietLedgerText(title, token = TypeTokens.sheetTitle, color = QuietLedgerTheme.colors.label,
+            tabular = false, modifier = Modifier.weight(1f))
+        actions()
     }
 }
 @Composable
@@ -350,14 +363,14 @@ private fun TextLinkHitArea(
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
-            QuietLedgerText(text, token = TypeTokens.footnote.copy(weight = 600), color = QuietLedgerTheme.colors.green)
+            QuietLedgerText(text, token = TypeTokens.footnote.copy(weight = 600), color = QuietLedgerTheme.colors.blue)
         }
     }
 }
 
 /** 一键顺序同步四端入口：48×48 无水波纹热区 + 内层圆角缩放。 */
 @Composable private fun SyncAllEntry(onSyncAll: () -> Unit) =
-    TextLinkHitArea(text = stringResource(R.string.wallet_sync), contentDesc = "一键同步", onClick = onSyncAll)
+    TextLinkHitArea(text = "全部同步", contentDesc = "全部同步", onClick = onSyncAll)
 
 /** 「管理账户」入口：48×48 无水波纹热区 + 内层圆角缩放。 */
 @Composable private fun AccountManageEntry(onOpen: () -> Unit) =
@@ -390,8 +403,8 @@ fun AccountManageList(
     onAddBankCard: (() -> Unit)? = null,
 ) {
     val colors = QuietLedgerTheme.colors
-    val pinePrimary = if (QuietLedgerTheme.isDark) colors.green else Color(0xFF194336)
-    val pineSoft = if (QuietLedgerTheme.isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
     // 原型 `.sheet{overflow-y:auto}`：账户变多时弹层自身滚动，不裁剪「完成」按钮。
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
         .padding(start = Dimens.sheetPaddingX, end = Dimens.sheetPaddingX,
@@ -412,17 +425,17 @@ fun AccountManageList(
             Row(
                 Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
                     .clip(RoundedCornerShape(Dimens.radiusCard))
-                    .background(pineSoft)
-                    .border(1.dp, pinePrimary.copy(alpha = 0.25f), RoundedCornerShape(Dimens.radiusCard))
+                    .background(accentSoft)
+                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(Dimens.radiusCard))
                     .semantics { contentDescription = "添加银行卡" }
                     .clickable(role = Role.Button, onClick = onAddBankCard)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                LedgerGlyph(GlyphKind.PLUS, pinePrimary, Modifier.size(14.dp))
+                LedgerGlyph(GlyphKind.PLUS, accent, Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
-                QuietLedgerText("添加银行卡", token = TypeTokens.button, color = pinePrimary, tabular = false)
+                QuietLedgerText("添加银行卡", token = TypeTokens.button, color = accent, tabular = false)
             }
         }
         // 原型 `.btn.btn-text.btn-lg`：透明底、label2 字、min-height 52px、16sp。
@@ -451,7 +464,7 @@ fun AccountManageList(
             }
         }
         QuietLedgerText(if (card.isEnabled) "已启用" else "未启用", token = TypeTokens.caption2.copy(weight = 600),
-            color = if (card.isEnabled) colors.green else colors.labelTertiary, tabular = false, maxLines = 1)
+            color = if (card.isEnabled) colors.blue else colors.labelTertiary, tabular = false, maxLines = 1)
     }
 }
 /** 令牌 `pendingBanner`：8dp 圆点 + 4dp 同色光晕；标题 15/650、副标题 11/500。 */
@@ -462,14 +475,17 @@ object PendingSpec {
 @Composable
 private fun CaptureWarningBanner(message: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = QuietLedgerTheme.colors
+    // 单行入口：右侧已有「去设置」，正文去掉「，点击前往…」尾句。
     Row(modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin).clip(RoundedCornerShape(Dimens.radiusCard))
-        .background(colors.red.copy(alpha = 0.12f)).clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 13.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        LedgerGlyph(GlyphKind.SCAN, colors.red, Modifier.size(16.dp))
-        QuietLedgerText(message, token = TypeTokens.footnote.copy(weight = 600), color = colors.red,
-            tabular = false, maxLines = 2, modifier = Modifier.weight(1f))
-        LedgerGlyph(GlyphKind.CHEVRON, colors.red.copy(alpha = 0.8f), Modifier.size(16.dp))
+        .clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(PendingSpec.DOT).clip(CircleShape).background(colors.orange))
+        QuietLedgerText(message.substringBefore("，点击"), token = TypeTokens.footnote, color = colors.labelSecondary,
+            tabular = false, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        QuietLedgerText("去设置", token = TypeTokens.footnote.copy(weight = 600), color = colors.blue,
+            tabular = false, maxLines = 1)
+        LedgerGlyph(GlyphKind.CHEVRON, colors.blue, Modifier.size(14.dp))
     }
 }
 @Composable
@@ -485,26 +501,25 @@ fun PendingBanner(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier
             Box(Modifier.size(PendingSpec.DOT).clip(CircleShape).background(colors.orange))
         }
         Column(Modifier.weight(1f)) {
-            QuietLedgerText(stringResource(R.string.pending_title, count), token = PendingSpec.TITLE, color = colors.orange)
+            QuietLedgerText(stringResource(R.string.pending_title, count), token = PendingSpec.TITLE, color = colors.label)
             QuietLedgerText(stringResource(R.string.pending_sub), token = PendingSpec.SUB,
-                color = colors.orange.copy(alpha = 0.85f))
+                color = colors.labelSecondary)
         }
         // 原型 `#pending-slot` 右侧是 `ic-chevron` 右箭头。
         LedgerGlyph(GlyphKind.CHEVRON, colors.orange.copy(alpha = 0.8f), Modifier.size(16.dp))
     }
 }
-/** 钱包卡令牌：112dp 最小高、12dp 间距、26dp 图标、标题 footnote 13/550、余额 27sp。 */
+/** 钱包分组列表的间距、行高及图标尺寸。 */
 object WalletGridSpec {
-    const val COLUMNS = 2; const val ORANGE_TINT = 0.14f
-    val TITLE = TypeTokens.footnote.copy(weight = 550)
-    val MIN_HEIGHT = 112.dp; val GAP = 12.dp; val PADDING_X = 15.dp; val PADDING_TOP = 14.dp
-    val PADDING_BOTTOM = 15.dp; val ICON_SIZE = 26.dp; val ICON_RADIUS = 7.dp; val ICON_GLYPH = 15.dp
-    val TOP_ROW_HEIGHT = 30.dp; val ICON_GAP = 7.dp; val BALANCE_GAP = 8.dp
-    /** 令牌 `walletCard.subtitle`：11sp/550（caption2 原为 650）。 */
+    val PADDING_X = 15.dp
     val SUBTITLE = TypeTokens.caption2.copy(weight = 550)
-    val SYNC_VISUAL_HEIGHT = 28.dp; val SYNC_RADIUS = 7.dp
+    val SYNC_VISUAL_HEIGHT = 30.dp
+    val ROW_MIN_HEIGHT = 64.dp; val ROW_ICON = 34.dp; val ROW_ICON_RADIUS = 9.dp; val ROW_ICON_GLYPH = 19.dp
+    val ROW_GAP = 12.dp
+    /** 系统字号超过此倍率时，余额换到名称下方，避免与名称互相挤压。 */
+    const val STACK_FONT_SCALE = 1.25f
 }
-/** 2×2 核心资产钱包网格 + 存款基金全宽横向横幅卡片。 */
+/** 钱包分组列表：一张卡内逐行展示资产、负债与存款基金，未绑定银行卡时末行给出低优先级添加入口。 */
 @Composable
 fun WalletGrid(
     wallets: List<WalletCardModel>,
@@ -514,9 +529,9 @@ fun WalletGrid(
     onSyncWalletDeep: ((WalletCardModel) -> Unit)? = null,
     onAddBankCard: (() -> Unit)? = null,
 ) {
-    val gridWallets = wallets.filter { !it.isSavingsFund }
-    val savingsFund = wallets.firstOrNull { it.isSavingsFund }
-    val showAddBankCardTile = onAddBankCard != null && gridWallets.none { it.typeName == "BANK_CARD" }
+    // 存款基金不计入净资产，固定排在其他账户之后。
+    val rows = wallets.filter { !it.isSavingsFund } + wallets.filter { it.isSavingsFund }
+    val showAddBankCard = onAddBankCard != null && wallets.none { it.typeName == "BANK_CARD" }
     var syncingId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(syncingId) {
         if (syncingId != null) {
@@ -524,103 +539,60 @@ fun WalletGrid(
             syncingId = null
         }
     }
-    val slots: List<WalletCardModel?> = if (showAddBankCardTile) {
-        gridWallets + listOf(null)
-    } else {
-        gridWallets
-    }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WalletGridSpec.GAP)) {
-        slots.chunked(WalletGridSpec.COLUMNS).forEach { line ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WalletGridSpec.GAP)) {
-                line.forEach { wallet ->
-                    if (wallet == null) {
-                        AddBankCardGridTile(onClick = { onAddBankCard?.invoke() }, modifier = Modifier.weight(1f))
-                    } else {
-                        val allowDeepSync = wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.BANK_CARD ||
-                            wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.WECHAT ||
-                            wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.ALIPAY
-                        WalletCard(
-                            wallet = wallet,
-                            isSyncing = syncingId == wallet.accountId,
-                            onClick = { onWalletClick(wallet) },
-                            onSync = {
-                                syncingId = wallet.accountId
-                                onSyncWallet(wallet)
-                            },
-                            onLongSync = if (allowDeepSync && onSyncWalletDeep != null) {
-                                {
-                                    syncingId = wallet.accountId
-                                    onSyncWalletDeep(wallet)
-                                }
-                            } else null,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                repeat(WalletGridSpec.COLUMNS - line.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        if (savingsFund != null) {
-            SavingsFundBannerCard(savingsFund, onClick = { onWalletClick(savingsFund) })
-        }
-    }
-}
-@Composable
-private fun AddBankCardGridTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val pinePrimary = if (isDark) colors.green else Color(0xFF194336)
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
-    val dashColor = if (isDark) colors.green.copy(alpha = 0.38f) else Color(0x42194336)
-    val tileBg = if (isDark) colors.bgSecondary else Color(0xFFFAF9F5)
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier.fillMaxWidth().heightIn(min = WalletGridSpec.MIN_HEIGHT)
-            .pressScale(interaction)
-            .clip(Dimens.walletCardShape)
-            .background(tileBg)
-            .drawBehind {
-                val strokePx = 1.4.dp.toPx()
-                val r = 16.dp.toPx()
-                drawRoundRect(
-                    color = dashColor,
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(
-                        width = strokePx,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-                    ),
+    QuietLedgerCard(modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
+            rows.forEachIndexed { index, wallet ->
+                if (index > 0) WalletRowDivider()
+                val allowDeepSync = wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.BANK_CARD ||
+                    wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.WECHAT ||
+                    wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.ALIPAY
+                WalletCard(
+                    wallet = wallet,
+                    isSyncing = syncingId == wallet.accountId,
+                    onClick = { onWalletClick(wallet) },
+                    onSync = {
+                        syncingId = wallet.accountId
+                        onSyncWallet(wallet)
+                    },
+                    onLongSync = if (allowDeepSync && onSyncWalletDeep != null) {
+                        {
+                            syncingId = wallet.accountId
+                            onSyncWalletDeep(wallet)
+                        }
+                    } else null,
                 )
             }
-            .semantics { contentDescription = "添加银行卡" }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(WalletGridSpec.PADDING_X, WalletGridSpec.PADDING_TOP,
-                WalletGridSpec.PADDING_X, WalletGridSpec.PADDING_BOTTOM),
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = WalletGridSpec.TOP_ROW_HEIGHT),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(WalletGridSpec.ICON_GAP),
-            ) {
-                Box(
-                    Modifier.size(WalletGridSpec.ICON_SIZE).clip(RoundedCornerShape(WalletGridSpec.ICON_RADIUS))
-                        .background(pineSoft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LedgerGlyph(GlyphKind.PLUS, pinePrimary, Modifier.size(WalletGridSpec.ICON_GLYPH))
-                }
-                QuietLedgerText("添加银行卡", token = WalletGridSpec.TITLE, color = pinePrimary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (showAddBankCard) {
+                if (rows.isNotEmpty()) WalletRowDivider()
+                AddBankCardGridTile(onClick = { onAddBankCard?.invoke() })
             }
-            Spacer(Modifier.height(WalletGridSpec.BALANCE_GAP))
-            QuietLedgerText("点击绑定", token = TypeTokens.subheadline.copy(weight = 650),
-                color = colors.label, maxLines = 1)
-            Spacer(Modifier.height(4.dp))
-            QuietLedgerText("设置银行与尾号", token = WalletGridSpec.SUBTITLE,
-                color = colors.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+/** 行间细线从文字列起画，图标列留白。 */
+@Composable private fun WalletRowDivider() {
+    Box(Modifier.padding(start = WalletGridSpec.PADDING_X + WalletGridSpec.ROW_ICON + WalletGridSpec.ROW_GAP)
+        .fillMaxWidth().height(Dimens.tabBarTopLine).background(QuietLedgerTheme.colors.separator))
+}
+/** 列表末行「添加银行卡」：纯文字操作，不占用卡片级视觉。 */
+@Composable
+private fun AddBankCardGridTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = QuietLedgerTheme.colors.blue
+    Row(
+        modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = WalletGridSpec.PADDING_X, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WalletGridSpec.ROW_GAP),
+    ) {
+        Box(Modifier.width(WalletGridSpec.ROW_ICON), contentAlignment = Alignment.Center) {
+            LedgerGlyph(GlyphKind.PLUS, accent, Modifier.size(16.dp))
+        }
+        QuietLedgerText("添加银行卡", token = TypeTokens.footnote.copy(weight = 550), color = accent,
+            tabular = false, modifier = Modifier.weight(1f))
+    }
+}
+/** 钱包行：图标与名称在左，余额在右；行尾 48dp 固定为同步按钮，不支持同步的账户显示箭头。 */
 @Composable
 private fun WalletCard(
     wallet: WalletCardModel,
@@ -632,58 +604,67 @@ private fun WalletCard(
 ) {
     val colors = QuietLedgerTheme.colors
     val style = LedgerVisuals.ofAccountType(wallet.typeName)
-    val showSync = wallet.syncTarget != null
-    val interaction = remember { MutableInteractionSource() }
-    val syncInteraction = remember { MutableInteractionSource() }
-    QuietLedgerCard(
-        modifier.fillMaxWidth().heightIn(min = WalletGridSpec.MIN_HEIGHT)
-            .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
-        shape = Dimens.walletCardShape,
+    val fundUnavailable = wallet.isSavingsFund && wallet.balanceCents == null
+    // 未校准余额按 ¥0.00 展示，支持负值；存款记录异常时不给出金额。
+    val displayCents = wallet.balanceCents ?: 0L
+    val negPrefix = if (!wallet.isLiability && displayCents < 0L) "-" else ""
+    val balanceText = if (fundUnavailable) "暂不可用" else {
+        LiabilityWallet.amountPrefix(wallet.isLiability) + negPrefix + "¥" + Money.format(displayCents).removePrefix("-")
+    }
+    val stacked = LocalDensity.current.fontScale > WalletGridSpec.STACK_FONT_SCALE ||
+        balanceText.length > 12 || wallet.name.length > 8
+    val balanceColor = when {
+        fundUnavailable -> colors.labelSecondary
+        wallet.isLiability -> colors.red
+        displayCents < 0L -> colors.red
+        else -> colors.label
+    }
+    val subtitleText = when {
+        fundUnavailable -> wallet.subtitle
+        wallet.isSavingsFund -> "不计入总净资产"
+        !wallet.isLiability && displayCents < 0L -> "${wallet.subtitle} · 待校准"
+        else -> wallet.subtitle
+    }
+    val balance: @Composable () -> Unit = {
+        FitAmountText(balanceText,
+            token = TypeTokens.walletBalance.copy(sizeSp = 17, weight = 650, lineHeightSp = 22, letterSpacingSp = -0.3f),
+            color = balanceColor,
+            modifier = Modifier.tabularNumbers())
+    }
+    Row(
+        modifier.fillMaxWidth().heightIn(min = WalletGridSpec.ROW_MIN_HEIGHT)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = WalletGridSpec.PADDING_X, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(WalletGridSpec.PADDING_X, WalletGridSpec.PADDING_TOP,
-                WalletGridSpec.PADDING_X, WalletGridSpec.PADDING_BOTTOM)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = WalletGridSpec.TOP_ROW_HEIGHT),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(WalletGridSpec.ICON_GAP)) {
-                    Box(Modifier.size(WalletGridSpec.ICON_SIZE).clip(RoundedCornerShape(WalletGridSpec.ICON_RADIUS))
-                        .background(LedgerVisuals.container(style)), contentAlignment = Alignment.Center) {
-                        LedgerGlyph(style.kind, LedgerVisuals.foreground(style.tint), Modifier.size(WalletGridSpec.ICON_GLYPH))
-                    }
-                    QuietLedgerText(wallet.name, token = WalletGridSpec.TITLE, color = colors.labelSecondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (showSync) SyncPill(isSyncing = isSyncing, modifier = Modifier.pressScale(syncInteraction))
-                }
-                Spacer(Modifier.height(WalletGridSpec.BALANCE_GAP))
-                // 余额默认展示 ¥0.00（已校准后展示实时余额，支持负值；仅保留一处 Money.format 兼容规格测试）。
-                val displayCents = wallet.balanceCents ?: 0L
-                val negPrefix = if (!wallet.isLiability && displayCents < 0L) "-" else ""
-                QuietLedgerText(
-                    LiabilityWallet.amountPrefix(wallet.isLiability) + negPrefix + "¥" +
-                        Money.format(displayCents).removePrefix("-"),
-                    token = TypeTokens.walletBalance,
-                    color = when {
-                        wallet.isLiability -> colors.red
-                        displayCents < 0L -> colors.red
-                        else -> colors.label
-                    },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.tabularNumbers())
-                val subtitleText = if (!wallet.isLiability && displayCents < 0L) {
-                    "${wallet.subtitle} · 待校准"
-                } else {
-                    wallet.subtitle
-                }
+        Box(Modifier.size(WalletGridSpec.ROW_ICON).clip(RoundedCornerShape(WalletGridSpec.ROW_ICON_RADIUS))
+            .background(LedgerVisuals.container(style)), contentAlignment = Alignment.Center) {
+            LedgerGlyph(style.kind, LedgerVisuals.foreground(style.tint), Modifier.size(WalletGridSpec.ROW_ICON_GLYPH))
+        }
+        Spacer(Modifier.width(WalletGridSpec.ROW_GAP))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            QuietLedgerText(wallet.name, token = TypeTokens.subheadline, color = colors.label,
+                maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
+            if (subtitleText.isNotBlank()) {
                 QuietLedgerText(subtitleText, token = WalletGridSpec.SUBTITLE, color = colors.labelSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            // 点击热区独立于 30dp 顶行，作为卡片内的 48×48 无水波纹覆盖层，视觉反馈由内层胶囊承担。
-            if (showSync) SyncHitArea(onSync, syncInteraction, Modifier.align(Alignment.TopEnd), onLongSync = onLongSync)
+            if (stacked) balance()
+        }
+        if (!stacked) {
+            Spacer(Modifier.width(8.dp))
+            balance()
+        }
+        if (wallet.syncTarget != null) {
+            SyncHitArea(isSyncing, onSync, onLongSync)
+        } else {
+            Box(Modifier.size(Dimens.touchTargetMin), contentAlignment = Alignment.Center) {
+                LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(15.dp))
+            }
         }
     }
 }
-@Composable private fun SyncPill(isSyncing: Boolean = false, modifier: Modifier = Modifier) {
+@Composable private fun SyncPill(isSyncing: Boolean, modifier: Modifier = Modifier) {
     val colors = QuietLedgerTheme.colors
     val rotation = if (isSyncing) {
         val transition = rememberInfiniteTransition(label = "wallet_sync_spin")
@@ -695,77 +676,33 @@ private fun WalletCard(
         )
         angle
     } else 0f
-    Row(
-        modifier.height(WalletGridSpec.SYNC_VISUAL_HEIGHT).clip(RoundedCornerShape(WalletGridSpec.SYNC_RADIUS))
-            .background(colors.green.copy(alpha = 0.11f)).padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    Box(
+        modifier.size(WalletGridSpec.SYNC_VISUAL_HEIGHT).clip(CircleShape).background(colors.blue.copy(alpha = 0.10f)),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             Icons.Filled.Refresh,
             contentDescription = null,
-            tint = colors.green,
-            modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = rotation },
+            tint = colors.blue,
+            modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = rotation },
         )
-        QuietLedgerText(stringResource(R.string.wallet_sync), token = TypeTokens.caption2.copy(weight = 700),
-            color = colors.green)
     }
 }
-@Composable
-private fun SavingsFundBannerCard(wallet: WalletCardModel, onClick: () -> Unit) {
-    val colors = QuietLedgerTheme.colors
-    val style = LedgerVisuals.ofAccountType(wallet.typeName)
-    val interaction = remember { MutableInteractionSource() }
-    val displayCents = wallet.balanceCents ?: 0L
-    QuietLedgerCard(
-        Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin).pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
-        shape = Dimens.walletCardShape,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = WalletGridSpec.PADDING_X, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
-                    .background(LedgerVisuals.container(style)),
-                contentAlignment = Alignment.Center,
-            ) {
-                LedgerGlyph(style.kind, LedgerVisuals.foreground(style.tint), Modifier.size(19.dp))
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                QuietLedgerText(wallet.name, token = TypeTokens.subheadline, color = colors.label, maxLines = 1)
-                QuietLedgerText(wallet.subtitle, token = WalletGridSpec.SUBTITLE, color = colors.labelSecondary, maxLines = 1)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuietLedgerText(
-                    if (wallet.balanceCents == null) "暂不可用" else "¥" + Money.format(displayCents),
-                    token = TypeTokens.netWorth,
-                    color = colors.green,
-                    maxLines = 1,
-                    modifier = Modifier.tabularNumbers(),
-                )
-                LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(15.dp))
-            }
-        }
-    }
-}
+/** 行内同步：48×48 独立热区；点击常规同步，长按深度同步。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun SyncHitArea(
+    isSyncing: Boolean,
     onSync: () -> Unit,
-    interactionSource: MutableInteractionSource,
-    modifier: Modifier = Modifier,
-    onLongSync: (() -> Unit)? = null,
+    onLongSync: (() -> Unit)?,
 ) {
     val label = stringResource(R.string.wallet_sync)
     val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier.padding(end = 5.dp, top = 5.dp).size(Dimens.touchTargetMin)
-            .clip(RoundedCornerShape(WalletGridSpec.SYNC_RADIUS))
+        Modifier.size(Dimens.touchTargetMin)
             .semantics { contentDescription = label }
             .combinedClickable(
-                interactionSource = interactionSource,
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onSync,
@@ -776,184 +713,124 @@ private fun SavingsFundBannerCard(wallet: WalletCardModel, onClick: () -> Unit) 
                     }
                 } else null,
             ),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        SyncPill(isSyncing, Modifier.pressScale(interaction))
+    }
 }
 object OverviewSpec {
     val PADDING_TOP = 15.dp; val PADDING_X = 16.dp; val PADDING_BOTTOM = 14.dp
     val BAR_HEIGHT = 4.dp; val BAR_RADIUS = 2.dp; val BAR_TOP_GAP = 13.dp
-    val NOTE_TOP_GAP = 4.dp; val FOOTNOTE_TOP_GAP = 9.dp; val COLUMN_GAP = 12.dp; val LABEL_GAP = 3.dp
+    val FOOTNOTE_TOP_GAP = 6.dp; val COLUMN_GAP = 12.dp; val LABEL_GAP = 3.dp
+    /** 首屏主数字：总净资产。 */
+    val NET_WORTH = TypeTokens.largeTitle.copy(sizeSp = 40, lineHeightSp = 48, letterSpacingSp = -1.2f)
 }
 /**
- * 首页「松间月色」预算卡（26dp 圆角）：
- * - 左侧「今日可花」大号等宽数字（小数部分缩小 + alpha 0.78f）+ 超支/剩余胶囊徽章 + AnimatedContent 过渡；
- * - 右侧 62dp 环形预算进度条（带百分比数字），750ms 展开描边；
- * - 下方细分割线后左列「总净资产 · N 个钱包」、右列「月预算 / 固定存款 / 剩余天数」。
+ * 首页总览白卡：
+ * - 主信息是「总净资产」大号数字，放不下时自动缩小字号；
+ * - 细分割线下为次级的「今日可花」：已设预算显示额度、环形进度与预算构成，未设预算整行可点进入设置。
  */
 @Composable
 fun OverviewCard(
     quota: BudgetCalculator.Outcome, netWorthCents: Long, connectedWallets: Int,
     onSetupBudget: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    val heroText = Color(0xFFF3F4E9)
-    val heroSub = Color(0xFFB2CAC8)
-    val heroMint = Color(0xFFC1EADC)
-    val heroCoral = Color(0xFFFF9DA0)
-    val interaction = remember { MutableInteractionSource() }
-
-    Box(
-        modifier.fillMaxWidth()
-            .pressScale(interaction)
-            .clip(Dimens.heroCardShape)
-            .background(Color(0xFF233C41))
-            .border(Dimens.cardBorderWidth, Color.White.copy(alpha = 0.08f), Dimens.heroCardShape),
-    ) {
-        Column(
-            Modifier.padding(
-                OverviewSpec.PADDING_X, 0.dp,
-                OverviewSpec.PADDING_X, OverviewSpec.PADDING_BOTTOM,
-            ),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(OverviewSpec.COLUMN_GAP),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 外层先留出进度环，内层优先量出文字，月景只用剩余宽度。
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.padding(top = OverviewSpec.PADDING_TOP, bottom = 14.dp)) {
-                        QuietLedgerText(
-                            stringResource(R.string.overview_today_quota),
-                            token = TypeTokens.footnote,
-                            color = heroSub,
-                        )
-                        when (quota) {
-                            is BudgetCalculator.Outcome.Ready -> ReadyQuota(quota, heroText, heroMint, heroCoral)
-                            BudgetCalculator.Outcome.NotConfigured -> NoBudget(onSetupBudget, heroSub, heroMint)
-                        }
-                    }
-                    Image(
-                        painter = painterResource(R.drawable.home_moonlit_pines),
-                        contentDescription = null,
-                        modifier = Modifier.weight(1f).padding(start = 4.dp).heightIn(max = 88.dp),
-                    )
+    val colors = QuietLedgerTheme.colors
+    QuietLedgerCard(modifier.fillMaxWidth(), shape = Dimens.heroCardShape) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(OverviewSpec.PADDING_X, OverviewSpec.PADDING_TOP,
+                OverviewSpec.PADDING_X, OverviewSpec.PADDING_BOTTOM)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OverviewSpec.COLUMN_GAP)) {
+                    QuietLedgerText(stringResource(R.string.overview_net_worth), token = TypeTokens.subheadline,
+                        color = colors.labelSecondary, tabular = false, modifier = Modifier.weight(1f))
+                    QuietLedgerText(stringResource(R.string.overview_wallets_connected, connectedWallets),
+                        token = TypeTokens.footnote, color = colors.labelSecondary)
                 }
-                if (quota is BudgetCalculator.Outcome.Ready) {
-                    val pool = (quota.config.monthlyLimitCents - quota.config.fixedReserveCents).coerceAtLeast(1L)
-                    val ratio = ((quota.spentBeforeTodayCents + quota.spentTodayCents).toFloat() / pool).coerceIn(0f, 1f)
-                    val overspent = quota.overspentCents > 0L
-                    BudgetRing(
-                        ratio = ratio,
-                        ringColor = if (overspent) heroCoral else Color(0xFFA1D4C3),
-                        textColor = heroText,
-                    )
+                AnimatedContent(
+                    targetState = netWorthCents,
+                    transitionSpec = {
+                        (slideInVertically { it / 4 } + fadeIn(tween(220))) togetherWith
+                            (slideOutVertically { -it / 4 } + fadeOut(tween(180)))
+                    },
+                    label = "hero_net_worth",
+                ) { cents ->
+                    FitAmountText(Money.formatYuan(cents), token = OverviewSpec.NET_WORTH,
+                        color = if (cents < 0L) colors.red else colors.label,
+                        modifier = Modifier.fillMaxWidth().padding(top = OverviewSpec.LABEL_GAP).tabularNumbers())
                 }
             }
-
-            Box(Modifier.fillMaxWidth().height(Dimens.tabBarTopLine).background(Color(0xFF486166)))
-            Spacer(Modifier.height(11.dp))
-
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column {
-                    QuietLedgerText(
-                        stringResource(R.string.overview_net_worth) + " · " +
-                            stringResource(R.string.overview_wallets_connected, connectedWallets),
-                        token = TypeTokens.caption2,
-                        color = heroSub,
-                    )
-                    AnimatedContent(
-                        targetState = netWorthCents,
-                        transitionSpec = {
-                            (slideInVertically { it / 4 } + fadeIn(tween(220))) togetherWith
-                                (slideOutVertically { -it / 4 } + fadeOut(tween(180)))
-                        },
-                        label = "hero_net_worth",
-                    ) { targetNetWorth ->
-                        QuietLedgerText(
-                            Money.formatYuan(targetNetWorth),
-                            token = TypeTokens.netWorth,
-                            color = if (targetNetWorth < 0L) heroCoral else heroText,
-                            modifier = Modifier.padding(top = 2.dp).tabularNumbers(),
-                        )
-                    }
-                }
-                if (quota is BudgetCalculator.Outcome.Ready) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        QuietLedgerText(
-                            "月预算 ${Money.formatYuan(quota.config.monthlyLimitCents)} · 存款 ${Money.formatYuan(quota.config.fixedReserveCents)}",
-                            token = TypeTokens.caption2,
-                            color = heroSub,
-                            maxLines = 1,
-                        )
-                        QuietLedgerText(
-                            "本月剩余 ${quota.remainingDays} 天",
-                            token = TypeTokens.labelSmall,
-                            color = heroText.copy(alpha = 0.88f),
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                }
+            Box(Modifier.padding(horizontal = OverviewSpec.PADDING_X).fillMaxWidth()
+                .height(Dimens.tabBarTopLine).background(colors.separator))
+            when (quota) {
+                is BudgetCalculator.Outcome.Ready -> ReadyQuota(quota)
+                BudgetCalculator.Outcome.NotConfigured -> BudgetSetupRow(onSetupBudget)
             }
         }
     }
 }
-@Composable private fun ReadyQuota(
-    quota: BudgetCalculator.Outcome.Ready,
-    heroText: Color,
-    heroMint: Color,
-    heroCoral: Color,
-) {
+/** 已设预算：「今日可花」额度 + 环形进度，下方一行说明预算构成；超支时额度与说明转红。 */
+@Composable private fun ReadyQuota(quota: BudgetCalculator.Outcome.Ready) {
+    val colors = QuietLedgerTheme.colors
     val overspent = quota.overspentCents > 0L
-    val displayCents = quota.displayQuotaCents.coerceAtLeast(0L)
-    AnimatedContent(
-        targetState = displayCents,
-        transitionSpec = {
-            (slideInVertically { it / 4 } + fadeIn(tween(240))) togetherWith
-                (slideOutVertically { -it / 4 } + fadeOut(tween(180)))
-        },
-        label = "hero_quota",
-    ) { cents ->
-        val full = "¥" + Money.format(cents)
-        val dotIdx = full.indexOf('.')
-        val styled = if (dotIdx >= 0) {
-            AnnotatedString.Builder().apply {
-                append(full.substring(0, dotIdx))
-                pushStyle(SpanStyle(fontSize = 20.sp, color = (if (overspent) heroCoral else heroText).copy(alpha = 0.78f)))
-                append(full.substring(dotIdx))
-                pop()
-            }.toAnnotatedString()
-        } else AnnotatedString(full)
+    val pool = (quota.config.monthlyLimitCents - quota.config.fixedReserveCents).coerceAtLeast(1L)
+    val ratio = ((quota.spentBeforeTodayCents + quota.spentTodayCents).toFloat() / pool).coerceIn(0f, 1f)
+    Column(Modifier.fillMaxWidth().padding(horizontal = OverviewSpec.PADDING_X, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OverviewSpec.COLUMN_GAP)) {
+            Column(Modifier.weight(1f)) {
+                QuietLedgerText(stringResource(R.string.overview_today_quota), token = TypeTokens.footnote,
+                    color = colors.labelSecondary, tabular = false)
+                AnimatedContent(
+                    targetState = quota.displayQuotaCents.coerceAtLeast(0L),
+                    transitionSpec = {
+                        (slideInVertically { it / 4 } + fadeIn(tween(240))) togetherWith
+                            (slideOutVertically { -it / 4 } + fadeOut(tween(180)))
+                    },
+                    label = "hero_quota",
+                ) { cents ->
+                    FitAmountText("¥" + Money.format(cents), token = TypeTokens.sheetTitle,
+                        color = if (overspent) colors.red else colors.label,
+                        modifier = Modifier.padding(top = 2.dp).tabularNumbers())
+                }
+                if (overspent) {
+                    QuietLedgerText(stringResource(R.string.overview_overspent, "¥" + Money.format(quota.overspentCents)),
+                        token = TypeTokens.footnote.copy(weight = 600), color = colors.red,
+                        modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            BudgetRing(ratio = ratio, ringColor = if (overspent) colors.red else colors.blue, textColor = colors.label)
+        }
         QuietLedgerText(
-            styled,
-            token = TypeTokens.overviewValue,
-            color = if (overspent) heroCoral else heroText,
-            modifier = Modifier.padding(top = OverviewSpec.LABEL_GAP).tabularNumbers(),
-        )
-    }
-    val badgeColor = if (overspent) heroCoral else heroMint
-    val badgeText = if (overspent) {
-        stringResource(R.string.overview_overspent, "¥" + Money.format(quota.overspentCents))
-    } else {
-        "预算内 · 剩余 ${quota.remainingDays} 天"
-    }
-    Box(
-        Modifier.padding(top = 6.dp)
-            .clip(Dimens.pillShape)
-            .background(if (overspent) Color(0xFF583E45) else Color(0xFF355753))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        QuietLedgerText(badgeText, token = TypeTokens.caption2.copy(weight = 650), color = badgeColor, tabular = false)
+            stringResource(R.string.overview_budget_footnote, Money.formatYuan(quota.config.monthlyLimitCents),
+                Money.formatYuan(quota.config.fixedReserveCents), quota.remainingDays),
+            token = TypeTokens.labelSmall.copy(weight = 550), color = colors.labelSecondary,
+            modifier = Modifier.padding(top = OverviewSpec.FOOTNOTE_TOP_GAP))
     }
 }
-@Composable private fun NoBudget(onSetupBudget: () -> Unit, heroSub: Color, heroMint: Color) {
-    QuietLedgerText(stringResource(R.string.overview_no_budget), token = TypeTokens.subheadline,
-        color = heroSub, modifier = Modifier.padding(top = OverviewSpec.LABEL_GAP))
-    QuietLedgerText(stringResource(R.string.overview_budget_setup), token = TypeTokens.footnote, color = heroMint,
-        modifier = Modifier.sizeIn(minWidth = Dimens.touchTargetMin, minHeight = Dimens.touchTargetMin)
-            .clickable(onClick = onSetupBudget))
+/** 未设预算：整行都是设置入口，右侧胶囊标明动作。 */
+@Composable private fun BudgetSetupRow(onSetupBudget: () -> Unit) {
+    val colors = QuietLedgerTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .clickable(role = Role.Button, onClick = onSetupBudget)
+            .padding(horizontal = OverviewSpec.PADDING_X, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(OverviewSpec.COLUMN_GAP),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            QuietLedgerText(stringResource(R.string.overview_today_quota), token = TypeTokens.footnote,
+                color = colors.labelSecondary, tabular = false)
+            QuietLedgerText(stringResource(R.string.overview_no_budget), token = TypeTokens.subheadline,
+                color = colors.label, tabular = false)
+        }
+        Box(Modifier.heightIn(min = 34.dp).clip(Dimens.pillShape)
+            .background(colors.blue.copy(alpha = 0.10f)).padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center) {
+            QuietLedgerText(stringResource(R.string.overview_budget_setup), token = TypeTokens.button,
+                color = colors.blue, tabular = false)
+        }
+    }
 }
 @Composable private fun BudgetRing(ratio: Float, ringColor: Color, textColor: Color) {
     val animatedRatio by animateFloatAsState(
@@ -961,13 +838,16 @@ fun OverviewCard(
         animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
         label = "budget_ring_progress",
     )
+    val trackColor = QuietLedgerTheme.colors.fillStrong
     val pct = (animatedRatio * 100f).toInt().coerceIn(0, 100)
-    Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+    // 环随系统字号放大，百分比文字不会压到描边。
+    val ringSize = 54.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val sw = 5.5.dp.toPx()
             val stroke = Stroke(width = sw, cap = StrokeCap.Round)
             drawArc(
-                color = Color(0xFF405C60),
+                color = trackColor,
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -995,19 +875,18 @@ private fun BankCardsSheet(
     onReorderCards: (List<Long>) -> Unit = {},
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val sheetBg = if (isDark) colors.bgSecondary else Color(0xFFFFFFFF)
-    val inkPrimary = if (isDark) colors.label else Color(0xFF15241E)
-    val inkMuted = if (isDark) colors.labelSecondary else Color(0xFF8A9690)
-    val grabberColor = if (isDark) colors.separator else Color(0x2415241E)
-    val pinePrimary = if (isDark) colors.green else Color(0xFF194336)
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
-    val addCardBg = if (isDark) colors.fill else Color(0xFFFAF9F5)
-    val dashColor = if (isDark) colors.green.copy(alpha = 0.38f) else Color(0x42194336)
-    val redAccent = if (isDark) colors.red else Color(0xFFD1433A)
-    val closeColor = if (isDark) colors.labelSecondary else Color(0xFF5A6962)
+    val sheetBg = colors.bgSecondary
+    val inkPrimary = colors.label
+    val inkMuted = colors.labelSecondary
+    val grabberColor = colors.separator
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val addCardBg = colors.fill
+    val dashColor = colors.blue.copy(alpha = 0.38f)
+    val redAccent = colors.red
+    val closeColor = colors.labelSecondary
 
     var openedCardId by remember { mutableStateOf<Long?>(null) }
     var confirmingDelete by remember { mutableStateOf<WalletCardModel?>(null) }
@@ -1218,7 +1097,7 @@ private fun BankCardsSheet(
                             isDragging = isDraggingThis,
                             isAnyDragging = draggingCardId != null,
                             dragTranslationY = if (isDraggingThis) dragOffsetY else 0f,
-                            pinePrimary = pinePrimary,
+                            accent = accent,
                             modifier = itemMod,
                             onDraggingOpen = { openedCardId = card.accountId },
                             onOpenChanged = { open ->
@@ -1281,7 +1160,7 @@ private fun BankCardsSheet(
                         style = TypeTokens.footnote.style.copy(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = pinePrimary,
+                            color = accent,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1298,10 +1177,10 @@ private fun BankCardsSheet(
                     )
                 }
                 Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(pineSoft),
+                    Modifier.size(34.dp).clip(CircleShape).background(accentSoft),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LedgerGlyph(GlyphKind.PLUS, pinePrimary, Modifier.size(16.dp))
+                    LedgerGlyph(GlyphKind.PLUS, accent, Modifier.size(16.dp))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -1326,7 +1205,7 @@ private fun BankCardsSheet(
     confirmingDelete?.let { card ->
         AlertDialog(
             onDismissRequest = { confirmingDelete = null },
-            containerColor = if (isDark) colors.bgSecondary else Color(0xFFF6F4EE),
+            containerColor = colors.bgSecondary,
             title = { QuietLedgerText("确认移除「${card.name}」", token = TypeTokens.sheetTitle, color = colors.label, tabular = false) },
             text = {
                 QuietLedgerText(
@@ -1360,7 +1239,7 @@ private fun SwipeableBankCardRow(
     isDragging: Boolean,
     isAnyDragging: Boolean,
     dragTranslationY: Float,
-    pinePrimary: Color,
+    accent: Color,
     modifier: Modifier = Modifier,
     onDraggingOpen: () -> Unit,
     onOpenChanged: (Boolean) -> Unit,
@@ -1393,26 +1272,25 @@ private fun SwipeableBankCardRow(
     val p = progress.value
     val expandedState = p > 0.55f
     val targetBg = when {
-        isDark -> colors.fill
-        expandedState -> Color(0xFFF8F6F1)
-        else -> Color(0xFFF4F2EB)
+        expandedState && !isDark -> colors.fillStrong
+        else -> colors.fill
     }
     val targetBorder = when {
-        isDragging -> pinePrimary
-        expandedState -> Color(0x2ED1433A)
+        isDragging -> accent
+        expandedState -> colors.red.copy(alpha = 0.18f)
         isDark -> Color.White.copy(alpha = 0.08f)
-        else -> Color(0x1415241E)
+        else -> colors.separatorSoft
     }
     val animatedBg by animateColorAsState(targetValue = targetBg, label = "card_bg")
     val animatedBorder by animateColorAsState(targetValue = targetBorder, label = "card_border")
 
-    val inkPrimary = if (isDark) colors.label else Color(0xFF15241E)
-    val inkMuted = if (isDark) colors.labelTertiary else Color(0xFF8A9690)
-    val handleColor = if (isDark) colors.separator else Color(0x2415241E)
-    val gripDotColor = if (isDragging) pinePrimary else if (isDark) colors.labelTertiary else Color(0x4715241E)
-    val pillBg = if (isDark) colors.red.copy(alpha = 0.16f) else Color(0xFFFCECEB)
-    val pillBorder = if (isDark) colors.red.copy(alpha = 0.30f) else Color(0x3DD1433A)
-    val pillFg = if (isDark) colors.red else Color(0xFFD1433A)
+    val inkPrimary = colors.label
+    val inkMuted = colors.labelTertiary
+    val handleColor = colors.separator
+    val gripDotColor = if (isDragging) accent else colors.labelTertiary
+    val pillBg = colors.red.copy(alpha = if (isDark) 0.16f else 0.09f)
+    val pillBorder = colors.red.copy(alpha = 0.28f)
+    val pillFg = colors.red
 
     Box(
         modifier
@@ -1582,10 +1460,9 @@ private fun AddBankCardSheet(
     onConfirm: (name: String, bankName: String, cardLast4: String, onError: (String) -> Unit) -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val pinePrimary = if (isDark) colors.green else Color(0xFF194336)
-    val pineSoft = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFE9F2EE)
-    val embedBg = if (isDark) colors.fill else Color(0xFFF3F1EA)
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val embedBg = colors.fill
 
     var nameDraft by remember { mutableStateOf("") }
     var bankDraft by remember { mutableStateOf("招商银行") }
@@ -1634,7 +1511,7 @@ private fun AddBankCardSheet(
                         onValueChange = { nameDraft = it; errorMsg = null },
                         singleLine = true,
                         textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(pinePrimary),
+                        cursorBrush = SolidColor(accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1658,7 +1535,7 @@ private fun AddBankCardSheet(
                         onValueChange = { bankDraft = it; errorMsg = null },
                         singleLine = true,
                         textStyle = TypeTokens.subheadline.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(pinePrimary),
+                        cursorBrush = SolidColor(accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1670,15 +1547,15 @@ private fun AddBankCardSheet(
                             Box(
                                 Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) pineSoft else embedBg)
-                                    .border(1.dp, if (selected) pinePrimary else colors.separatorSoft, RoundedCornerShape(10.dp))
+                                    .background(if (selected) accentSoft else embedBg)
+                                    .border(1.dp, if (selected) accent else colors.separatorSoft, RoundedCornerShape(10.dp))
                                     .clickable(role = Role.RadioButton) { bankDraft = bank; errorMsg = null },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 QuietLedgerText(
                                     bank,
                                     token = TypeTokens.caption2.copy(weight = if (selected) 650 else 500),
-                                    color = if (selected) pinePrimary else colors.labelSecondary,
+                                    color = if (selected) accent else colors.labelSecondary,
                                     tabular = false,
                                     maxLines = 1,
                                 )
@@ -1711,7 +1588,7 @@ private fun AddBankCardSheet(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         textStyle = TypeTokens.subheadline.style.copy(color = colors.label).tabularNumbers(),
-                        cursorBrush = SolidColor(pinePrimary),
+                        cursorBrush = SolidColor(accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1733,7 +1610,7 @@ private fun AddBankCardSheet(
                 Box(
                     Modifier.weight(1.4f).heightIn(min = Dimens.touchTargetMin)
                         .clip(RoundedCornerShape(Dimens.radiusCard))
-                        .background(pinePrimary.copy(alpha = if (canSubmit) 1f else 0.4f))
+                        .background(QuietLedgerTheme.accentFill.copy(alpha = if (canSubmit) 1f else 0.4f))
                         .clickable(enabled = canSubmit, role = Role.Button) {
                             onConfirm(nameDraft, bankDraft, last4Draft) { err -> errorMsg = err }
                         },

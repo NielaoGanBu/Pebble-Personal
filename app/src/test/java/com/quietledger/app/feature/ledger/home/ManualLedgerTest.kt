@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.core.database.AppDatabase
+import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.manual.ManualEntry
 import com.quietledger.app.core.model.ClassifyTier
+import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
@@ -140,7 +142,7 @@ class ManualLedgerTest {
         assertEquals("null 余额必须保持 null", null, balanceOf())
     }
 
-    // ---- 幂等：同一毫秒同一金额同标题才算重复 ----
+    // ---- 幂等：同账户同方向，按分钟、金额和说明去重 ----
 
     @Test
     fun testSameMomentSameAmountIsDuplicated() = runBlocking {
@@ -150,6 +152,48 @@ class ManualLedgerTest {
         assertTrue("同一指纹必须判为重复", second is ManualLedger.Result.Duplicated)
         assertEquals("重复时不能多写行", 1, db.transactionDao().count())
         assertEquals("重复时不能再扣余额", 100_000L - 888L, balanceOf())
+    }
+
+    @Test
+    fun testSameMinuteAllowsDifferentAccountsAndDirectionsWithOrWithoutTitle() = runBlocking {
+        val otherId = accountId("ALIPAY_BALANCE")
+        db.accountDao().setBalanceValue(otherId, 10_000L, now)
+        for (title in listOf("便利店", "")) {
+            val expense = draft(merchant = title, occurredAt = now - 60_000L)
+            for (d in listOf(expense, expense.copy(accountId = otherId), expense.copy(type = TxType.INCOME))) {
+                val inserted = ManualLedger.record(db, d, now) as ManualLedger.Result.Inserted
+                val retry = d.copy(merchant = " $title ", occurredAt = now - 1L)
+                assertEquals(ManualLedger.Result.Duplicated(inserted.txId), ManualLedger.record(db, retry, now))
+            }
+        }
+        assertEquals(6, db.transactionDao().count())
+        assertEquals(100_000L, balanceOf())
+        assertEquals(10_000L - 2 * 999L, balanceOf("ALIPAY_BALANCE"))
+    }
+
+    @Test
+    fun testLegacyHashOnlyBlocksSameAccountDirectionAndTitle() = runBlocking {
+        val d = draft(merchant = "甲店", occurredAt = now - 50_000L)
+        val legacyId = db.transactionDao().insert(
+            TransactionEntity(
+                type = d.type, accountId = d.accountId, categoryId = d.categoryId,
+                amountCents = d.amountCents, effectiveAmountCents = d.amountCents,
+                merchantRaw = d.merchant, merchantNormalized = d.merchant, itemTitle = d.merchant,
+                reviewStatus = ReviewStatus.USER_CONFIRMED, classifyTier = ClassifyTier.TIER1_MEMORY,
+                dedupHash = DedupHash.txHash(d.occurredAt, d.amountCents, "甲店#manual"),
+                occurredAt = d.occurredAt, createdAt = now,
+            ),
+        )
+        val retry = d.copy(merchant = " 甲店 ", occurredAt = now - 1L)
+        assertEquals(ManualLedger.Result.Duplicated(legacyId), ManualLedger.record(db, retry, now))
+        assertEquals(100_000L, balanceOf())
+        val otherAccount = d.copy(accountId = accountId("ALIPAY_BALANCE"))
+        assertTrue(ManualLedger.record(db, otherAccount, now) is ManualLedger.Result.Inserted)
+        assertTrue(ManualLedger.record(db, d.copy(type = TxType.INCOME), now) is ManualLedger.Result.Inserted)
+        assertTrue(ManualLedger.record(db, d.copy(merchant = "乙店"), now) is ManualLedger.Result.Inserted)
+        assertEquals(ManualLedger.Result.Duplicated(legacyId), ManualLedger.record(db, d, now))
+        assertEquals(4, db.transactionDao().count())
+        assertEquals(100_000L, balanceOf())
     }
 
     /** 同一金额、不同时刻：**必须**都能记上（这是「补两笔同样的饭钱」的真实用法）。 */

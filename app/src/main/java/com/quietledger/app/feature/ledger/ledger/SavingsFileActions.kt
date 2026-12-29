@@ -98,10 +98,10 @@ internal fun SavingsFileActions(problem: String?) {
                 TextButton(enabled = !busy && problem == null, onClick = {
                     save.launch("存款基金-${System.currentTimeMillis()}.json")
                 }) { QuietLedgerText("导出文件", token = TypeTokens.button,
-                    color = if (busy || problem != null) colors.labelTertiary else colors.green) }
+                    color = if (busy || problem != null) colors.labelTertiary else colors.blue) }
                 TextButton(enabled = !busy, onClick = {
                     open.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
-                }) { QuietLedgerText("导入文件", token = TypeTokens.button, color = colors.green) }
+                }) { QuietLedgerText("导入文件", token = TypeTokens.button, color = colors.blue) }
             }
         }
     }
@@ -122,7 +122,7 @@ internal fun SavingsFileActions(problem: String?) {
                         val result = SavingsFundStore.confirm(context, plan)
                         null to (result.problem ?: "存款已更新，新增 ${plan.added} 笔")
                     }
-                }) { QuietLedgerText("确认导入", token = TypeTokens.button, color = colors.green) }
+                }) { QuietLedgerText("确认导入", token = TypeTokens.button, color = colors.blue) }
             },
             dismissButton = { TextButton(onClick = { pending = null }) {
                 QuietLedgerText("取消", token = TypeTokens.button, color = colors.labelSecondary)

@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Wrapper, sample data and the approved release artwork are reviewed separately.
 PINNED = {
+    "docs/screens/dark-home.png": "266f90416b85a5aa31dc08b01fe4f0c0dd569aae353ff6906d059236c7fcb3d5",
+    "docs/screens/dark-inbox.png": "7893f873c45f1e22fb0e69a1c79e1ad610435e8c105cf3ce2522549b739f20c3",
+    "docs/screens/dark-ledger.png": "c1c3424d9a03d6940ce55ef469734d5b0767c8d1904eb6bfa0c0c503a2ff638a",
+    "docs/screens/dark-settings.png": "d6238813d1eb38b69ecff7daaedd853a16b01f3087d46452943d37fb623c2d55",
+    "docs/screens/home.png": "fcafa58cc378db0f33070492e699e4e6d19dd769f1bbf6c7862122344f5a912b",
+    "docs/screens/inbox.png": "f8e68877c9fcd8f36a46e99319712c00304540b4cbe66a97c2b3c0c87dea5c8c",
+    "docs/screens/ledger.png": "9c775279a8d9ee906b3226927be066da129db346c691718abed985129f451922",
+    "docs/screens/settings.png": "7b73de4c6b73a235a567e83f211b6783d3f7b63921b9665ec52228bbdf9ad343",
     "01-home.png": "d02cc182cae8cd2a20829d288f3e734d7377a43272f01c098ce586cc81e7315c",
     "02-ledger.png": "092e4f4472ca40299e78e59c1630ef4409e1d61af64064640751fdeb36c0423a",
     "03-inbox.png": "bc6efd8dfedb58074d33961141dd35184b923f4e68262c3cc1de774a4181631b",

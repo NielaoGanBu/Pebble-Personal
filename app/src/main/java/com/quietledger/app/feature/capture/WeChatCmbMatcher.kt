@@ -15,6 +15,7 @@ import com.quietledger.app.core.engine.wechat.WeChatBillRow
 import com.quietledger.app.core.engine.wechat.WeChatPaymentDetail
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
+import com.quietledger.app.core.model.TimeWindows
 import com.quietledger.app.core.model.TxType
 
 /** 两个方向都在入账事务内运行。金额和分钟只限范围，渠道、商户、方向及一对一关系决定身份。 */
@@ -34,11 +35,22 @@ internal object WeChatCmbMatcher {
         return !AlipayCmbCrossMerger.isPlaceholderMerchant(name) && name == MerchantNormalizer.normalize(b)
     }
 
-    private suspend fun near(db: AppDatabase, cents: Long, at: Long): List<TransactionEntity> {
-        val start = at / MINUTE * MINUTE
-        return db.transactionDao().findByAmountWithin(cents, start, start + MINUTE - 1).filter {
+    // 短信和推送使用各自的送达时间，可能恰好跨过整分。原始账单仍按交易分钟精确配对。
+    private fun noticeWindow(at: Long) =
+        (at - TimeWindows.TRANSFER_WINDOW_MS)..(at + TimeWindows.TRANSFER_WINDOW_MS)
+
+    private suspend fun near(db: AppDatabase, cents: Long, window: LongRange): List<TransactionEntity> {
+        return db.transactionDao().findByAmountWithin(cents, window.first, window.last).filter {
             it.reviewStatus != ReviewStatus.IGNORED && it.refundOfTxId == null && it.alipayBillKey == null
         }
+    }
+
+    private fun possibleMatch(tx: TransactionEntity, review: SyncReviewEntity, notice: Boolean): Boolean {
+        if (!notice && tx.occurredAt / MINUTE != review.occurredAt / MINUTE) return false
+        if (sameShop(tx.merchantRaw, review.merchantRaw)) return true
+        // 缺商户只能作为待核对候选，不能据此自动迁移零钱或绑定订单。
+        return notice && (AlipayCmbCrossMerger.isPlaceholderMerchant(MerchantNormalizer.normalize(tx.merchantRaw)) ||
+            AlipayCmbCrossMerger.isPlaceholderMerchant(MerchantNormalizer.normalize(review.merchantRaw)))
     }
 
     suspend fun bankMatches(
@@ -47,14 +59,14 @@ internal object WeChatCmbMatcher {
         val cards = BankCardLookup.allCmbIds(db.accountDao().getEnabled())
         if (cards.isEmpty()) return emptyList()
         val campus = db.accountDao().findByAccountKey("NEU_CAMPUS")?.id
-        return near(db, review.amountCents, review.occurredAt).filter {
+        return near(db, review.amountCents, noticeWindow(review.occurredAt)).filter {
+            val query = it.cmbBillKey != null || it.dedupHash.startsWith("cmbq:")
             it.accountId in cards && (it.type == TxType.EXPENSE ||
                 it.type == TxType.TRANSFER && campus != null && it.targetAccountId == campus) &&
                 (!forBill || it.wechatBillKey == null) &&
-                (it.cmbBillKey != null || it.dedupHash.startsWith("cmbq:") ||
-                    it.paymentChannel == Channel.WECHAT.name || it.paymentChannel == Channel.TENPAY.name) &&
+                (query || it.paymentChannel == Channel.WECHAT.name || it.paymentChannel == Channel.TENPAY.name) &&
                 it.paymentChannel in setOf("", Channel.UNKNOWN.name, Channel.TENPAY.name, Channel.WECHAT.name) &&
-                sameShop(it.merchantRaw, review.merchantRaw)
+                possibleMatch(it, review, notice = !query)
         }
     }
 
@@ -62,15 +74,17 @@ internal object WeChatCmbMatcher {
         val account = db.accountDao().findByAccountKey(PayChannel.WECHAT.accountKey)?.takeIf { it.isEnabled }
             ?: return emptyList()
         val mask = CaptureRole.PAYMENT_PAGE.bit or CaptureRole.PAYMENT_NOTIFY.bit
+        val notice = !review.dedupHash.startsWith("cmbq:")
         val start = review.occurredAt / MINUTE * MINUTE
-        val confirmed = db.transactionDao().bankReviewsAt(account.id, review.amountCents, false, start, start + MINUTE - 1)
+        val window = if (notice) noticeWindow(review.occurredAt) else start until (start + MINUTE)
+        val confirmed = db.transactionDao().bankReviewsAt(account.id, review.amountCents, false, window.first, window.last)
             .filter { it.resolved && it.fundingHint == "微信零钱" }.mapTo(mutableSetOf()) { it.originTxId }
-        return near(db, review.amountCents, review.occurredAt).filter {
+        return near(db, review.amountCents, window).filter {
             it.accountId == account.id && it.type == TxType.EXPENSE && it.id !in confirmed &&
                 it.paymentChannel != BALANCE && it.cmbBillKey == null &&
                 it.mergedRolesMask and mask != 0 &&
                 (it.mergedRolesMask and CaptureRole.BANK_NOTIFY.bit == 0 || it.wechatBillKey != null) &&
-                it.categoryId != PaymentIntent.SOCIAL_TRANSFER && sameShop(it.merchantRaw, review.merchantRaw)
+                it.categoryId != PaymentIntent.SOCIAL_TRANSFER && possibleMatch(it, review, notice)
         }
     }
 
@@ -116,6 +130,8 @@ internal object WeChatCmbMatcher {
         val original = matches.singleOrNull()
         // 曾经在整屏看到多笔，滚动后只剩一笔可见不代表冲突消失。
         if (!unique || original == null || original.paymentChannel != Channel.WECHAT.name ||
+            !sameShop(original.merchantRaw, review.merchantRaw) ||
+            original.occurredAt / MINUTE != review.occurredAt / MINUTE ||
             prior != null && prior.originTxId != original.id) {
             dao.addReview(review.copy(originTxId = original?.id?.takeIf { unique } ?: 0L))
             return 0L
@@ -142,7 +158,9 @@ internal object WeChatCmbMatcher {
         val candidates = walletMatches(db, review)
         if (candidates.isEmpty()) return null
         val only = candidates.singleOrNull()
-        if (channel == Channel.WECHAT && unique && only != null && moveToCard(db, only, review, campus)) return only.id
+        if (channel == Channel.WECHAT && unique && only != null && sameShop(only.merchantRaw, review.merchantRaw) &&
+            (only.wechatBillKey == null || only.occurredAt / MINUTE == review.occurredAt / MINUTE) &&
+            moveToCard(db, only, review, campus)) return only.id
         db.transactionDao().addReview(review.copy(originTxId = only?.id ?: 0L))
         return 0L
     }

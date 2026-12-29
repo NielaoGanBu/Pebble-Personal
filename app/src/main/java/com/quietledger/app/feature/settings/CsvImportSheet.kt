@@ -68,10 +68,9 @@ fun CsvImportSheet(
 ) {
     val context = LocalContext.current
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val embedBg = if (isDark) colors.fill else Color(0xFFF3F1EA)
-    val pinePrimary = if (isDark) colors.green else Color(0xFF1E7E5E)
-    val pineBg = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFEAF6F1)
+    val embedBg = colors.fill
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
 
     var csvText by remember { mutableStateOf("") }
     var updateBalance by remember { mutableStateOf(false) }
@@ -150,8 +149,8 @@ fun CsvImportSheet(
                     Box(
                         Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(pineBg)
-                            .border(1.dp, pinePrimary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .background(accentSoft)
+                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                             .clickable(role = Role.Button) {
                                 val cm = context.getSystemService(ClipboardManager::class.java)
                                 cm?.setPrimaryClip(ClipData.newPlainText("quietledger_csv_prompt", CsvBillImporter.AI_PROMPT))
@@ -160,7 +159,7 @@ fun CsvImportSheet(
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        QuietLedgerText("复制 AI 整理提示词", token = TypeTokens.button, color = pinePrimary, tabular = false)
+                        QuietLedgerText("复制 AI 整理提示词", token = TypeTokens.button, color = accent, tabular = false)
                     }
                     Box(
                         Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin)
@@ -198,7 +197,7 @@ fun CsvImportSheet(
                         value = csvText,
                         onValueChange = { csvText = it },
                         textStyle = TypeTokens.mono.style.copy(color = colors.label),
-                        cursorBrush = SolidColor(pinePrimary),
+                        cursorBrush = SolidColor(accent),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
                     )
                 }
@@ -209,7 +208,7 @@ fun CsvImportSheet(
                     Box(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (hasErr) colors.red.copy(alpha = 0.1f) else pineBg)
+                            .background(if (hasErr) colors.red.copy(alpha = 0.1f) else accentSoft)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         QuietLedgerText(
@@ -219,7 +218,7 @@ fun CsvImportSheet(
                                 "识别有效流水 ${preview.validCount} 条，预计新增 ${preview.newCount} 条，自动跳过重复 ${preview.duplicateCount} 条，格式异常 ${preview.invalidCount} 条"
                             },
                             token = TypeTokens.footnote.copy(weight = 600),
-                            color = if (hasErr) colors.red else pinePrimary,
+                            color = if (hasErr) colors.red else accent,
                         )
                     }
                 }
@@ -240,8 +239,8 @@ fun CsvImportSheet(
                 ) {
                     Box(
                         Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
-                            .background(if (updateBalance) pinePrimary else Color.Transparent)
-                            .border(1.5.dp, if (updateBalance) pinePrimary else colors.labelTertiary, RoundedCornerShape(5.dp)),
+                            .background(if (updateBalance) QuietLedgerTheme.accentFill else Color.Transparent)
+                            .border(1.5.dp, if (updateBalance) accent else colors.labelTertiary, RoundedCornerShape(5.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (updateBalance) {
@@ -265,7 +264,7 @@ fun CsvImportSheet(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 50.dp)
                         .clip(RoundedCornerShape(Dimens.radiusCard))
-                        .background(pinePrimary.copy(alpha = if (canConfirm) 1f else 0.35f))
+                        .background(QuietLedgerTheme.accentFill.copy(alpha = if (canConfirm) 1f else 0.35f))
                         .clickable(enabled = canConfirm, role = Role.Button) {
                             importing = true
                             onConfirmImport(csvText, updateBalance)

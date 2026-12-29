@@ -69,7 +69,7 @@ fun AaSheet(card: InboxCardModel, onDismiss: () -> Unit, onConfirm: (Long) -> Un
             Row(Modifier.fillMaxWidth().padding(top = AaSpec.SUBMIT_TOP_GAP),
                 horizontalArrangement = Arrangement.spacedBy(AaSpec.SUBMIT_GAP)) {
                 SheetButton("取消", colors.fill, colors.label, true, Modifier.weight(1f), onDismiss)
-                SheetButton("确认拆分", colors.blue, colors.white, true, Modifier.weight(1f)) { onConfirm(selfShare) }
+                SheetButton("确认拆分", QuietLedgerTheme.accentFill, colors.white, true, Modifier.weight(1f)) { onConfirm(selfShare) }
             }
         }
     }

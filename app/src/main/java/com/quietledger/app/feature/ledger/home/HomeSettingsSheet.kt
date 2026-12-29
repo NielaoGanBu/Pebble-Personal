@@ -154,7 +154,7 @@ fun HomeSettingsContent(
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
                             .clip(RoundedCornerShape(Dimens.radiusCard))
-                            .background(if (selected) colors.green.copy(alpha = 0.14f) else colors.fill)
+                            .background(if (selected) colors.blue.copy(alpha = 0.14f) else colors.fill)
                             .semantics { contentDescription = title }
                             .clickable(role = Role.RadioButton) { onSelectTheme(mode) }
                             .padding(horizontal = 12.dp),
@@ -163,12 +163,12 @@ fun HomeSettingsContent(
                         QuietLedgerText(
                             title,
                             token = TypeTokens.footnote.copy(weight = if (selected) 600 else 500),
-                            color = if (selected) colors.green else colors.label,
+                            color = if (selected) colors.blue else colors.label,
                             tabular = false,
                             modifier = Modifier.weight(1f),
                         )
                         if (selected) {
-                            LedgerGlyph(GlyphKind.CHECK, colors.green, Modifier.size(16.dp))
+                            LedgerGlyph(GlyphKind.CHECK, colors.blue, Modifier.size(16.dp))
                         }
                     }
                 }

@@ -16,7 +16,7 @@ import com.quietledger.app.core.model.TxType
  *    这也符合项目里既有的语义——`USER_CONFIRMED` 表示「人工判断过，任何补全不许推翻」。
  * 2. **指纹必须带盐**：`dedup_hash` 上建的是唯一索引。若手记与自动采集用同一种拼法，
  *    「¥14.00 二食堂」在同一毫秒既可能被采集写下、又可能被手记写下，两行会互相顶掉，
- *    表现为「明明记了却没进账」。因此手记一侧固定追加 [MANUAL_SALT]，两条链路永不相撞。
+ *    表现为「明明记了却没进账」。因此手记一侧用 [MANUAL_SALT] 区分来源。
  * 3. **金额恒为正整数分**：`amountCents > 0` 由 [require] 硬保证，方向由 `type` 表达。
  *    全链路禁止 0 元占位与浮点（与 `PaymentIntent` 同一约定）。
  * 4. **不猜分类**：用户选了什么就是什么，此层不做任何启发式推断。
@@ -24,7 +24,7 @@ import com.quietledger.app.core.model.TxType
 object ManualEntry {
 
     /**
-     * 手动记账指纹的方向盐。
+     * 手动记账指纹的来源标记。
      *
      * **不要改动这个字面量**：改了等于让所有历史手记的指纹失效，同一笔账可以被重复记入。
      * 它只参与手记一侧的 `dedupHash`，不影响自动采集的指纹拼法。
@@ -94,18 +94,27 @@ object ManualEntry {
                 // 归一化用与分类器同一个函数，保证手记的商户名能被 `merchant_memory` 命中。
                 merchantNormalized = MerchantNormalizer.normalize(title),
                 categoryId = draft.categoryId,
-                dedupHash = dedupHashOf(draft.occurredAt, draft.amountCents, title),
+                dedupHash = dedupHashOf(draft.occurredAt, draft.amountCents, title, draft.accountId, draft.type),
                 occurredAt = draft.occurredAt,
             ),
         )
     }
 
-    /**
-     * 手记指纹：在标准三元组之外追加 [MANUAL_SALT]，与自动采集永不相同的拼法。
-     *
-     * 注意盐加在**最后一段**而不是标题里，这样标题本身仍参与哈希——
-     * 同一毫秒、同一金额、不同商户的两笔手记仍然是两条独立记录。
-     */
+    /** 去重按表单可选的自然分钟计算，落库仍保留原始时间。 */
+    internal fun minuteWindow(occurredAtMillis: Long): LongRange {
+        val start = occurredAtMillis - occurredAtMillis % 60_000L
+        return start until start + 60_000L
+    }
+
+    /** 金额恒为正，收支方向和账户都必须单独参与指纹。 */
+    fun dedupHashOf(
+        occurredAtMillis: Long, amountCents: Long, title: String, accountId: Long, type: TxType,
+    ): String = DedupHash.sha256Hex(
+        MANUAL_SALT, minuteWindow(occurredAtMillis).first.toString(), amountCents.toString(),
+        accountId.toString(), type.name, title,
+    )
+
+    /** 旧版按原始毫秒生成，未包含账户和方向。仅用于识别历史手记。 */
     fun dedupHashOf(occurredAtMillis: Long, amountCents: Long, title: String): String =
         DedupHash.txHash(occurredAtMillis, amountCents, title + MANUAL_SALT)
 

@@ -86,6 +86,52 @@ class BankNotificationParserTest {
         assertTrue(rows("您尾号1234消费12.34元", title = "动态验证码").isEmpty())
     }
 
+    @Test fun rejectAuthenticationEvenAfterMerchantBalanceOrLineBreaks() {
+        val debit = "尾号1234快捷支付12元，商户：青竹书店"
+        for (code in listOf("验证码", "短信码", "短 信 码", "验\n证码", "动态码", "校验码", "OTP")) {
+            assertTrue(code, rows("$debit\r\n$code：123456").isEmpty())
+            assertTrue(code, rows("$debit，余额98元，$code：123456").isEmpty())
+            assertTrue(code, rows(debit, title = code).isEmpty())
+        }
+        assertTrue(rows("$debit\n短信码：123456\n转入15元").isEmpty())
+        assertEquals("", rows("$debit 123456").single().merchantRaw)
+        assertEquals("青竹书店", rows("$debit\r交易时间：12:30").single().merchantRaw)
+        assertEquals("HOTPOT", rows("尾号1234消费12元，商户：HOTPOT").single().merchantRaw)
+    }
+
+    @Test fun skipProposalsFailuresAndThresholdsButKeepCompletedReminders() {
+        for (body in listOf(
+            "拟于明日扣款12元，请确保余额充足", "拟快捷支付12元", "将自动扣款12元", "预约转出12元",
+            "消费12元未通过", "转入12元未通过审核", "扣款12元未获授权", "支付12元，交易取消",
+            "已设置消费提醒，单笔消费超过12元将发送短信", "单笔交易金额大于12元时发送消费提醒",
+            "每笔支出12元及以上时提醒您",
+        )) assertTrue(body, rows("尾号1234$body").isEmpty())
+        assertEquals(Kind.DEBIT, rows("消费提醒：尾号1234已扣款12元，余额30元").single().kind)
+        assertEquals(Kind.CREDIT, rows("动账提醒：尾号1234已转入12元").single().kind)
+    }
+
+    @Test fun counterpartyTailCannotIdentifyTheCard() {
+        for (body in listOf(
+            "您已向尾号1234的账户转出12元", "您转出12元至中国银行借记卡(1234)",
+            "转出12元，收款方：张某（尾号1234）", "您已转出12元，收款账户1234",
+            "转入12元，付款方卡号****1234", "尾号1234的账户向您转入12元",
+        )) assertTrue(body, rows(body).isEmpty())
+        assertEquals("5678", rows("您尾号5678向尾号1234的账户转出12元").single().cardLast4)
+        assertEquals("5678", rows("尾号1234向您尾号5678账户转入12元").single().cardLast4)
+        assertTrue(rows("尾号1234、尾号5678，转出12元").isEmpty())
+    }
+
+    @Test fun scaleExplicitWanYuanExactlyAndRejectUnsupportedOrOverflowingUnits() {
+        for (amount in listOf("人民币1.2万元", "1.20万元", "￥1.2 万元", "CNY1.20万元")) {
+            assertEquals(amount, 1_200_000L, rows("尾号1234转入$amount，余额2万元").single().amountCents)
+        }
+        assertEquals(120L, rows("尾号1234转入人民币1.2，余额2万元").single().amountCents)
+        for (amount in listOf("人民币1.2万", "人民币1.2亿元", "￥1.2千元", "人民币1.234万元",
+            "人民币9223372036855万元", "1.2万元和12元")) {
+            assertTrue(amount, rows("尾号1234转入$amount").isEmpty())
+        }
+    }
+
     @Test fun collapsedRowsKeepMultiplicityAndNeverBorrowForeignData() {
         val line = "尾号1234消费12.34元"
         val payload = NotificationPayload(BankApp.CCB.packageName, "账户变动", "共三笔", listOf(line, line, "转入56元"), at)

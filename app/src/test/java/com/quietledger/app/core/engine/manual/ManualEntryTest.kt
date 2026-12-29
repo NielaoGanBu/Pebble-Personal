@@ -43,25 +43,37 @@ class ManualEntryTest {
     fun testDedupHashDiffersFromAutoCapture() {
         val at = now - 1_000L
         val auto = DedupHash.txHash(at, 999L, "二食堂")
-        val manual = ManualEntry.dedupHashOf(at, 999L, "二食堂")
+        val manual = accepted(draft(occurredAt = at)).entry.dedupHash
         assertNotEquals("手记指纹必须与自动采集不同", auto, manual)
+        assertNotEquals(ManualEntry.dedupHashOf(at, 999L, "二食堂"), manual)
     }
 
     /** 同一毫秒、同一金额、不同商户的两笔手记是两条独立记录（盐不能吃掉标题）。 */
     @Test
     fun testDedupHashKeepsTitleDistinct() {
-        val a = ManualEntry.dedupHashOf(now, 999L, "二食堂")
-        val b = ManualEntry.dedupHashOf(now, 999L, "三食堂")
+        val a = accepted(draft(merchant = "二食堂")).entry.dedupHash
+        val b = accepted(draft(merchant = "三食堂")).entry.dedupHash
         assertNotEquals(a, b)
     }
 
     /** 指纹稳定：同参数两次结果一致（回归「盐里掺了随机值」这类写法）。 */
     @Test
     fun testDedupHashIsStable() {
-        assertEquals(
-            ManualEntry.dedupHashOf(now, 500L, "超市"),
-            ManualEntry.dedupHashOf(now, 500L, "超市"),
-        )
+        val d = draft(cents = 500L, merchant = "超市")
+        assertEquals(accepted(d).entry.dedupHash, accepted(d).entry.dedupHash)
+    }
+
+    @Test
+    fun testDedupUsesAccountDirectionAndCalendarMinute() {
+        val at = now - 60_000L
+        val d = draft(merchant = "  ", occurredAt = at)
+        val hash = accepted(d).entry.dedupHash
+        val retry = accepted(d.copy(merchant = "", occurredAt = at + 59_999L)).entry
+        assertEquals(hash, retry.dedupHash)
+        assertEquals(at + 59_999L, retry.occurredAt)
+        assertNotEquals(hash, accepted(d.copy(occurredAt = at - 1L)).entry.dedupHash)
+        assertNotEquals(hash, accepted(d.copy(accountId = 2L)).entry.dedupHash)
+        assertNotEquals(hash, accepted(d.copy(type = TxType.INCOME)).entry.dedupHash)
     }
 
     // ---- 2. 审核状态与分类层级 ----

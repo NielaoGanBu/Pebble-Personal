@@ -7,12 +7,14 @@ import androidx.compose.foundation.clickable; import androidx.compose.foundation
 import androidx.compose.foundation.lazy.LazyColumn; import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState; import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape; import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api; import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*; import androidx.compose.ui.Alignment; import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip; import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role; import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics; import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.selected; import androidx.compose.ui.semantics.semantics; import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.quietledger.app.core.model.Money; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.ui.theme.*; import com.quietledger.app.core.ui.theme.tabularNumbers
@@ -44,7 +46,7 @@ object InboxSpec {
     val ACTION_EDGE_MARGIN = Dimens.screenPaddingX + Dimens.inboxCardPadding
     const val MIN_EDGE_MARGIN_DP = 24
 }
-/** 收件箱页：页头 + 计数徽标 + 三按钮卡片列表（确认 / 分类 / 删除），使用 LazyColumn 懒加载。 */
+/** 收件箱页：大标题 + 按需出现的计数与筛选 + 三按钮卡片列表（确认 / 分类 / 删除），使用 LazyColumn 懒加载。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxContent(
@@ -61,7 +63,18 @@ fun InboxContent(
     onAlipayAccount: (String, Long) -> Unit = { _, _ -> },
     onPickRefund: (String, RefundOption) -> Unit = { hash, choice -> onResolve(hash, choice.originId) },
 ) {
-    var filter by remember { mutableStateOf("全部") }
+    var picked by remember { mutableStateOf("全部") }
+    // 只保留能真正缩小范围的分类：有记录，且不是全部记录都属于它。
+    val filters = listOf(
+        "新增账单" to state.cards.count { it.syncLabel == "新增账单" },
+        "商户更新" to state.cards.count { it.syncLabel == "商户更新" },
+        "疑似重复" to state.duplicates.count { !it.refund && !it.accountReview } + state.cards.count { it.syncLabel == "疑似重复" },
+        "账户核对" to state.duplicates.count { it.accountReview },
+        "退款核对" to state.duplicates.count { it.refund } + state.cards.count { it.aaRefund != null || it.reviewRefund },
+    ).filter { (_, count) -> count > 0 && count < state.cards.size + state.duplicates.size }
+    // 所选分类处理完后自动回到全部，不停在空列表。
+    val filter = if (filters.any { it.first == picked }) picked else "全部"
+    LaunchedEffect(filter) { picked = filter }
     val cards = state.cards.filter { filter == "全部" || filter == it.syncLabel ||
         (filter == "退款核对" && (it.aaRefund != null || it.reviewRefund)) }
     val conflicts = state.duplicates.filter { filter == "全部" ||
@@ -89,6 +102,7 @@ fun InboxContent(
     }
     var categoryTarget by remember { mutableStateOf<InboxCardModel?>(null) }
     var aaPoolPickerTarget by remember { mutableStateOf<InboxCardModel?>(null) }
+    var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -99,31 +113,21 @@ fun InboxContent(
         ),
     ) {
         item(key = "inbox_head") {
-            InboxPageHead(state.pendingCount)
-            QuietLedgerText(
-                "商户更新不会重复扣款。标为「暂未入账」的记录核对前不计入余额和预算。",
-                token = TypeTokens.footnote,
-                color = QuietLedgerTheme.colors.labelSecondary,
-                tabular = false,
-                maxLines = 2,
-                modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 14.dp),
-            )
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (label in listOf("全部", "新增账单", "商户更新", "疑似重复", "账户核对", "退款核对")) {
-                    val count = when (label) {
-                        "全部" -> state.pendingCount
-                        "账户核对" -> state.duplicates.count { it.accountReview }
-                        "疑似重复" -> state.duplicates.count { !it.refund && !it.accountReview } + state.cards.count { it.syncLabel == label }
-                        "退款核对" -> state.duplicates.count { it.refund } + state.cards.count { it.aaRefund != null || it.reviewRefund }
-                        else -> state.cards.count { it.syncLabel == label }
+            QuietPageHead(eyebrow = "", title = "收件箱", trailing = {
+                if (state.pendingCount > 0) CountBadge(state.pendingCount)
+            })
+            if (filters.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InboxFilterPill("全部", filter == "全部") { picked = "全部" }
+                    filters.forEach { (label, count) ->
+                        InboxFilterPill("$label $count", filter == label) { picked = label }
                     }
-                    val selected = label == filter
-                    QuietLedgerText("$label $count", token = TypeTokens.footnote,
-                        color = if (selected) colors.white else colors.label, modifier = Modifier
-                            .clip(InboxSpec.actionShape).background(if (selected) colors.green else colors.fill)
-                            .clickable { filter = label }.padding(horizontal = 11.dp, vertical = 12.dp))
                 }
+            }
+            if (conflicts.isNotEmpty()) {
+                QuietLedgerText("「暂未入账」的记录核对后才计入余额和预算。", token = TypeTokens.footnote,
+                    color = colors.labelSecondary, tabular = false, modifier = Modifier.padding(bottom = 12.dp))
             }
         }
         items(conflicts, key = { "review-" + it.hash }) { review ->
@@ -141,7 +145,7 @@ fun InboxContent(
                         color = colors.label, maxLines = 3)
                     QuietLedgerText(review.meta, token = InboxSpec.META, color = colors.labelSecondary, maxLines = 2)
                     if (review.refund) {
-                        InboxActionButton(InboxAction("查找并关联原支出", colors.green, colors.white) {
+                        InboxActionButton(InboxAction("查找并关联原支出", QuietLedgerTheme.accentFill, colors.white) {
                             refundHash = review.hash
                         }, Modifier.fillMaxWidth())
                     }
@@ -152,7 +156,7 @@ fun InboxContent(
                             review.wechatFunding -> "同一笔 · 保留银行卡账单"
                             else -> "合并到原账单 · 保留原时间"
                         }
-                        InboxActionButton(InboxAction(action, colors.green, colors.white) {
+                        InboxActionButton(InboxAction(action, QuietLedgerTheme.accentFill, colors.white) {
                             onResolve(review.hash, id)
                         }, Modifier.fillMaxWidth())
                     }
@@ -171,7 +175,7 @@ fun InboxContent(
                                 choosing = !choosing
                             }, Modifier.fillMaxWidth())
                             if (choosing) review.fundingAccounts.forEach { (id, name) ->
-                                InboxActionButton(InboxAction("确认记到 $name", colors.green, colors.white) {
+                                InboxActionButton(InboxAction("确认记到 $name", QuietLedgerTheme.accentFill, colors.white) {
                                     onAlipayAccount(review.hash, id)
                                 }, Modifier.fillMaxWidth())
                             }
@@ -193,21 +197,54 @@ fun InboxContent(
                 }
             }
         }
-        if (cards.isEmpty() && conflicts.isEmpty() && filter == "全部") {
-            item(key = "inbox_empty") { InboxEmptyCard() }
-        } else if (cards.isEmpty() && conflicts.isEmpty()) {
-            item { QuietLedgerText("该分类暂无待核对记录", token = InboxSpec.META, color = colors.labelSecondary) }
+        if (cards.isEmpty() && conflicts.isEmpty()) {
+            if (!state.loading) item(key = "inbox_empty") { InboxEmptyState(Modifier.fillParentMaxHeight(0.66f)) }
         } else {
             items(cards, key = { it.txId }) { card ->
                 InboxCard(
                     card = card,
                     onConfirm = { onConfirm(card.txId) },
                     onChangeCategory = { categoryTarget = card },
-                    onDelete = { onDelete(card.txId) },
+                    onDelete = { pendingDeleteId = card.txId },
                     onAaRefund = { keep -> card.aaRefund?.let { onAaRefund(it, keep) } },
                     modifier = Modifier.animateItem().padding(bottom = InboxSpec.CARD_GAP),
                 )
             }
+        }
+    }
+    pendingDeleteId?.let { id ->
+        val card = cards.firstOrNull { it.txId == id }
+        if (card == null) {
+            // 同步后目标已离开收件箱，不再对旧记录发起删除。
+            LaunchedEffect(id) { pendingDeleteId = null }
+        } else {
+            val cancel = { pendingDeleteId = null }
+            AlertDialog(
+                onDismissRequest = cancel,
+                containerColor = colors.bgSecondary,
+                tonalElevation = 0.dp,
+                title = { QuietLedgerText("删除这笔流水？", token = TypeTokens.sheetTitle) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        QuietLedgerText(card.title, token = TypeTokens.button, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        QuietLedgerText(Money.formatSigned(card.amountCents, card.type), token = TypeTokens.amount)
+                        QuietLedgerText(card.meta, token = InboxSpec.META, color = colors.labelSecondary)
+                        QuietLedgerText("删除后无法恢复。若这笔流水已计入余额，余额将同步回滚。",
+                            token = InboxSpec.META, color = colors.labelSecondary)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (pendingDeleteId == id) {
+                            pendingDeleteId = null
+                            onDelete(id)
+                        }
+                    }) { QuietLedgerText("确认删除", token = TypeTokens.button, color = colors.red) }
+                },
+                dismissButton = {
+                    TextButton(onClick = cancel) { QuietLedgerText("取消", token = TypeTokens.button, color = colors.blue) }
+                },
+            )
         }
     }
     categoryTarget?.let { card ->
@@ -238,24 +275,25 @@ fun InboxContent(
         )
     }
 }
-/** 收件箱页头：统一四主 Tab 眉标与大标题 + 右侧计数徽标。 */
-@Composable private fun InboxPageHead(pendingCount: Int) {
-    val reminderTime = com.quietledger.app.core.work.EveningReviewReminderStore.getReminderTime(
-        androidx.compose.ui.platform.LocalContext.current,
-    )
-    val timeLabel = "%02d:%02d".format(reminderTime.hour, reminderTime.minute)
-    QuietPageHead(
-        eyebrow = "每晚 $timeLabel · 低打扰核对",
-        title = "收件箱",
-        trailing = {
-            CountBadge(pendingCount, Modifier.padding(top = 2.dp))
-        },
-    )
+/** 筛选胶囊：外层 48dp 热区，内层 36dp 可见胶囊，字号放大时随内容增高。 */
+@Composable private fun InboxFilterPill(label: String, active: Boolean, onClick: () -> Unit) {
+    val colors = QuietLedgerTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    Box(Modifier.heightIn(min = Dimens.touchTargetMin).semantics { selected = active }
+        .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.pressScale(interaction).heightIn(min = 36.dp).clip(Dimens.pillShape)
+            .background(if (active) QuietLedgerTheme.accentFill else colors.bgSecondary)
+            .padding(horizontal = 14.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+            QuietLedgerText(label, token = TypeTokens.footnote.copy(weight = 600),
+                color = if (active) colors.white else colors.label, maxLines = 1)
+        }
+    }
 }
-/** 令牌 `components.countBadge`：有 PENDING 用橙 14%，清零时切绿 14%（不是隐藏）。 */
+/** 令牌 `components.countBadge`：橙 14% 底；没有待核对时由页头整体省略。 */
 @Composable
 fun CountBadge(count: Int, modifier: Modifier = Modifier) {
-    val tint = if (count > 0) QuietLedgerTheme.colors.orange else QuietLedgerTheme.colors.green
+    val tint = QuietLedgerTheme.colors.orange
     Box(modifier.sizeIn(minWidth = InboxSpec.BADGE_SIZE, minHeight = InboxSpec.BADGE_SIZE)
         .clip(RoundedCornerShape(InboxSpec.BADGE_RADIUS)).background(tint.copy(alpha = InboxSpec.BADGE_TINT))
         .padding(horizontal = InboxSpec.BADGE_PADDING_X), contentAlignment = Alignment.Center) {
@@ -273,6 +311,15 @@ fun InboxCard(
     QuietLedgerCard(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(InboxSpec.CARD_PADDING_X, InboxSpec.CARD_PADDING_TOP,
             InboxSpec.CARD_PADDING_X, InboxSpec.CARD_PADDING_BOTTOM)) {
+            val amount = Money.formatSigned(card.amountCents, card.type)
+            val compact = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f ||
+                amount.length > 10
+            val amountLabel: @Composable () -> Unit = {
+                QuietLedgerText(amount, token = InboxSpec.AMOUNT,
+                    color = if (card.isIgnored) colors.labelTertiary
+                    else if (card.type == TxType.INCOME) colors.green else colors.label,
+                    modifier = Modifier.tabularNumbers())
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(InboxSpec.HEADER_GAP)) {
                 Box(Modifier.size(InboxSpec.ICON_SIZE).clip(RoundedCornerShape(InboxSpec.ICON_RADIUS))
                     .background(LedgerVisuals.container(style)), contentAlignment = Alignment.Center) {
@@ -281,27 +328,23 @@ fun InboxCard(
                 Column(Modifier.weight(1f)) {
                     QuietLedgerText(card.title, token = InboxSpec.MERCHANT,
                         color = if (card.isIgnored) colors.labelTertiary else colors.label,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (compact) amountLabel()
                     QuietLedgerText(card.meta, token = InboxSpec.META, color = colors.labelSecondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
-                    FlowRow(Modifier.fillMaxWidth().padding(top = InboxSpec.TAG_TOP_GAP),
-                        horizontalArrangement = Arrangement.spacedBy(InboxSpec.TAG_GAP),
-                        verticalArrangement = Arrangement.spacedBy(InboxSpec.TAG_ROW_GAP)) {
-                        InboxChip(card.pendingLabel, InboxChipKind.PENDING)
-                        InboxChip(if (card.categorySuggested) "建议 " + card.categoryName else card.categoryName,
-                            InboxChipKind.CATEGORY)
-                    InboxChip(card.sourceLabel, InboxChipKind.OUTLINE)
-                    card.syncLabel?.let { InboxChip(it, InboxChipKind.CATEGORY) }
-                    }
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    QuietLedgerText(Money.formatSigned(card.amountCents, card.type), token = InboxSpec.AMOUNT,
-                        color = if (card.isIgnored) colors.labelTertiary
-                        else if (card.type == TxType.INCOME) colors.green else colors.label,
-                        maxLines = 1, modifier = Modifier.tabularNumbers())
-                    QuietLedgerText(if (card.type == TxType.INCOME) "收入" else "支出", token = InboxSpec.AMOUNT_NOTE,
-                        color = colors.labelTertiary, tabular = false, modifier = Modifier.padding(top = InboxSpec.AMOUNT_GAP))
+                if (!compact) amountLabel()
+            }
+            FlowRow(Modifier.fillMaxWidth().padding(top = InboxSpec.TAG_TOP_GAP),
+                horizontalArrangement = Arrangement.spacedBy(InboxSpec.TAG_GAP),
+                verticalArrangement = Arrangement.spacedBy(InboxSpec.TAG_ROW_GAP)) {
+                InboxChip(card.pendingLabel, InboxChipKind.PENDING)
+                if (card.categoryName.isNotBlank() && card.categoryName != card.pendingLabel && card.categoryName != "待分类") {
+                    InboxChip(if (card.categorySuggested) "建议 " + card.categoryName else card.categoryName,
+                        InboxChipKind.CATEGORY)
                 }
+                InboxChip(card.sourceLabel, InboxChipKind.OUTLINE)
+                card.syncLabel?.let { InboxChip(it, InboxChipKind.CATEGORY) }
             }
             card.syncNote?.let {
                 QuietLedgerText(it, token = InboxSpec.META, color = colors.labelSecondary,
@@ -322,7 +365,7 @@ fun InboxCard(
                     plan.cancel -> "确认全额退款并取消 AA"
                     else -> "确认退款并按实收结清"
                 }
-                InboxActionButton(InboxAction(label, colors.green, colors.white) { onAaRefund(false) },
+                InboxActionButton(InboxAction(label, QuietLedgerTheme.accentFill, colors.white) { onAaRefund(false) },
                     Modifier.fillMaxWidth().padding(top = 8.dp))
                 InboxActionButton(InboxAction("删除这条退款", colors.fill, colors.red, onDelete),
                     Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -341,7 +384,7 @@ fun InboxChip(text: String, kind: InboxChipKind, modifier: Modifier = Modifier) 
         InboxChipKind.OUTLINE -> Color.Transparent
     }
     val outline = RoundedCornerShape(InboxSpec.CHIP_RADIUS)
-    Box(modifier.height(InboxSpec.CHIP_HEIGHT).clip(outline).background(background)
+    Box(modifier.heightIn(min = InboxSpec.CHIP_HEIGHT).clip(outline).background(background)
         .then(if (kind == InboxChipKind.OUTLINE) Modifier.border(InboxSpec.CHIP_BORDER, colors.separator, outline)
         else Modifier).padding(horizontal = InboxSpec.CHIP_PADDING_X), contentAlignment = Alignment.Center) {
         QuietLedgerText(text, token = InboxSpec.CHIP_TEXT,
@@ -367,7 +410,7 @@ private class InboxAction(val label: String, val bg: Color, val fg: Color, val o
     card: InboxCardModel, onConfirm: () -> Unit, onChangeCategory: () -> Unit, onDelete: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val primaryBg = if (card.aaReceivableId != null) colors.purple else colors.green
+    val primaryBg = if (card.aaReceivableId != null) QuietLedgerLightColors.purple else QuietLedgerTheme.accentFill
     val primaryAction = InboxAction(card.primaryLabel, primaryBg, colors.white, onConfirm)
     val deleteAction = InboxAction("删除", colors.red.copy(alpha = 0.11f), colors.red, onDelete)
     Row(Modifier.fillMaxWidth().padding(top = InboxSpec.ACTION_TOP_GAP)
@@ -398,32 +441,17 @@ private class InboxAction(val label: String, val bg: Color, val fg: Color, val o
             tabular = false, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
-/** 空态：`components.emptyState` —— 64dp 圆形底 + 「都核对完了」17/650 + 两行说明，不是一行灰字。 */
-@Composable private fun InboxEmptyCard() {
+/** 空态：直接落在页面底色上，蓝色核对图标 + 一句标题 + 一句说明，在剩余空间内居中。 */
+@Composable private fun InboxEmptyState(modifier: Modifier = Modifier) {
     val colors = QuietLedgerTheme.colors
-    val active = com.quietledger.app.feature.settings.CapturePermissions.hasAnyEffective(
-        androidx.compose.ui.platform.LocalContext.current,
-    )
-    QuietLedgerCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 34.dp, bottom = 30.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(64.dp).clip(CircleShape).background(colors.green.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center) { LedgerGlyph(GlyphKind.CHECK, colors.green, Modifier.size(28.dp)) }
-            Spacer(Modifier.height(14.dp))
-            QuietLedgerText(
-                if (active) "暂无待核对账单" else "都核对完了",
-                token = TypeTokens.amount,
-                color = colors.label,
-                tabular = false,
-            )
-            Spacer(Modifier.height(5.dp))
-            QuietLedgerText("今天的记录已全部归入账本\n商户记忆会在下次自动生效", token = TypeTokens.footnote,
-                color = colors.labelSecondary, tabular = false, maxLines = 2)
-            if (active) {
-                Spacer(Modifier.height(14.dp))
-                AutoCaptureActivePill()
-            }
-        }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(colors.blue.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center) { LedgerGlyph(GlyphKind.CHECK, colors.blue, Modifier.size(28.dp)) }
+        QuietLedgerText("都核对完了", token = TypeTokens.amount, color = colors.label, tabular = false,
+            modifier = Modifier.padding(top = 16.dp))
+        QuietLedgerText("需核对的账单会出现在这里", token = TypeTokens.footnote, color = colors.labelSecondary,
+            tabular = false, modifier = Modifier.padding(top = 4.dp))
     }
 }
 /** 改分类弹层：选择后写 `merchant_memory`，同商户下次直接 `TIER1_MEMORY`（SPEC §5）。 */

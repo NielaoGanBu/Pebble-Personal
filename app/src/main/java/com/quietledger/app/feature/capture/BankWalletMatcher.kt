@@ -23,7 +23,7 @@ import kotlin.math.abs
 internal object BankWalletMatcher {
     const val REVIEW_HINT = "银行卡通知待核对"
     private const val WECHAT_BALANCE = "微信零钱"
-    private const val WINDOW = TimeWindows.MERGE_WINDOW_MS
+    private const val RECEIPT_WINDOW = TimeWindows.TRANSFER_WINDOW_MS
 
     data class Candidate(val tx: TransactionEntity, val confident: Boolean)
     data class Decision(val original: TransactionEntity?)
@@ -38,24 +38,31 @@ internal object BankWalletMatcher {
     }
 
     private fun candidate(
-        tx: TransactionEntity, bankChannel: PayChannel?, wallet: PayChannel, other: String, at: Long,
+        tx: TransactionEntity, bankChannel: PayChannel?, wallet: PayChannel, other: String, at: Long, sms: Boolean,
     ): Candidate? {
         if (bankChannel != null && bankChannel != wallet) return null
         if (tx.reviewStatus == ReviewStatus.IGNORED || tx.refundOfTxId != null) return null
         val same = AlipayCmbCrossMerger.sameMerchant(tx.merchantRaw, other)
         val incomplete = AlipayCmbCrossMerger.isPlaceholderMerchant(tx.merchantRaw) ||
             AlipayCmbCrossMerger.isPlaceholderMerchant(other)
-        val immediate = abs(at - tx.occurredAt) <= CmbNotificationGuard.WINDOW_MS
-        if (same || (bankChannel == wallet && incomplete && immediate)) return Candidate(tx, true)
-        // 同一渠道的公司全称和门店名可能完全不同。延迟送达时保留核对机会，不能再扣一遍。
-        if (incomplete || bankChannel == wallet) return Candidate(tx, false)
+        val delay = abs(at - tx.occurredAt)
+        // 超出原有的 60 秒时，须有明确渠道和一致的商户名，部分名称重合只能提示核对。
+        if (same) {
+            val exact = MerchantNormalizer.normalize(tx.merchantRaw) == MerchantNormalizer.normalize(other)
+            val confident = if (delay > TimeWindows.MERGE_WINDOW_MS) bankChannel == wallet && exact
+                else !sms || bankChannel == wallet || exact
+            return Candidate(tx, confident)
+        }
+        if (bankChannel == wallet && incomplete && delay <= CmbNotificationGuard.WINDOW_MS) return Candidate(tx, true)
+        // 银行短信可能只列公司全称，省略支付渠道。既不能直接迁移，也不能把同一笔再扣一次。
+        if (incomplete || bankChannel == wallet || sms) return Candidate(tx, false)
         return null
     }
 
-    suspend fun walletCandidates(db: AppDatabase, event: BankMovement): List<Candidate> {
+    suspend fun walletCandidates(db: AppDatabase, event: BankMovement, sms: Boolean = false): List<Candidate> {
         if (event.kind != BankMovement.Kind.DEBIT) return emptyList()
-        val from = event.occurredAt - WINDOW
-        val to = event.occurredAt + WINDOW
+        val from = event.occurredAt - RECEIPT_WINDOW
+        val to = event.occurredAt + RECEIPT_WINDOW
         val wallets = db.accountDao().getEnabled().mapNotNull { account ->
             PayChannel.entries.find { it.accountKey == account.accountKey }?.let { account.id to it }
         }.toMap()
@@ -69,7 +76,7 @@ internal object BankWalletMatcher {
             if (tx.type != TxType.EXPENSE || tx.id in fixed || tx.paymentChannel == WeChatCmbMatcher.BALANCE || tx.alipayBillKey != null ||
                 tx.mergedRolesMask and roles == 0 || tx.mergedRolesMask and CaptureRole.BANK_NOTIFY.bit != 0 ||
                 tx.categoryId == PaymentIntent.SOCIAL_TRANSFER) return@mapNotNull null
-            val match = candidate(tx, event.channel, wallet, event.merchantRaw, event.occurredAt) ?: return@mapNotNull null
+            val match = candidate(tx, event.channel, wallet, event.merchantRaw, event.occurredAt, sms) ?: return@mapNotNull null
             if (canMove(db, tx)) match else match.copy(confident = false)
         }
     }
@@ -77,6 +84,15 @@ internal object BankWalletMatcher {
     private suspend fun canMove(db: AppDatabase, tx: TransactionEntity) =
         tx.balanceApplied && tx.aaReceivableId == null && tx.reviewStatus != ReviewStatus.USER_CONFIRMED &&
             tx.amountCents == tx.effectiveAmountCents && db.transactionDao().findRefundsOf(tx.id).isEmpty()
+
+    // 校准已经覆盖了这次暂扣。转到银行卡后移除零钱专用标记，不改写用户校准的数值。
+    suspend fun releaseWalletDebit(db: AppDatabase, tx: TransactionEntity, at: Long) {
+        if (tx.paymentChannel == WeChatCmbMatcher.CALIBRATED) {
+            check(db.transactionDao().linkPayment(tx.id, "") == 1)
+        } else {
+            db.accountDao().applyBalanceDelta(tx.accountId, tx.amountCents, at)
+        }
+    }
 
     /** 保留原交易 ID、付款侧指纹及预算。只退回此前实际扣过的钱包余额，银行卡扣一次。 */
     suspend fun moveToCard(db: AppDatabase, tx: TransactionEntity, card: Long, event: BankMovement): PayChannel? {
@@ -88,8 +104,7 @@ internal object BankWalletMatcher {
         val name = event.merchantRaw.ifBlank { tx.merchantRaw }
         val target = if (event.channel == PayChannel.WECHAT && WeChatCmbMatcher.isCampusSale(name)) null
             else CmbCaptureCoordinator.campusTarget(db, name)
-        if (tx.paymentChannel != WeChatCmbMatcher.CALIBRATED)
-            accounts.applyBalanceDelta(tx.accountId, tx.amountCents, event.occurredAt)
+        releaseWalletDebit(db, tx, event.occurredAt)
         accounts.applyBalanceDelta(card, -tx.amountCents, event.occurredAt)
         if (target != null) accounts.applyBalanceDelta(target.id, tx.amountCents, event.occurredAt)
         val merchant = if (AlipayCmbCrossMerger.isPlaceholderMerchant(tx.merchantRaw))
@@ -114,14 +129,14 @@ internal object BankWalletMatcher {
     /** 确定了一方后，另一钱包的同额消费不能再次领用这张银行回执。 */
     suspend fun bindChannel(db: AppDatabase, tx: TransactionEntity, channel: PayChannel, at: Long) {
         val audit = db.rawCaptureEventDao()
-        audit.recentNotifications(at - WINDOW, at + WINDOW, tx.amountCents, BankNotificationLedger.DEBIT_EVENT)
+        audit.recentNotifications(at - RECEIPT_WINDOW, at + RECEIPT_WINDOW, tx.amountCents, BankNotificationLedger.DEBIT_EVENT)
             .filter { it.linkedTransactionId == tx.id && "channel=- " in it.rawTextSanitized &&
                 PayChannel.entries.none { c -> "channel=${c.name} " in it.rawTextSanitized } }
             .forEach { audit.finishNotification(it.id, tx.id, " channel=${channel.name} ") }
     }
 
     suspend fun bankChannels(db: AppDatabase, cents: Long, at: Long): Map<Long, PayChannel?> =
-        db.rawCaptureEventDao().recentNotifications(at - WINDOW, at + WINDOW, cents, BankNotificationLedger.DEBIT_EVENT)
+        db.rawCaptureEventDao().recentNotifications(at - RECEIPT_WINDOW, at + RECEIPT_WINDOW, cents, BankNotificationLedger.DEBIT_EVENT)
             .mapNotNull { raw ->
                 val id = raw.linkedTransactionId ?: return@mapNotNull null
                 val channel = PayChannel.entries.find { "channel=${it.name} " in raw.rawTextSanitized }
@@ -157,7 +172,7 @@ internal object BankWalletMatcher {
             if (tx.accountId !in ids || tx.amountCents != cents || tx.type == TxType.INCOME ||
                 tx.cmbBillKey != null || tx.dedupHash.startsWith("cmbq:") ||
                 (tx.alipayBillKey != null && channel != PayChannel.ALIPAY)) return@mapNotNull null
-            candidate(tx, receipts[tx.id], channel, merchant, at)
+            candidate(tx, receipts[tx.id], channel, merchant, at, BankNotificationLedger.isSms(tx.dedupHash))
         }
     }
 
@@ -166,7 +181,8 @@ internal object BankWalletMatcher {
         val notices = bankCandidates(db, channel, review.amountCents, review.occurredAt, review.merchantRaw)
         if (channel != PayChannel.WECHAT) return notices
         val bank = WeChatCmbMatcher.bankMatches(db, review, forBill = false)
-            .filter { it.paymentChannel == channel.name }.map { Candidate(it, true) }
+            .filter { it.paymentChannel == channel.name || it.cmbBillKey == null && !it.dedupHash.startsWith("cmbq:") }
+            .map { Candidate(it, it.paymentChannel == channel.name && WeChatCmbMatcher.sameShop(it.merchantRaw, review.merchantRaw)) }
         return (bank + notices).distinctBy { it.tx.id }
     }
 
@@ -205,7 +221,8 @@ internal object BankWalletMatcher {
         val wallet = db.accountDao().findByAccountKey(PayChannel.ALIPAY.accountKey)?.takeIf { it.isEnabled } ?: return
         val dao = db.transactionDao()
         val at = event.occurredAt
-        val review = dao.bankReviewsAt(wallet.id, event.amountCents, false, at - WINDOW, at + WINDOW)
+        val window = TimeWindows.MERGE_WINDOW_MS
+        val review = dao.bankReviewsAt(wallet.id, event.amountCents, false, at - window, at + window)
             .singleOrNull {
                 val method = AlipayFunding.detect(it.fundingHint)
                 !it.resolved && it.dedupHash.startsWith("ali-bill:") && method.kind == AlipayFunding.Kind.BANK &&
@@ -214,7 +231,7 @@ internal object BankWalletMatcher {
                         (event.channel == PayChannel.ALIPAY && abs(at - it.occurredAt) <= 2_000L))
             } ?: return
         val row = dao.findById(id) ?: return
-        val candidates = dao.findByAmountWithin(event.amountCents, review.occurredAt - WINDOW, review.occurredAt + WINDOW)
+        val candidates = dao.findByAmountWithin(event.amountCents, review.occurredAt - window, review.occurredAt + window)
             .filter { it.accountId == row.accountId && it.type != TxType.INCOME && it.reviewStatus != ReviewStatus.IGNORED }
         if (candidates.singleOrNull()?.id == id && dao.findByAlipayBill(review.dedupHash) == null &&
             dao.linkAlipayBill(id, review.dedupHash) == 1) dao.resolveReview(review.dedupHash, id)

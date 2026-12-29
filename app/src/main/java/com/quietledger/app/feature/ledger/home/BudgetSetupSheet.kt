@@ -232,7 +232,7 @@ fun BudgetConfigFormFields(
         // 保存：热区恒 ≥ 48dp；金额格式非法时置灰不可点（令牌 `buttons.states.disabled`）。
         Box(Modifier.fillMaxWidth().padding(top = BudgetSheetSpec.ACTION_TOP)
             .heightIn(min = Dimens.touchTargetMin).clip(RoundedCornerShape(Dimens.radiusCard))
-            .background(colors.green.copy(alpha = if (saveEnabled) 1f else BudgetSheetSpec.DISABLED_ALPHA))
+            .background(QuietLedgerTheme.accentFill.copy(alpha = if (saveEnabled) 1f else BudgetSheetSpec.DISABLED_ALPHA))
             .semantics { contentDescription = "保存预算" }
             .clickable(enabled = saveEnabled, role = Role.Button, onClick = {
                 val limit = BudgetSetup.parseMonthlyLimit(limitDraft) ?: return@clickable
@@ -242,7 +242,7 @@ fun BudgetConfigFormFields(
             QuietLedgerText(
                 "保存",
                 token = TypeTokens.buttonLarge,
-                color = if (QuietLedgerTheme.isDark) colors.bgGrouped else colors.white,
+                color = colors.white,
                 tabular = false,
             )
         }
@@ -280,7 +280,7 @@ fun SignedAmountField(
                 value = value, onValueChange = onValueChange, singleLine = true,
                 // 字号取令牌 `amount` 17sp，并强行打开 tnum，保证两位小数与千分位对齐。
                 textStyle = TypeTokens.amount.style.tabularNumbers().copy(color = colors.label),
-                cursorBrush = SolidColor(if (invalid) colors.red else colors.green),
+                cursorBrush = SolidColor(if (invalid) colors.red else colors.blue),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
@@ -311,7 +311,7 @@ private fun DailyQuotaBox(remainingDays: Int, dailyCents: Long?, spentCents: Lon
         .padding(horizontal = BudgetSheetSpec.SUMMARY_PADDING_X, vertical = BudgetSheetSpec.SUMMARY_PADDING_Y)) {
         QuietLedgerText("日均可用", token = TypeTokens.labelSmall, color = colors.labelSecondary, tabular = false)
         QuietLedgerText(if (dailyCents != null) Money.formatYuan(dailyCents) else "¥--",
-            token = TypeTokens.netWorth, color = if (dailyCents != null) colors.green else colors.labelTertiary,
+            token = TypeTokens.netWorth, color = if (dailyCents != null) colors.blue else colors.labelTertiary,
             maxLines = 1, modifier = Modifier.padding(top = BudgetSheetSpec.SUMMARY_LABEL_GAP).tabularNumbers())
         QuietLedgerText(detailText, token = TypeTokens.caption2,
             color = colors.labelTertiary, tabular = false, maxLines = 1,

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
+import com.quietledger.app.feature.capture.BankSms
 import com.quietledger.app.feature.capture.CaptureHealthRules
 import com.quietledger.app.feature.capture.LedgerNotificationListener
 
@@ -74,9 +75,9 @@ object CapturePermissions {
         processStartedElapsedMs = elapsedMs
     }
 
-    /** 通知监听或无障碍任一已开启即视为已开启自动采集（只读，测试环境安全回落 false）。 */
+    /** 短信记账、通知监听或无障碍任一已开启即视为已开启自动采集（只读，测试环境安全回落 false）。 */
     fun hasAnyEffective(context: Context): Boolean =
-        runCatching { snapshot(context).effectiveCount > 0 }.getOrDefault(false)
+        runCatching { snapshot(context).effectiveCount > 0 || BankSms.enabled(context) }.getOrDefault(false)
 
     /**
      * 冷启动宽限剩余毫秒数：复用 [CaptureHealthRules.GRACE_MS]（20 秒），
@@ -117,6 +118,10 @@ object CapturePermissions {
         if (snap.allEffective) return null
         val hasDisabled = snap.entries.any { it.state == State.DISABLED }
         val hasNotRunning = snap.entries.any { it.state == State.ENABLED_BUT_NOT_RUNNING }
+        // 短信接收无需无障碍。只有明确开启过但掉线的服务需要继续提醒。
+        if (BankSms.enabled(context) && snap.entries.all { it.state == State.ENABLED || it.state == State.DISABLED }) {
+            return null
+        }
         return when {
             !snap.masterEnabled ->
                 "无障碍总开关未开启（${snap.effectiveCount}/${snap.entries.size} 生效），点击前往设置"

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -370,7 +371,7 @@ object LedgerVisuals {
         "ALIPAY_BALANCE" to GlyphStyle(GlyphKind.DIAMOND, LedgerTint.BLUE, AccountTints.ALIPAY_BALANCE),
         "CAMPUS_CARD" to GlyphStyle(GlyphKind.CAMPUS, LedgerTint.ORANGE, AccountTints.CAMPUS_CARD),
         "ALIPAY_HUABEI" to GlyphStyle(GlyphKind.BANK, LedgerTint.RED, AccountTints.ALIPAY_HUABEI),
-        "SAVINGS_FUND" to GlyphStyle(GlyphKind.SAVINGS, LedgerTint.GREEN, AccountTints.WECHAT_BALANCE),
+        "SAVINGS_FUND" to GlyphStyle(GlyphKind.SAVINGS, LedgerTint.BLUE, AccountTints.BANK_CARD),
     )
     fun ofCategory(categoryId: String): GlyphStyle = categories[categoryId] ?: fallback
     fun ofAccountType(typeName: String): GlyphStyle = accounts[typeName] ?: fallback
@@ -386,7 +387,7 @@ object LedgerVisuals {
         LedgerTint.GRAY -> QuietLedgerTheme.colors.labelSecondary
     }
 
-    /** 图标容器底色：按高定规范使用墨松绿/珊瑚红/梅子紫 11%、琥珀金 12%、钴蓝 10%。 */
+    /** 图标容器底色：绿/红/紫 11%、橙 12%、蓝 10%。 */
     @Composable @ReadOnlyComposable
     fun container(style: GlyphStyle): Color = style.accountTint?.backgroundIn(QuietLedgerTheme.isDark)
         ?: foreground(style.tint).copy(
@@ -455,8 +456,8 @@ fun TransactionRow(
             if (selectionMode) {
                 Box(
                     Modifier.size(22.dp).clip(CircleShape)
-                        .background(if (selected) colors.green else Color.Transparent)
-                        .border(1.5.dp, if (selected) colors.green else colors.separator, CircleShape),
+                        .background(if (selected) QuietLedgerTheme.accentFill else Color.Transparent)
+                        .border(1.5.dp, if (selected) QuietLedgerTheme.accentFill else colors.separator, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) {
@@ -481,12 +482,12 @@ fun TransactionRow(
                             fontSize = TypeTokens.subheadline.sizeSp.sp,
                             fontWeight = FontWeight(TypeTokens.subheadline.weight),
                         ),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else {
                     QuietLedgerText(
-                        title, token = TypeTokens.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        title, token = TypeTokens.subheadline, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         color = titleColor,
                     )
                 }
@@ -512,34 +513,34 @@ fun TransactionRow(
                     if (excludeFromStats && type == TxType.EXPENSE) {
                         TransactionRowBadge(
                             text = "非本月支出",
-                            fgColor = if (QuietLedgerTheme.isDark) Color(0xFFE5736D) else Color(0xFFB43E38),
-                            bgColor = if (QuietLedgerTheme.isDark) Color(0xFF3A1E1C) else Color(0xFFFDEFEA),
-                            borderColor = Color(0xFFC8524B),
+                            fgColor = colors.red,
+                            bgColor = colors.red.copy(alpha = 0.08f),
+                            borderColor = colors.red,
                         )
                     }
                     if (excludeFromStats && type == TxType.INCOME) {
                         TransactionRowBadge(
                             text = "非本月收入",
-                            fgColor = if (QuietLedgerTheme.isDark) Color(0xFF4CC398) else Color(0xFF16684C),
-                            bgColor = if (QuietLedgerTheme.isDark) Color(0xFF162D24) else Color(0xFFEAF6F1),
-                            borderColor = Color(0xFF1E7E5E),
+                            fgColor = colors.green,
+                            bgColor = colors.green.copy(alpha = 0.08f),
+                            borderColor = colors.green,
                         )
                     }
                     if (fullyRefunded || partialRefundText != null) {
                         // 钴蓝：与「非本月支出」红、「非本月收入」绿、「非本月预算」琥珀区分开，表示钱已原路退回。
                         TransactionRowBadge(
                             text = if (fullyRefunded) "退款" else partialRefundText.orEmpty(),
-                            fgColor = if (QuietLedgerTheme.isDark) Color(0xFF7FA6F0) else Color(0xFF2358C8),
-                            bgColor = if (QuietLedgerTheme.isDark) Color(0xFF1A2335) else Color(0xFFEEF3FC),
-                            borderColor = Color(0xFF2358C8),
+                            fgColor = colors.blue,
+                            bgColor = colors.blue.copy(alpha = 0.08f),
+                            borderColor = colors.blue,
                         )
                     }
                     if (excludeFromBudget || monthlySpread) {
                         TransactionRowBadge(
                             text = if (excludeFromBudget) "非本月预算" else "本月均摊",
-                            fgColor = if (QuietLedgerTheme.isDark) Color(0xFFF0A64A) else Color(0xFFA6600B),
-                            bgColor = if (QuietLedgerTheme.isDark) Color(0xFF352714) else Color(0xFFFDF5E9),
-                            borderColor = Color(0xFFC87A19),
+                            fgColor = colors.orange,
+                            bgColor = colors.orange.copy(alpha = 0.08f),
+                            borderColor = colors.orange,
                         )
                     }
                 }
@@ -589,6 +590,7 @@ private fun TransactionRowBadge(
 }
 
 /** 四大主 Tab（首页 / 账单 / 收件箱 / 我的）统一左上角页面眉标与主标题组件。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuietPageHead(
     eyebrow: String,
@@ -597,42 +599,39 @@ fun QuietPageHead(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = QuietLedgerTheme.colors
-    Row(
-        modifier.fillMaxWidth().defaultMinSize(minHeight = 49.dp).padding(bottom = Dimens.pageHeadGap),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f)) {
-            androidx.compose.foundation.text.BasicText(
-                text = eyebrow,
-                style = TypeTokens.labelSmall.style.tabularNumbers().copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    color = colors.labelSecondary,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 3.dp),
-            )
-            androidx.compose.foundation.text.BasicText(
-                text = title,
-                style = TypeTokens.largeTitle.style.copy(
-                    fontSize = 25.sp,
-                    lineHeight = 31.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                    color = colors.label,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val contextLine: @Composable () -> Unit = {
+        if (eyebrow.isNotBlank()) QuietLedgerText(
+            eyebrow, token = TypeTokens.footnote.copy(weight = 600),
+            color = colors.labelSecondary, maxLines = 2,
+        )
+    }
+    val headingText: @Composable () -> Unit = {
+        QuietLedgerText(
+            title, modifier = Modifier.semantics { heading() },
+            token = TypeTokens.largeTitle.copy(sizeSp = 32, lineHeightSp = 40),
+            color = colors.label, tabular = false,
+        )
+    }
+    BoxWithConstraints(modifier.fillMaxWidth().padding(top = 6.dp, bottom = Dimens.pageHeadGap)) {
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val separateDate = maxWidth < 325.dp || scale > 1.15f
+        Column(Modifier.fillMaxWidth()) {
+            if (separateDate) contextLine()
+            FlowRow(
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = Dimens.touchTargetMin),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.align(Alignment.CenterVertically)) {
+                    if (!separateDate) contextLine()
+                    headingText()
+                }
+                Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically, content = trailing)
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }
 
-/** 紧凑 3×3 九宫格分类选择器：图标在上、名称在下，当前选中态高亮深松墨边框与浅底。 */
+/** 紧凑 3×3 九宫格分类选择器：图标在上、名称在下，当前选中态高亮系统蓝边框与浅底。 */
 @Composable
 fun CategoryGrid3x3(
     categories: List<Pair<String, String>>,
@@ -641,10 +640,9 @@ fun CategoryGrid3x3(
     modifier: Modifier = Modifier,
 ) {
     val colors = QuietLedgerTheme.colors
-    val isDark = QuietLedgerTheme.isDark
-    val pinePrimary = if (isDark) colors.green else Color(0xFF1E7E5E)
-    val pineBg = if (isDark) colors.green.copy(alpha = 0.14f) else Color(0xFFEAF6F1)
-    val itemBg = if (isDark) colors.fill else Color(0xFFF3F1EA)
+    val accent = colors.blue
+    val accentSoft = colors.blue.copy(alpha = 0.12f)
+    val itemBg = colors.fill
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         categories.chunked(3).forEach { rowCats ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -654,10 +652,10 @@ fun CategoryGrid3x3(
                     Column(
                         Modifier.weight(1f).heightIn(min = Dimens.touchTargetMin)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) pineBg else itemBg)
+                            .background(if (selected) accentSoft else itemBg)
                             .border(
                                 if (selected) 1.5.dp else 1.dp,
-                                if (selected) pinePrimary else colors.separatorSoft,
+                                if (selected) accent else colors.separatorSoft,
                                 RoundedCornerShape(12.dp),
                             )
                             .clickable(role = Role.RadioButton) { onSelect(id) }
@@ -667,13 +665,13 @@ fun CategoryGrid3x3(
                     ) {
                         LedgerGlyph(
                             style.kind,
-                            if (selected) pinePrimary else LedgerVisuals.foreground(style.tint),
+                            if (selected) accent else LedgerVisuals.foreground(style.tint),
                             Modifier.size(20.dp),
                         )
                         QuietLedgerText(
                             name,
                             token = TypeTokens.caption2.copy(weight = if (selected) 700 else 600),
-                            color = if (selected) pinePrimary else colors.label,
+                            color = if (selected) accent else colors.label,
                             tabular = false,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
