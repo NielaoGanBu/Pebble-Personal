@@ -82,7 +82,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 版本验证
 
-预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
+预发行包通过 Android APK v2、v3 签名校验。下载后可对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.2/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
 
 请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 

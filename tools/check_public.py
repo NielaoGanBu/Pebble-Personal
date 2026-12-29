@@ -50,7 +50,7 @@ RETIRED = {
 
 SINGLE_FILES = {
     ".gitattributes", ".gitignore", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
-    "RELEASE_NOTES.md", "SHA256SUMS.txt", "使用教程.md", "隐私与权限.md",
+    "RELEASE_NOTES.md", "使用教程.md", "隐私与权限.md",
     "Apache-2.0.txt", "Gradle-NOTICE.txt",
     "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat",
     "gradle/wrapper/gradle-wrapper.properties", "app/build.gradle.kts", "app/src/main/AndroidManifest.xml",
@@ -112,7 +112,7 @@ def inspect(path: str, contents: bytes, *, index: bool) -> list[str]:
             return ["unreviewed binary, illustration or fixture"]
         if path.endswith((".onnx", ".jar", ".png")):
             return []
-    elif path not in SINGLE_FILES and not SOURCE.fullmatch(path):
+    elif path not in SINGLE_FILES and not SOURCE.fullmatch(path) and (index or path != "SHA256SUMS.txt"):
         return ["outside publication allowlist"]
     try:
         text = contents.decode("utf-8")
