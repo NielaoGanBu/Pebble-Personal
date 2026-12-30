@@ -19,7 +19,9 @@ object CmbNotificationGuard {
     data class Trace(val id: Long? = null, val identity: String? = null, val smsDigest: String? = null)
 
     fun isNotice(review: SyncReviewEntity) = review.dedupHash.startsWith(PREFIX)
-    fun isRepayment(review: SyncReviewEntity) = review.dedupHash.startsWith("${PREFIX}repay:")
+    fun isSms(review: SyncReviewEntity) = review.dedupHash.startsWith("${PREFIX}sms-")
+    fun isRepayment(review: SyncReviewEntity) = review.dedupHash.startsWith("${PREFIX}repay:") ||
+        review.dedupHash.startsWith("${PREFIX}sms-repay:")
     fun transactionHash(review: SyncReviewEntity) = review.dedupHash.substringAfterLast(':')
 
     internal fun onCard(tx: TransactionEntity, card: Long, credit: Boolean): Boolean =
@@ -36,7 +38,7 @@ object CmbNotificationGuard {
         val kind = if (review.isCredit) LedgerCaptureBridge.EVENT_CMB_CREDIT else LedgerCaptureBridge.EVENT_CMB_DEBIT
         val window = TimeWindows.TRANSFER_WINDOW_MS
         val events = db.rawCaptureEventDao().recentNotifications(at - window, at + window, review.amountCents, kind)
-        val sms = review.dedupHash.startsWith("${PREFIX}sms-")
+        val sms = isSms(review)
         // 重新打开核对时，从本次通知的脱敏留痕恢复正文摘要。时间戳不同只能提示重发，不能直接丢弃。
         val digest = smsDigest ?: if (sms) {
             val marker = "notice=${transactionHash(review)} "
@@ -68,7 +70,8 @@ object CmbNotificationGuard {
     ): List<TransactionEntity> {
         val at = review.occurredAt
         val dao = db.transactionDao()
-        val ids = events.mapNotNull { it.linkedTransactionId }.distinct()
+        val origin = review.originTxId.takeIf { it > 0 && isSms(review) }
+        val ids = (events.mapNotNull { it.linkedTransactionId } + listOfNotNull(origin)).distinct()
         val rows = dao.findByAmountWithin(review.amountCents, at - WINDOW_MS, at + WINDOW_MS)
         return (rows + if (ids.isEmpty()) emptyList() else dao.findByIds(ids)).distinctBy { it.id }
             .filter { it.amountCents == review.amountCents && it.reviewStatus != ReviewStatus.IGNORED &&

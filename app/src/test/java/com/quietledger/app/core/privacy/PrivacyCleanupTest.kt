@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.core.backup.BackupRepository
+import com.quietledger.app.core.backup.RestoreResult
+import com.quietledger.app.feature.ledger.ledger.MerchantGroups
+import com.quietledger.app.feature.ledger.ledger.merchantKey
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.MerchantBudgetEntity
 import com.quietledger.app.core.database.entity.MerchantMemoryEntity
@@ -56,6 +59,60 @@ class PrivacyCleanupTest {
     }
 
     @After fun close() = db.close()
+
+    @Test fun cleanupAlsoRemovesSensitiveGroupLabelsAndNormalizedMemberCopiesOnly() = runBlocking {
+        val groups = MerchantGroups(app)
+        tx.insert(legacy())
+        val prefs = app.getSharedPreferences("merchant_groups_v1", Application.MODE_PRIVATE)
+        prefs.edit().clear().putStringSet(marker, setOf("甲", "乙"))
+            .putStringSet("早餐", setOf(merchantKey(marker), "包子", "豆浆"))
+            .putStringSet("午餐", setOf("饭店", "面馆"))
+            .putStringSet("晚餐", setOf("小炒店", "13812345678")).commit()
+        val stale = PrivacyCleanup.preview(db, now, groups)
+        assertEquals(3, stale.merchantGroups)
+        prefs.edit().remove(marker).putStringSet("顾客 alice@example.org", setOf("甲", "乙")).commit()
+        assertFalse(PrivacyCleanup.confirm(db, stale, now, groups))
+        assertEquals(marker, tx.findByDedupHash("ledger")!!.merchantRaw)
+        val current = PrivacyCleanup.preview(db, now, groups)
+        assertTrue(PrivacyCleanup.confirm(db, current, now, groups))
+        assertEquals(mapOf("早餐" to setOf("包子", "豆浆"), "午餐" to setOf("饭店", "面馆")), groups.read())
+        assertEquals(0, PrivacyCleanup.preview(db, now, groups).total)
+    }
+
+    @Test fun groupOnlyCleanupNeedsConfirmationAndRestoresPrefsOnLateFailure() = runBlocking {
+        val groups = MerchantGroups(app)
+        val prefs = app.getSharedPreferences("merchant_groups_v1", Application.MODE_PRIVATE)
+        prefs.edit().clear().putStringSet(marker, setOf("甲", "乙")).commit()
+        val preview = PrivacyCleanup.preview(db, now, groups)
+        assertEquals(1, preview.total)
+        val original = groups.read()
+        assertTrue(runCatching {
+            groups.withLedgerChange { _, replace ->
+                replace(emptyMap())
+                error("模拟数据库最终提交失败")
+            }
+        }.isFailure)
+        assertEquals(original, groups.read())
+        assertTrue(PrivacyCleanup.confirm(db, preview, now, groups))
+        assertTrue(groups.read().isEmpty())
+    }
+
+    @Test fun replacingLedgerDiscardsLocalGroupsOnlyOnSuccessfulRestore() = runBlocking {
+        val groups = MerchantGroups(app)
+        app.getSharedPreferences("merchant_groups_v1", Application.MODE_PRIVATE).edit().clear().commit()
+        assertNull(groups.change("旧商家", setOf("甲", "乙"), false))
+        val repo = BackupRepository(db, app.contentResolver, groups)
+        val backup = repo.exportText(now)
+        assertFalse("旧商家" in backup)
+        assertTrue(repo.restoreText("bad") is RestoreResult.Failed)
+        assertEquals(setOf("旧商家"), groups.read().keys)
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER stop_restore BEFORE INSERT ON accounts BEGIN SELECT RAISE(ABORT, 'test'); END")
+        assertTrue(repo.restoreText(backup) is RestoreResult.Failed)
+        assertEquals(setOf("旧商家"), groups.read().keys)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER stop_restore")
+        assertTrue(repo.restoreText(backup) is RestoreResult.Restored)
+        assertTrue(groups.read().isEmpty())
+    }
 
     private suspend fun capture(merchant: String, offset: Long, refundOf: Long? = null): TransactionEntity =
         UnifiedLedgerWriter.withIngestLock(db) {

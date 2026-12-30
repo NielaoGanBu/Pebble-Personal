@@ -567,13 +567,16 @@ fun LedgerSearchScreen(
         combine(
             db.transactionDao().observeNonIgnoredBetween(fromMillis, toMillis),
             db.accountDao().observeCategories(),
-            db.accountDao().observeEnabled(),
+            db.accountDao().observeAccounts(),
             db.ledgerExtrasDao().observeAllAaReceivables(),
         ) { txs: List<TransactionEntity>, cats: List<CategoryEntity>, accts: List<AccountEntity>, aaList: List<AaReceivableEntity> ->
+            val referenced = txs.mapTo(hashSetOf()) { it.accountId }
+            txs.mapNotNullTo(referenced) { it.targetAccountId }
             LedgerSearchDbSnapshot(
                 transactions = txs.map { it.toSearchDomain() },
                 categories = cats.map { LedgerSearchCategoryOption(it.id, it.name, it.sortOrder) },
-                accounts = accts.map { LedgerSearchAccountOption(it.id, it.name, it.type.name) },
+                accounts = accts.filter { it.isEnabled || it.id in referenced }
+                    .map { LedgerSearchAccountOption(it.id, it.name, it.type.name) },
                 aaStatusById = aaList.associate { it.id to it.status },
             )
         }.flowOn(Dispatchers.Default)

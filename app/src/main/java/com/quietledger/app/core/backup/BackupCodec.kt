@@ -58,15 +58,16 @@ object BackupCodec {
         "aa_receivables" to listOf("headcount"),
     )
 
-    fun optionalDefault(table: String, column: String): Any? = when {
+    fun optionalDefault(table: String, column: String, row: Map<String, Any?> = emptyMap()): Any? = when {
         table == "transactions" && column in listOf("alipay_bill_key", "wechat_bill_key", "cmb_bill_key") -> null
         table == "transactions" && column == "payment_channel" -> ""
         table == "sync_reviews" && column == "funding_hint" -> ""
         table == "transactions" && (column == "sync_kind" || column == "sync_previous") -> ""
         table == "merchant_memory" && (column == "display_alias" || column == "raw_sample" || column == "tx_type") -> ""
         table == "aa_receivables" && column == "headcount" -> 2L
-        // 旧备份没有这一列：按升级前的删除语义视为「改过余额」。
-        table == "transactions" && column == "balance_applied" -> 1L
+        // 与 7→8 升级一致，老校园卡余额推算流水没有实际扣款。新备份的显式标记始终优先。
+        table == "transactions" && column == "balance_applied" ->
+            if ((row["order_id"] as? String)?.startsWith("ecard_bal_") == true) 0L else 1L
         else -> 0L
     }
 
@@ -82,7 +83,7 @@ object BackupCodec {
                 rows.put(JSONObject().also { obj ->
                     cols.forEach { column ->
                         val v = if (column in OPTIONAL_COLUMNS[name].orEmpty()) {
-                            row[column] ?: optionalDefault(name, column)
+                            row[column] ?: optionalDefault(name, column, row)
                         } else {
                             row[column] ?: JSONObject.NULL
                         }
@@ -144,7 +145,7 @@ object BackupCodec {
             }
         }
         for (column in OPTIONAL_COLUMNS[name].orEmpty()) {
-            val fallback = optionalDefault(name, column)
+            val fallback = optionalDefault(name, column, out)
             out[column] = if (!row.has(column)) {
                 fallback
             } else {

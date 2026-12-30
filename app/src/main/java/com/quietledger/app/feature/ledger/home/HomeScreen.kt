@@ -111,8 +111,9 @@ fun HomeContent(
     val context = LocalContext.current
     val homeVm: HomeViewModel = viewModel(factory = QuietLedgerApp.containerOf(context).homeViewModelFactory)
     var savedBudget by remember { mutableStateOf<BudgetConfigEntity?>(null) }
-    LaunchedEffect(budgetSheet, settingsSheet) {
-        if (budgetSheet || settingsSheet) savedBudget = homeVm.budgetOf(homeVm.currentMonthKey())
+    val monthKey = homeVm.currentMonthKey()
+    LaunchedEffect(budgetSheet, settingsSheet, monthKey) {
+        if (budgetSheet || settingsSheet) savedBudget = homeVm.budgetOf(monthKey)
     }
     val openBudget: () -> Unit = { budgetSheet = true }
     val toggle = onToggleAccount ?: { id: Long, enabled: Boolean -> homeVm.setAccountEnabled(id, enabled) }
@@ -175,7 +176,7 @@ fun HomeContent(
     if (settingsSheet) {
         HomeSettingsSheet(
             currentTheme = themeMode,
-            monthKey = homeVm.currentMonthKey(),
+            monthKey = monthKey,
             currentBudget = savedBudget,
             onDismiss = { settingsSheet = false },
             onSelectTheme = { mode -> onSelectThemeMode?.invoke(mode) },
@@ -266,7 +267,7 @@ fun HomeContent(
     }
     if (budgetSheet) {
         BudgetSetupSheet(
-            monthKey = homeVm.currentMonthKey(),
+            monthKey = monthKey,
             current = savedBudget,
             onDismiss = { budgetSheet = false },
             onSave = { entity ->

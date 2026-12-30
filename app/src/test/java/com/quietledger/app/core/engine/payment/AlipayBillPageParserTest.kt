@@ -21,6 +21,20 @@ class AlipayBillPageParserTest {
     private val pageAt = java.time.LocalDateTime.of(2026, 11, 29, 18, 0)
         .atZone(zone).toInstant().toEpochMilli()
 
+    @Test fun closedBillsAreNotPaymentsInEitherListFormat() {
+        val ok = "已关闭书店，-12.00元，支付成功，购物，余额，11-27 12:30"
+        for (status in listOf("交易关闭", "交易已关闭", "已关闭", "交易關閉", "已關閉")) {
+            val closed = "甲店，-12.00元，$status，购物，余额，11-27 12:30"
+            assertNull(status, AlipayBillPageParser.rowOf(closed, pageAt, zone = zone))
+            assertNull(AlipayBillPageParser.rowOf("甲店，-12.00元，，购物，$status，11-27 12:30", pageAt, zone = zone))
+            val rows = AlipayBillPageParser.parse(listOf(closed, ok), pageAt, zone).rows
+            assertEquals(listOf("已关闭书店"), rows.map { it.merchantRaw })
+            val native = listOf("甲店", "-12.00", "支出12.00元", status, "11-27", "12:30",
+                "乙店", "-12.00", "支出12.00元", "支付成功", "11-27", "12:31")
+            assertEquals(listOf("乙店"), AlipayBillPageParser.parse(native, pageAt, zone).rows.map { it.merchantRaw })
+        }
+    }
+
     // ---------- 模拟样本 ----------
 
     @Test

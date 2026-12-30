@@ -266,6 +266,30 @@ class BalanceAppliedV8Test {
         )
     }
 
+    @Test fun oldCampusBackupUsesTheExactMigrationPrefixUnlessFlagIsExplicit() = runBlocking {
+        val campus = db.accountDao().findByAccountKey("NEU_CAMPUS")!!
+        val repo = BackupRepository(db, context.contentResolver)
+        val orders = listOf("ecard_bal_3500", "ecardXbal_3500", "ecard_bal_1234", "other")
+        for ((index, order) in orders.withIndex()) {
+            db.transactionDao().insert(TransactionEntity(
+                accountId = campus.id, orderId = order, dedupHash = "legacy-$index", categoryId = "daily",
+                type = TxType.EXPENSE, amountCents = 500L, effectiveAmountCents = 500L,
+                balanceApplied = index != 3, occurredAt = index + 100L, createdAt = 100L,
+            ))
+        }
+        val root = JSONObject(repo.exportText())
+        val rows = root.getJSONObject("tables").getJSONObject("transactions").getJSONArray("rows")
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (row.getString("order_id") in orders.take(2)) row.remove("balance_applied")
+        }
+        assertTrue(repo.restoreText(root.toString()) is RestoreResult.Restored)
+        val restored = orders.indices.map { db.transactionDao().findByDedupHash("legacy-$it")!! }
+        assertEquals(listOf(false, true, true, false), restored.map { it.balanceApplied })
+        TxRemovalLedger.remove(db, restored.first().id)
+        assertEquals(5_000L, balanceOf("NEU_CAMPUS"))
+    }
+
     @Test
     fun oldBackupWithoutColumn_restoresAsApplied() = runBlocking {
         ingest(applyBalanceDelta = false, cents = 2_000L, hash = "legacy")

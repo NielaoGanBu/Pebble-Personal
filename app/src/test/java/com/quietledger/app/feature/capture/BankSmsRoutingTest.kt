@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.QuietLedgerApp
+import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.engine.classify.CategoryRulesSource
@@ -14,6 +16,8 @@ import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -67,6 +71,57 @@ class BankSmsRoutingTest {
         channel, PaymentKind.PAYMENT, 1200L, merchant, method, time,
         if (channel == PayChannel.ALIPAY) PackageWhitelist.ALIPAY else PackageWhitelist.WECHAT,
     ), identity)
+
+    private suspend fun assertSmsActions(originalId: Long) {
+        val vm = InboxViewModel(db, zone)
+        withTimeout(5_000L) {
+            while (vm.state.value.loading) {
+                delay(10)
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+        }
+        val cards = vm.state.value.duplicates
+        assertEquals(2, cards.size)
+        assertTrue(cards.all { it.canIgnore && !it.bankQuery && it.matches.single().first == originalId })
+    }
+
+    @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
+        val body = "尾号1234消费12元，商户：青竹书店"
+        for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95588", body, at + offset)
+        val original = dao.findBetween(at, at + 60_000L).single()
+        val pending = dao.reviews()
+        assertEquals(2, pending.size)
+        db.rawCaptureEventDao().purgeOlderThan(at + 86_400_000L)
+        assertEquals(0, db.rawCaptureEventDao().count())
+        assertSmsActions(original.id)
+        assertTrue(BankNotificationLedger.matches(db, pending.first().copy(isCredit = true)).isEmpty())
+        assertTrue(BankNotificationLedger.matches(db, pending.first().copy(amountCents = 1234L)).isEmpty())
+        assertEquals(listOf(original), BankNotificationLedger.matches(db, pending.first()))
+        assertTrue(BankNotificationLedger.resolve(db, pending.first().dedupHash, original.id))
+        assertTrue(BankNotificationLedger.ignore(db, pending.last().dedupHash))
+        assertEquals(0L, dao.review(pending.last().dedupHash)!!.originTxId)
+        assertEquals(8_800L, balance(original.accountId))
+        assertEquals(1, dao.count())
+    }
+
+    @Test fun cmbRepeatCanBeIgnoredOrLinkedAfterReceiptPurge() = runBlocking {
+        val bank = card("招商银行", "5678")
+        val body = "尾号5678消费12元，商户：青竹书店"
+        for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95555", body, at + offset)
+        val original = dao.findBetween(at, at + 60_000L).single()
+        val pending = dao.reviews()
+        assertEquals(2, pending.size)
+        db.rawCaptureEventDao().purgeOlderThan(at + 86_400_000L)
+        assertSmsActions(original.id)
+        assertTrue(CmbNotificationGuard.matches(db, pending.first().copy(accountId = wallet(PayChannel.ALIPAY))).isEmpty())
+        assertTrue(CmbNotificationGuard.matches(db, pending.first().copy(isCredit = true)).isEmpty())
+        assertTrue(CmbBillWriter.ignoreBankReview(db, pending.first().dedupHash))
+        assertEquals(0L, dao.review(pending.first().dedupHash)!!.originTxId)
+        assertEquals(listOf(original), CmbBillWriter.adjacentMatches(db, pending.last()))
+        assertTrue(CmbBillWriter.resolveDuplicate(db, pending.last().dedupHash, original.id))
+        assertEquals(8_800L, balance(bank))
+        assertEquals(1, dao.count())
+    }
 
     @Test fun minuteBoundary() = runBlocking {
         val cmb=card("招商银行","5678")

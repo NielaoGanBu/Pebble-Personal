@@ -67,7 +67,10 @@ data class DuplicateCard(
     val fundingAccounts: List<Pair<Long, String>> = emptyList(),
     val accountReview: Boolean = alipay,
     val wechatFunding: Boolean = false,
-)
+    val bankSms: Boolean = false,
+) {
+    val canIgnore get() = bankQuery || refund || accountReview || wechatFunding || bankSms
+}
 
 data class InboxUiState(
     val loading: Boolean = true, val pendingCount: Int = 0, val cards: List<InboxCardModel> = emptyList(),
@@ -297,37 +300,20 @@ class InboxViewModel(
     fun delete(txId: Long) = mutate { TxRemovalLedger.remove(db, txId) }
     fun linkAaRepayment(txId: Long, aaId: Long, onDone: ((Boolean, String) -> Unit)? = null) {
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                val linked = linkAaRepaymentInTx(txId, aaId)
+            val result = withContext(Dispatchers.IO) {
+                val linked = db.withTransaction { LedgerReconciler.linkAaInTx(db, txId, aaId) }
                 _state.value = load()
                 linked
             }
-            if (ok) {
-                QuietLedgerApp.notifyLedgerChanged()
-                onDone?.invoke(true, "已关联 AA 回款并重算待收")
-            } else {
-                onDone?.invoke(false, "该 AA 订单已结清或已删除，请重新选择")
-            }
+            val ok = result == LedgerReconciler.AaLink.SAVED
+            if (ok) QuietLedgerApp.notifyLedgerChanged()
+            onDone?.invoke(ok, result.message)
         }
     }
 
     /** 人工选择「AA回款」关联指定 AA 池：置 USER_CONFIRMED、不写入 merchant_memory，并全量重算新旧 AA 池。 */
     suspend fun linkAaRepaymentInTx(txId: Long, aaId: Long): Boolean = db.withTransaction {
-        val tx = db.transactionDao().findById(txId) ?: return@withTransaction false
-        if (tx.type != TxType.INCOME || tx.reviewStatus == ReviewStatus.IGNORED || tx.refundOfTxId != null) {
-            return@withTransaction false
-        }
-        val oldAaId = tx.aaReceivableId
-        val pool = db.ledgerExtrasDao().findAaReceivable(aaId)
-        if (pool == null || (pool.status != AaStatus.OPEN && oldAaId != aaId)) {
-            return@withTransaction false
-        }
-        db.transactionDao().confirmAaRepayment(txId, ReviewStatus.USER_CONFIRMED, aaId)
-        LedgerReconciler.recalculateAaPoolInTx(db, aaId)
-        if (oldAaId != null && oldAaId != aaId) {
-            LedgerReconciler.recalculateAaPoolInTx(db, oldAaId)
-        }
-        true
+        LedgerReconciler.linkAaInTx(db, txId, aaId) == LedgerReconciler.AaLink.SAVED
     }
 
     /** 改分类：写 `merchant_memory` 后同商户下次直接 `TIER1_MEMORY`（SPEC §5 记忆反哺），保留已有别名与原摘要。 */
@@ -430,8 +416,7 @@ class InboxViewModel(
             if (hit == null) {
                 db.transactionDao().updateReviewStatus(txId, ReviewStatus.USER_CONFIRMED)
             } else {
-                db.transactionDao().confirmAaRepayment(txId, ReviewStatus.USER_CONFIRMED, hit)
-                LedgerReconciler.recalculateAaPoolInTx(db, hit)
+                LedgerReconciler.linkAaInTx(db, txId, hit)
             }
         }
     }
@@ -562,7 +547,8 @@ class InboxViewModel(
             DuplicateCard(review.dedupHash, title,
                 "${account?.name.orEmpty()} ${account?.cardLast4.orEmpty()} · $label ${stamp(review.occurredAt)}",
                 Money.formatSigned(review.amountCents, if (review.isCredit) TxType.INCOME else TxType.EXPENSE), matches,
-                bankQuery = !notice, wechatFunding = wechatFunding)
+                bankQuery = !notice, wechatFunding = wechatFunding,
+                bankSms = (bank && BankNotificationLedger.isSms(review.dedupHash)) || CmbNotificationGuard.isSms(review))
         }
         return base.copy(cards = cards, duplicates = conflicts, pendingCount = cards.size + conflicts.size)
     }

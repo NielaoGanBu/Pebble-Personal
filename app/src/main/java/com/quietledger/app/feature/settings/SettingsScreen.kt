@@ -378,7 +378,7 @@ fun SettingsContent(
                 }
             }
             // 恢复会替换整个账本，单独成组并用红色图标，避免与备份误触。
-            SettingsGroup(footer = "恢复会替换当前账本，失败时保留原数据。") {
+            SettingsGroup(footer = "恢复会替换当前账本并清除本机商家归并，失败时保留原数据。") {
                 SettingsRowView(SettingsRow("恢复账本", GlyphKind.BACKUP_RESTORE, LedgerTint.RED, SettingsAction.RESTORE)) {
                     handleAction(SettingsAction.RESTORE)
                 }

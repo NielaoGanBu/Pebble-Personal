@@ -111,7 +111,7 @@ internal fun rememberManualBackupActions(
     val source = selected
     if (creating || source != null) {
         val encrypted = source != null && BackupEncryption.isEncrypted(source)
-        val warning = if (replaceLedger) "恢复会替换当前主账本，存款基金不受影响。请先备份当前账本。" else "解密后请先核对存款记录。"
+        val warning = if (replaceLedger) "恢复会替换当前主账本并清除本机商家归并，存款基金不受影响。请先备份当前账本，归并设置不随备份保存。" else "解密后请先核对存款记录。"
         val dismiss = { creating = false; selected = null }
         if (source == null || encrypted) {
             BackupPasswordDialog(

@@ -189,7 +189,7 @@ fun InboxContent(
                     }, colors.fill, colors.label) {
                         onResolve(review.hash, null)
                     }, Modifier.fillMaxWidth())
-                    if (review.bankQuery || review.refund || review.accountReview || review.wechatFunding) {
+                    if (review.canIgnore) {
                         InboxActionButton(InboxAction(if (review.refund) "忽略这条退款提示" else "忽略这条识别", colors.fill, colors.label) {
                             onIgnoreBankReview(review.hash)
                         }, Modifier.fillMaxWidth())

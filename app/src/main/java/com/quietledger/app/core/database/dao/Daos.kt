@@ -144,6 +144,19 @@ interface AccountDao {
 /** SPEC §6 `transactions`。`dedupHash` 唯一索引是幂等的最后一道闸。 */
 @Dao
 interface TransactionDao {
+    companion object {
+        // 和收件箱的两类卡片一致，不受首页预算时间窗限制。
+        private const val PENDING_COUNT = """SELECT
+            (SELECT COUNT(*) FROM transactions WHERE review_status = 'PENDING') +
+            (SELECT COUNT(*) FROM sync_reviews WHERE resolved = 0)"""
+    }
+
+    @Query(PENDING_COUNT)
+    suspend fun pendingCount(): Int
+
+    @Query(PENDING_COUNT)
+    fun observePendingCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRaw(tx: TransactionEntity): Long
 

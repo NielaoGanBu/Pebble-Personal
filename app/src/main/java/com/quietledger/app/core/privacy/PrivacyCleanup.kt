@@ -6,6 +6,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.quietledger.app.core.backup.BackupPayload
 import com.quietledger.app.core.backup.BackupPrivacy
 import com.quietledger.app.core.database.AppDatabase
+import com.quietledger.app.feature.ledger.ledger.MerchantGroupMap
+import com.quietledger.app.feature.ledger.ledger.MerchantGroups
+import com.quietledger.app.feature.ledger.ledger.merchantKey
 import java.security.MessageDigest
 
 private typealias CleanupRow = Map<String, Any?>
@@ -21,23 +24,34 @@ internal object PrivacyCleanup {
         val signals: Int,
         val receipts: Int,
         val otherNamesAndNotes: Int,
+        val merchantGroups: Int,
         private val revision: List<Byte>,
     ) {
-        val total get() = transactions + memories + forgotten + budgets + reviews + signals + receipts + otherNamesAndNotes
+        val total get() = transactions + memories + forgotten + budgets + reviews + signals + receipts +
+            otherNamesAndNotes + merchantGroups
     }
 
-    suspend fun preview(db: AppDatabase, now: Long = System.currentTimeMillis()): Preview =
-        db.withTransaction { plan(db.openHelper.readableDatabase, now).preview }
+    suspend fun preview(
+        db: AppDatabase, now: Long = System.currentTimeMillis(), groups: MerchantGroups = MerchantGroups(null),
+    ): Preview {
+        val snapshot = groups.read()
+        return db.withTransaction { plan(db.openHelper.readableDatabase, now, snapshot).preview }
+    }
 
     /** 同一事务重新计算，连命中数量相同但对象已替换的情况也需要再次预览。 */
-    suspend fun confirm(db: AppDatabase, expected: Preview, now: Long = System.currentTimeMillis()): Boolean =
+    suspend fun confirm(
+        db: AppDatabase, expected: Preview, now: Long = System.currentTimeMillis(),
+        groups: MerchantGroups = MerchantGroups(null),
+    ): Boolean = groups.withLedgerChange { snapshot, replace ->
         db.withTransaction {
             val sql = db.openHelper.writableDatabase
-            val current = plan(sql, now)
+            val current = plan(sql, now, snapshot)
             if (expected != current.preview) return@withTransaction false
             current.changes.forEach { it.applyTo(sql) }
+            replace(current.groups)
             true
         }
+    }
 
     // 只读取筛选和定位所需的列。允许写入的列另行列举，避免导出策略变化影响金额或去重键。
     private val columns = mapOf(
@@ -74,9 +88,50 @@ internal object PrivacyCleanup {
         }
     }
 
-    private class Plan(val preview: Preview, val changes: List<Change>)
+    private class Plan(val preview: Preview, val changes: List<Change>, val groups: MerchantGroupMap)
 
-    private fun plan(db: SupportSQLiteDatabase, now: Long): Plan {
+    /** 归并成员保存的是去过空格、标点的键，邮箱等需用清理前的名称反查。 */
+    private fun cleanGroups(
+        rows: Map<String, List<CleanupRow>>, groups: MerchantGroupMap, digest: MessageDigest,
+    ): MerchantGroupMap {
+        if (groups.isEmpty()) return groups
+        val unsafe = hashSetOf<String>()
+        fun collect(text: String) {
+            if (SensitiveText.isSensitive(text)) merchantKey(text).takeIf { it.isNotBlank() }?.let(unsafe::add)
+        }
+        groups.keys.forEach(::collect)
+        val names = mapOf(
+            "transactions" to listOf("merchant_raw", "item_title"),
+            "merchant_memory" to listOf("display_alias", "raw_sample"),
+            "sync_reviews" to listOf("merchant_raw"),
+        )
+        for ((table, fields) in names) {
+            for (row in rows.getValue(table)) {
+                for (field in fields) {
+                    (row[field] as? String)?.let(::collect)
+                }
+            }
+        }
+        fun sensitive(name: String) = SensitiveText.isSensitive(name) || merchantKey(name) in unsafe
+        val cleaned = groups.toMutableMap()
+        for ((label, members) in groups.toSortedMap()) {
+            val remove = sensitive(label)
+            val kept = if (remove) emptySet() else members.filterNotTo(mutableSetOf(), ::sensitive)
+            if (!remove && kept == members) continue
+            if (kept.size < 2) cleaned.remove(label) else cleaned[label] = kept
+            // 同数量的改名、换成员和清理范围变化都必须重新预览。
+            fun add(value: String) = digest.update("${value.length}:$value".toByteArray())
+            add("merchant_groups")
+            add(label)
+            add(members.size.toString())
+            members.sorted().forEach(::add)
+            add(kept.size.toString())
+            kept.sorted().forEach(::add)
+        }
+        return cleaned
+    }
+
+    private fun plan(db: SupportSQLiteDatabase, now: Long, groups: MerchantGroupMap): Plan {
         val rows = columns.mapValues { (table, projection) ->
             db.query("SELECT rowid AS _rid,$projection FROM $table ORDER BY rowid").use { cursor ->
                 val names = cursor.columnNames
@@ -137,13 +192,15 @@ internal object PrivacyCleanup {
         }
         fun count(table: String) = changes.count { it.table == table }
         val forgotten = changes.count { it.table == "merchant_memory" && it.fields == null }
+        val cleanedGroups = cleanGroups(rows, groups, digest)
         val preview = Preview(
             transactions = count("transactions"), memories = count("merchant_memory") - forgotten,
             forgotten = forgotten, budgets = count("merchant_budgets"), reviews = count("sync_reviews"),
             signals = count("pending_signals"), receipts = count("raw_capture_events"),
             otherNamesAndNotes = count("accounts") + count("categories") + count("aa_receivables"),
+            merchantGroups = groups.count { (name, members) -> cleanedGroups[name] != members },
             revision = digest.digest().toList(),
         )
-        return Plan(preview, changes)
+        return Plan(preview, changes, cleanedGroups)
     }
 }

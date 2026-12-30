@@ -16,6 +16,42 @@ import com.quietledger.app.core.model.TxType
  * 禁止增量加减，一律从当前未删除子行全量重算父记录状态。
  */
 object LedgerReconciler {
+    enum class AaLink(val message: String) {
+        SAVED("已关联 AA 回款并重算待收"),
+        UNAVAILABLE("该 AA 订单已结清或已删除，请重新选择"),
+        EXCESS("回款超过 AA 可核销金额，请先拆分收入"),
+    }
+
+    /** 手选、改绑和收件箱预选都在写入前按当前数据复核，拒绝时不动流水及新旧 AA 池。 */
+    suspend fun linkAaInTx(db: AppDatabase, txId: Long, aaId: Long): AaLink {
+        val dao = db.transactionDao()
+        val tx = dao.findById(txId) ?: return AaLink.UNAVAILABLE
+        if (tx.type != TxType.INCOME || tx.reviewStatus == ReviewStatus.IGNORED ||
+            tx.refundOfTxId != null || tx.amountCents <= 0) return AaLink.UNAVAILABLE
+        val oldAaId = tx.aaReceivableId
+        val pool = db.ledgerExtrasDao().findAaReceivable(aaId) ?: return AaLink.UNAVAILABLE
+        if (oldAaId != aaId) {
+            if (pool.status != AaStatus.OPEN) return AaLink.UNAVAILABLE
+            val origin = dao.findById(pool.originTxId) ?: return AaLink.UNAVAILABLE
+            if (origin.type != TxType.EXPENSE || origin.reviewStatus == ReviewStatus.IGNORED ||
+                origin.aaReceivableId != aaId) return AaLink.UNAVAILABLE
+            val refunded = dao.findRefundsOf(origin.id).filter { it.syncKind != "AA_REFUND" }.sumOf { it.amountCents }
+            val received = dao.sumAaRepaid(aaId)
+            val paid = minOf(origin.amountCents, pool.totalPaidCents)
+            if (refunded > paid || tx.amountCents > paid - refunded - received) return AaLink.EXCESS
+            val remaining = pool.totalPaidCents - pool.selfShareCents - received
+            if (tx.amountCents > remaining) {
+                // 允许不能整除时的逐人取整（100 元三人可收 34 + 34），不接受整笔无关收入。
+                val range = AaRules.repaymentRangeCents(pool.totalPaidCents, pool.headcount)
+                if (range.first == range.last || tx.amountCents !in range ||
+                    received + tx.amountCents > range.last * (pool.headcount - 1)) return AaLink.EXCESS
+            }
+        }
+        dao.confirmAaRepayment(txId, ReviewStatus.USER_CONFIRMED, aaId)
+        recalculateAaPoolInTx(db, aaId)
+        if (oldAaId != null && oldAaId != aaId) recalculateAaPoolInTx(db, oldAaId)
+        return AaLink.SAVED
+    }
 
     /** 先收到转账、后拆 AA 时，补做入账时错过的预选。只送回收件箱，不改余额、不直接核销。 */
     suspend fun revisitAaTransfersInTx(
