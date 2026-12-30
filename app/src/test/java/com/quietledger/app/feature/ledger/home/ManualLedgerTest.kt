@@ -11,6 +11,7 @@ import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.feature.ledger.ledger.TxRemovalLedger
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -83,6 +84,32 @@ class ManualLedgerTest {
         occurredAt: Long = now - 1_000L,
         categoryId: String = "dining",
     ) = ManualEntry.Draft(cents, type, accountId(), categoryId, merchant, occurredAt)
+
+    @Test fun deleteAfterFirstCalibrationDoesNotReverseAnUnappliedManualEntry() = runBlocking {
+        val wallet = accountId("WECHAT_BALANCE")
+        val entry = draft(cents = 1_000L).copy(accountId = wallet)
+        val id = (ManualLedger.record(db, entry, now) as ManualLedger.Result.Inserted).txId
+        val stored = db.transactionDao().findById(id)!!
+        db.accountDao().updateBalance(wallet, 10_000L, now + 1)
+        TxRemovalLedger.remove(db, id, now + 2)
+        assertEquals(10_000L, balanceOf("WECHAT_BALANCE"))
+        assertEquals(false, stored.balanceApplied)
+    }
+
+    @Test fun startupHealingPreservesConfirmedPurchaseAndStillHealsLegacyFundMovement() = runBlocking {
+        val entry = draft(cents = 1_000L, merchant = "现金宝文具店")
+        val id = (ManualLedger.record(db, entry, now) as ManualLedger.Result.Inserted).txId
+        val stored = db.transactionDao().findById(id)!!
+        val fundId = db.transactionDao().insert(stored.copy(
+            id = 0L, merchantRaw = "朝朝宝快赎", reviewStatus = ReviewStatus.AUTO_CONFIRMED,
+            dedupHash = "legacy-fund", balanceApplied = false,
+        ))
+        assertEquals(1, db.transactionDao().healMoneyFundRows())
+        assertEquals(stored, db.transactionDao().findById(id))
+        assertEquals(ReviewStatus.IGNORED, db.transactionDao().findById(fundId)!!.reviewStatus)
+        TxRemovalLedger.remove(db, id)
+        assertEquals(100_000L, balanceOf())
+    }
 
     // ---- 核心：真的多了一行，且字段逐项对得上 ----
 

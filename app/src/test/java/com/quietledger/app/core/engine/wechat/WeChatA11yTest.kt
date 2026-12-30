@@ -8,6 +8,7 @@ import com.quietledger.app.core.database.entity.AaReceivableEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.ledger.RefundRules
 import com.quietledger.app.core.engine.ledger.StatsRules
+import com.quietledger.app.core.engine.manual.ManualEntry
 import com.quietledger.app.core.engine.payment.*
 import com.quietledger.app.core.model.*
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
@@ -16,6 +17,7 @@ import com.quietledger.app.feature.capture.accessibility.WeChatA11yCollector
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityHandler
 import com.quietledger.app.feature.capture.accessibility.WeChatNavNavigator
+import com.quietledger.app.feature.ledger.home.ManualLedger
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -50,6 +52,79 @@ class WeChatA11yTest {
     private suspend fun txs() = db.transactionDao().findBetween(0L, noon + 86_400_000L)
     private suspend fun pay(at: Long = noon) = LedgerCaptureBridge.persistPaymentInto(db = db,
         intent = PaymentIntent(PayChannel.WECHAT, PaymentKind.PAYMENT, 1_250L, "瑞幸咖啡", "零钱", at, "com.tencent.mm"))
+
+    @Test fun billCannotClaimOrRefundAnotherShopsManualEntry() = runBlocking {
+        seed(10_000L)
+        val wallet = db.accountDao().findByAccountKey("WECHAT_BALANCE")!!
+        val draft = ManualEntry.Draft(1_000L, TxType.EXPENSE, wallet.id, "dining", "甲店", noon)
+        val manualId = (ManualLedger.record(db, draft, noon) as ManualLedger.Result.Inserted).txId
+        val bill = WeChatBillRow("乙店", PaymentKind.PAYMENT, 1_000L, noon + 60_000L, refunded = true)
+        repeat(2) { WeChatAccessibilityCoordinator.handleBillRows(db, listOf(bill), noon + 90_000L) }
+        val manual = db.transactionDao().findById(manualId)!!
+        assertNull(manual.wechatBillKey)
+        assertEquals(1_000L, manual.effectiveAmountCents)
+        assertEquals(2, txs().count { it.type == TxType.EXPENSE })
+        assertEquals(9_000L, balance())
+
+        val same = WeChatBillRow("甲店", PaymentKind.PAYMENT, 1_000L, noon)
+        val result = WeChatAccessibilityCoordinator.handleBillRows(db, listOf(same), noon + 90_000L)
+        assertEquals(manualId, result.single().txId)
+        assertEquals(9_000L, balance())
+    }
+
+    @Test fun sameMinuteFullRefundsAreAnchoredToSeparatePaymentsAcrossRescans() = runBlocking {
+        seed(10_000L)
+        val label = "甲店,1月5日11点59分,支出10.00元,已全额退款,按钮。"
+        val rows = WeChatBillRowParser.parseNodeRows(listOf(label, label), noon, ZoneOffset.ofHours(8)).rows
+        assertEquals(2, rows.size)
+        repeat(2) { WeChatAccessibilityCoordinator.handleBillRows(db, rows, noon) }
+        val expenses = txs().filter { it.type == TxType.EXPENSE }
+        assertEquals(2, expenses.size)
+        assertEquals(2, txs().count { it.refundOfTxId != null })
+        for (expense in expenses) {
+            assertEquals(0L, expense.effectiveAmountCents)
+            assertEquals(1, db.transactionDao().findRefundsOf(expense.id).size)
+        }
+        assertEquals(10_000L, balance())
+    }
+
+    @Test fun legacyRefundMarkDoesNotBlockTheSecondPaymentOrCreditTheFirstAgain() = runBlocking {
+        seed(10_000L)
+        val first = WeChatBillRow("甲店", PaymentKind.PAYMENT, 1_000L, noon, refunded = true)
+        val second = first.copy(dedupHash = DedupHash.txHashWithSeq(noon, 1_000L, first.title, 1))
+        val original = WeChatAccessibilityCoordinator.handleBillRows(db, listOf(first), noon).single().txId
+        val legacyKey = DedupHash.txHash(noon, 1_000L, "甲店#账单退款标记")
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE transactions SET dedup_hash = ? WHERE refund_of_tx_id = ?", arrayOf<Any>(legacyKey, original),
+        )
+        repeat(2) { WeChatAccessibilityCoordinator.handleBillRows(db, listOf(first, second), noon) }
+        assertEquals(original, db.transactionDao().findByDedupHash(legacyKey)!!.refundOfTxId)
+        assertEquals(2, txs().mapNotNull { it.refundOfTxId }.distinct().size)
+        assertEquals(4, txs().size)
+        assertEquals(10_000L, balance())
+
+        val dao = db.transactionDao()
+        dao.updateReviewStatus(dao.findByDedupHash(legacyKey)!!.id, ReviewStatus.IGNORED)
+        dao.updateEffectiveAmount(original, 1_000L)
+        seed(9_000L)
+        WeChatAccessibilityCoordinator.handleBillRows(db, listOf(first, second), noon)
+        assertEquals(4, txs().size)
+        assertEquals(9_000L, balance())
+    }
+
+    @Test fun paymentPageCannotReuseAnotherShopsLegacyManualExpense() = runBlocking {
+        seed(10_000L)
+        val wallet = db.accountDao().findByAccountKey("WECHAT_BALANCE")!!
+        val draft = ManualEntry.Draft(1_250L, TxType.EXPENSE, wallet.id, "dining", "甲店", noon)
+        val id = (ManualLedger.record(db, draft, noon) as ManualLedger.Result.Inserted).txId
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE transactions SET dedup_hash = ?, item_title = ? WHERE id = ?",
+            arrayOf<Any>(ManualEntry.dedupHashOf(noon, 1_250L, "甲店"), "自定义标题", id),
+        )
+        repeat(2) { WeChatAccessibilityCoordinator.handlePage(db, payPage, noon + 1_000L) }
+        assertEquals(setOf("甲店", "瑞幸咖啡"), txs().map { it.merchantRaw }.toSet())
+        assertEquals(7_500L, balance())
+    }
 
     /** 三页解析：三要素齐全才产事件；银行卡付款与缺项一律 null（宁可不记也不猜）。 */
     @Test fun testThreePageParsing() {

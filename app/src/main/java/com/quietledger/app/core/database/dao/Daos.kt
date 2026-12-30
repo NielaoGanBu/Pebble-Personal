@@ -490,13 +490,13 @@ interface TransactionDao {
     suspend fun healOrphanTransfers(): Int
 
     /**
-     * 数据自愈：把历史遗留的「朝朝宝/招银理财等卡内理财形式转换」行统一置 IGNORED（不改变银行卡余额、
+     * 数据自愈：仅把未经人工确认的历史「朝朝宝/招银理财等卡内理财形式转换」行置 IGNORED（不改变银行卡余额、
      * 不进净收支），与 [com.quietledger.app.core.engine.ledger.TransferRules.isMoneyFundMovement] 同口径。
      * 返回受影响行数。
      */
     @Query(
         "UPDATE transactions SET review_status = 'IGNORED', exclude_from_budget = 1, effective_amount_cents = 0 " +
-            "WHERE review_status != 'IGNORED' AND (" +
+            "WHERE review_status NOT IN ('IGNORED', 'USER_CONFIRMED') AND (" +
             "merchant_raw LIKE '%朝朝宝%' OR merchant_raw LIKE '%招银理财%' OR " +
             "merchant_raw LIKE '%代销理财快赎%' OR " +
             "merchant_raw LIKE '%朝朝盈%' OR merchant_raw LIKE '%日日欣%' OR merchant_raw LIKE '%现金宝%'" +

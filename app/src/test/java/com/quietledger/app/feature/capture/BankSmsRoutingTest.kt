@@ -102,4 +102,12 @@ class BankSmsRoutingTest {
     @Test fun future() = runBlocking { ignored("您尾号1234卡将在明日10时扣款12元，请保持余额充足。") }
     @Test fun cancelled() = runBlocking { ignored("尾号1234消费12元交易已取消") }
     @Test fun summary() = runBlocking { ignored("您尾号1234信用卡本期账单消费总额5000元") }
+    @Test fun cumulativeCreditCannotReachTheOnlyMatchingCard() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        ignored("尾号1234账户本月累计转入500元")
+        assertEquals(10_000L, balance(icbc))
+        BankSms.handle(db, "95588", "尾号1234账户转入500元", at)
+        assertEquals(1, dao.count())
+        assertEquals(60_000L, balance(icbc))
+    }
 }

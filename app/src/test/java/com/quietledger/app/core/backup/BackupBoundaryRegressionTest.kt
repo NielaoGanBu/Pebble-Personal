@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.core.database.AppDatabase
+import com.quietledger.app.core.database.entity.AaReceivableEntity
+import com.quietledger.app.core.database.entity.BudgetConfigEntity
 import com.quietledger.app.core.database.entity.MerchantMemoryEntity
 import com.quietledger.app.core.database.entity.SyncReviewEntity
 import com.quietledger.app.core.database.entity.TransactionEntity
@@ -58,6 +60,45 @@ class BackupBoundaryRegressionTest {
         assertTrue(BackupCodec.decode(ledger + ledger) is DecodeResult.Invalid)
         val mixed = JSONObject(ledger).put("format", "quietledger.encrypted")
         assertTrue(BackupCodec.decode(mixed.toString()) is DecodeResult.Invalid)
+    }
+
+    @Test fun invalidDomainFieldsCannotReplaceTheCurrentLedger() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries().addCallback(AppDatabase.SEED_CALLBACK).build()
+        try {
+            val repo = BackupRepository(db, app.contentResolver)
+            val wallet = db.accountDao().findByAccountKey("WECHAT_BALANCE")!!.id
+            val id = db.transactionDao().insert(TransactionEntity(
+                type = TxType.EXPENSE, amountCents = 1000, effectiveAmountCents = 500, accountId = wallet,
+                categoryId = "daily", occurredAt = 100L, createdAt = 100L, dedupHash = "old-payment",
+            ))
+            db.ledgerExtrasDao().insertAaReceivable(AaReceivableEntity(
+                originTxId = id, totalPaidCents = 1000, selfShareCents = 500, remainingCents = 500, createdAt = 100L,
+            ))
+            db.ledgerExtrasDao().upsertBudgetConfig(BudgetConfigEntity("2026-12", 1000, updatedAt = 100L))
+            val old = JSONObject(repo.exportText(100L))
+            val tables = old.getJSONObject("tables")
+            tables.remove("merchant_budgets")
+            tables.remove("sync_reviews")
+            tables.getJSONObject("aa_receivables").getJSONArray("rows").getJSONObject(0).remove("headcount")
+            val backup = old.toString()
+            db.accountDao().updateBalance(wallet, 12_345L, 200L)
+            val current = repo.exportText(200L)
+            for ((table, column, value) in listOf(
+                Triple("accounts", "card_last4", "123"), Triple("accounts", "name", " "),
+                Triple("accounts", "account_key", ""), Triple("budget_configs", "month_key", "2026-13"),
+                Triple("aa_receivables", "remaining_cents", 501L), Triple("aa_receivables", "remaining_cents", 0L),
+                Triple("aa_receivables", "self_share_cents", Long.MAX_VALUE), Triple("categories", "name", ""),
+            )) {
+                val bad = JSONObject(backup)
+                bad.getJSONObject("tables").getJSONObject(table).getJSONArray("rows").getJSONObject(0).put(column, value)
+                assertTrue(column, repo.restoreText(bad.toString()) is RestoreResult.Failed)
+                assertEquals(current, repo.exportText(200L))
+            }
+            assertTrue(repo.restoreText(backup) is RestoreResult.Restored)
+        } finally {
+            db.close()
+        }
     }
 
     @Test fun normalizedCopiesAreRemovedBeforeTheirSourceDisappears() = runBlocking {

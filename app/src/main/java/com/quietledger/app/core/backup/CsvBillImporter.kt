@@ -23,9 +23,7 @@ import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.CaptureSignal
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
-import java.time.Instant
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
@@ -54,7 +52,7 @@ data class CsvImportOutcome(
  * 增量 CSV 账单导入器（绝不清空现有账本）：
  * - 支持 AI 整理后的标准 UTF-8 CSV，固定表头 `时间,类型,金额,账户,商户,分类,备注`；
  * - 金额全程使用 Long 分、时区使用 [LedgerZone]；
- * - 单事务经 [UnifiedLedgerWriter] 写入，按 `(occurredAt, amountCents, merchantRaw)` 与同账户 ±2 分钟同金额防重；
+ * - 经 [UnifiedLedgerWriter] 写入，只有来源、目标、方向、金额、商户均一致时才在 ±2 分钟内防重；
  * - 默认不动账户余额，支持显式勾选同步变动余额；
  * - 自动命中 `merchant_memory` 展示别名与记忆分类。
  */
@@ -124,13 +122,27 @@ object CsvBillImporter {
         val skippedMoneyFundCount: Int = 0,
     )
 
-    private data class SeenBatchRow(
+    private data class Movement(
         val accountId: Long,
+        val targetAccountId: Long?,
         val type: TxType,
         val amountCents: Long,
-        val occurredAt: Long,
         val merchantRaw: String,
     )
+
+    private fun ParsedRow.movement() = Movement(accountId, targetAccountId, type, amountCents, merchantRaw)
+
+    private class SeenBatch {
+        private val times = mutableMapOf<Movement, MutableList<Long>>()
+
+        operator fun contains(row: ParsedRow): Boolean = times[row.movement()]?.any {
+            abs(it - row.occurredAt) <= NEAR_DUPLICATE_WINDOW_MS
+        } == true
+
+        fun add(row: ParsedRow) {
+            times.getOrPut(row.movement()) { mutableListOf() }.add(row.occurredAt)
+        }
+    }
 
     suspend fun preview(
         db: AppDatabase,
@@ -149,15 +161,15 @@ object CsvBillImporter {
         }
         var newCount = 0
         var dupCount = 0
-        val seenHashes = HashSet<String>()
-        val seenSameAccKeys = ArrayList<SeenBatchRow>()
+        val seen = SeenBatch()
         for (row in parsed.validRows) {
-            if (isDuplicate(db, row, seenHashes, seenSameAccKeys, zone)) {
+            if (row in seen || db.transactionDao().findByDedupHash(row.dedupHash) != null ||
+                hasDbNearDuplicate(db, row, row.targetAccountId)
+            ) {
                 dupCount++
             } else {
                 newCount++
-                seenHashes.add(row.dedupHash)
-                seenSameAccKeys.add(SeenBatchRow(row.accountId, row.type, row.amountCents, row.occurredAt, row.merchantRaw))
+                seen.add(row)
             }
         }
         return CsvImportPreview(
@@ -190,7 +202,7 @@ object CsvBillImporter {
             CsvImportOutcome(0, 0, 0, failedCount = 1),
             { a, b -> CsvImportOutcome(a.insertedCount + b.insertedCount,
                 a.skippedDuplicateCount + b.skippedDuplicateCount, 0, failedCount = a.failedCount + b.failedCount) },
-        ) { rows -> importRows(db, rows, accounts.toMutableList(), updateBalance, zone, rulesJson) }
+        ) { rows -> importRows(db, rows, accounts.toMutableList(), updateBalance, rulesJson) }
         if (outcome.insertedCount > 0) QuietLedgerApp.notifyLedgerChanged()
         return outcome.copy(
             invalidCount = parsed.invalidCount,
@@ -201,12 +213,11 @@ object CsvBillImporter {
 
     private suspend fun importRows(
         db: AppDatabase, rows: List<ParsedRow>, accounts: MutableList<AccountEntity>,
-        updateBalance: Boolean, zone: ZoneId, rulesJson: String,
+        updateBalance: Boolean, rulesJson: String,
     ): CsvImportOutcome {
         var inserted = 0
         var skipped = 0
-        val seenHashes = HashSet<String>()
-        val seenSameAccKeys = ArrayList<SeenBatchRow>()
+        val seen = SeenBatch()
         val nowMillis = System.currentTimeMillis()
 
         UnifiedLedgerWriter.ingestBatch(db, rulesJson) {
@@ -215,9 +226,7 @@ object CsvBillImporter {
             )
 
             for (row in rows) {
-                if (row.dedupHash in seenHashes ||
-                    hasInBatchNearDuplicate(row, seenSameAccKeys, zone)
-                ) {
+                if (row in seen) {
                     skipped++
                     continue
                 }
@@ -259,12 +268,11 @@ object CsvBillImporter {
                     traceSanitizedText = "CSV导入 ${row.merchantRaw} ${Money.format(row.amountCents)}元",
                 )
                 val outcome = ingest(signal) { database ->
-                    hasDbSameAccountNearDuplicate(database, row, zone)
+                    hasDbNearDuplicate(database, row, resolvedTargetId)
                 }
                 if (outcome is UnifiedLedgerWriter.ItemOutcome.Inserted) {
                     inserted++
-                    seenHashes.add(row.dedupHash)
-                    seenSameAccKeys.add(SeenBatchRow(row.accountId, row.type, row.amountCents, row.occurredAt, row.merchantRaw))
+                    seen.add(row)
                 } else {
                     skipped++
                 }
@@ -298,54 +306,19 @@ object CsvBillImporter {
         return entity.copy(id = id).also { accounts += it }
     }
 
-    private suspend fun isDuplicate(
-        db: AppDatabase,
-        row: ParsedRow,
-        seenHashes: Set<String>,
-        seenSameAccKeys: List<SeenBatchRow>,
-        zone: ZoneId,
-    ): Boolean {
-        if (row.dedupHash in seenHashes) return true
-        if (hasInBatchNearDuplicate(row, seenSameAccKeys, zone)) return true
-        if (db.transactionDao().findByDedupHash(row.dedupHash) != null) return true
-        return hasDbSameAccountNearDuplicate(db, row, zone)
-    }
-
-    private fun hasInBatchNearDuplicate(
-        row: ParsedRow,
-        seenSameAccKeys: List<SeenBatchRow>,
-        zone: ZoneId,
-    ): Boolean = seenSameAccKeys.any { prev ->
-        if (prev.accountId != row.accountId || prev.type != row.type || prev.amountCents != row.amountCents) {
-            return@any false
-        }
-        if (isExactMidnight(prev.occurredAt, zone) && isExactMidnight(row.occurredAt, zone)) {
-            prev.occurredAt == row.occurredAt && prev.merchantRaw.trim() == row.merchantRaw.trim()
-        } else {
-            abs(prev.occurredAt - row.occurredAt) <= NEAR_DUPLICATE_WINDOW_MS
-        }
-    }
-
-    private suspend fun hasDbSameAccountNearDuplicate(db: AppDatabase, row: ParsedRow, zone: ZoneId): Boolean {
-        val rowMidnight = isExactMidnight(row.occurredAt, zone)
+    private suspend fun hasDbNearDuplicate(db: AppDatabase, row: ParsedRow, targetId: Long?): Boolean {
+        // 旧指纹未区分账户和方向，只有在同一组内才有效。旧行即使已脱敏也能识别原文件重放。
+        val legacyHash = DedupHash.txHash(row.occurredAt, row.amountCents, row.merchantRaw)
         return db.transactionDao().findByAmountWithin(
             row.amountCents,
             row.occurredAt - NEAR_DUPLICATE_WINDOW_MS,
             row.occurredAt + NEAR_DUPLICATE_WINDOW_MS,
         ).any {
-            if (it.accountId != row.accountId || it.type != row.type || it.reviewStatus == ReviewStatus.IGNORED) {
-                return@any false
-            }
-            if (rowMidnight && isExactMidnight(it.occurredAt, zone)) {
-                it.merchantRaw.trim() == row.merchantRaw.trim()
-            } else {
-                true
-            }
+            it.accountId == row.accountId && it.type == row.type && it.targetAccountId == targetId &&
+                (it.dedupHash == legacyHash ||
+                    it.reviewStatus != ReviewStatus.IGNORED && it.merchantRaw.trim() == row.merchantRaw)
         }
     }
-
-    private fun isExactMidnight(millis: Long, zone: ZoneId): Boolean =
-        Instant.ofEpochMilli(millis).atZone(zone).toLocalTime() == LocalTime.MIDNIGHT
 
     internal fun parse(
         csvText: String,
@@ -413,11 +386,9 @@ object CsvBillImporter {
             }
 
             // 转账无法解析显式对手账户时：优先按商户识别内置对手户，否则绑定内部虚拟账户 EXTERNAL_TRANSFER，绝不降级污染普通支出。
-            var targetAccountId: Long? = null
-            var needsExternalTarget = false
-            if (parsedType == TxType.TRANSFER) {
+            val target = if (parsedType == TxType.TRANSFER) {
                 val arrowParts = accountStr.split("->", "→")
-                val targetAcc = if (arrowParts.size > 1) {
+                if (arrowParts.size > 1) {
                     val explicit = arrowParts.getOrNull(1)?.let { resolveAccount(accounts, it) }
                     if (arrowParts.size != 2 || explicit == null || explicit.id == account.id) {
                         invalid++
@@ -429,36 +400,31 @@ object CsvBillImporter {
                         ?: TransferRules.inferCounterpartAccountKey(merchantRaw)?.let { key ->
                             accounts.firstOrNull { it.accountKey == key && it.id != account.id }
                         }
+                        ?: accounts.firstOrNull { it.accountKey == AccountKeys.EXTERNAL_TRANSFER && it.id != account.id }
                 }
-                if (targetAcc != null) {
-                    targetAccountId = targetAcc.id
-                } else {
-                    val existingExternal = accounts.firstOrNull {
-                        it.accountKey == AccountKeys.EXTERNAL_TRANSFER && it.id != account.id
-                    }
-                    if (existingExternal != null) {
-                        targetAccountId = existingExternal.id
-                    } else {
-                        needsExternalTarget = true
-                    }
-                }
-            }
+            } else null
 
             val catId = if (categoryStr.isNotBlank()) nameToCatId[categoryStr] else null
             val norm = MerchantNormalizer.normalize(merchantRaw)
-            val dedupHash = DedupHash.txHash(occurredAt, amountCents, merchantRaw)
+            // 虚拟对手账户可能在首次写入时才创建，预览和重导都使用固定键。
+            val targetKey = when {
+                parsedType != TxType.TRANSFER -> ""
+                target == null || target.accountKey == AccountKeys.EXTERNAL_TRANSFER -> AccountKeys.EXTERNAL_TRANSFER
+                else -> target.id.toString()
+            }
+            val dedupHash = DedupHash.csvHash(occurredAt, amountCents, merchantRaw, parsedType, account.id, targetKey)
             valid.add(
                 ParsedRow(
                     occurredAt = occurredAt,
                     type = parsedType,
                     amountCents = amountCents,
                     accountId = account.id,
-                    targetAccountId = targetAccountId,
+                    targetAccountId = target?.id,
                     merchantRaw = merchantRaw,
                     merchantNormalized = norm,
                     csvCategoryId = catId,
                     dedupHash = dedupHash,
-                    needsExternalTarget = needsExternalTarget,
+                    needsExternalTarget = parsedType == TxType.TRANSFER && target == null,
                     rowNumber = idx + 1,
                 ),
             )

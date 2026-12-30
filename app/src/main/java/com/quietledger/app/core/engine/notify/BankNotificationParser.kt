@@ -8,10 +8,13 @@ import com.quietledger.app.core.privacy.SensitiveText
 
 /** 只从手机银行明确的人民币动账中取一笔。卡尾缺失可以核对，金额和方向不能猜。 */
 internal object BankNotificationParser {
+    private const val SUMMARY = """(?:总额|总金额|合计|共计|累计|总计|汇总)"""
+    private const val MOVEMENT = """(?:账单|消费|支出|交易|支付|收入|扣款|转入|转出|入账|到账|汇入|汇出)"""
+    private val summary = Regex("""$MOVEMENT(?:金额)?\s*$SUMMARY|$SUMMARY\s*$MOVEMENT""")
+
     private val reject = Regex(
         """登录|风险提示|交易提醒服务|开通提醒|""" +
             """将于|即将|预计|待支付|待付款|待入账|待到账|待扣|待还|还款日|还款金额|应还|还款|账单日|账单已出|""" +
-            """(?:账单|消费|支出|交易|支付|收入|扣款|转入|转出)(?:金额)?\s*(?:总额|总金额|合计|共计|累计|汇总)|""" +
             """拟于|拟从|拟向|将从|将向|(?:拟|将|将在[^，,。；;]{0,24}|(?:明日|明天|后天|次日)[\d时点分:：\s]*|计划|准备|正在|请您?|尚未|未能)""" +
             """(?:自动|快捷|进行)?(?:支付|消费|扣款|代扣|扣费|转出|转入|付款|入账|退款)|""" +
             """(?:正在|拟|将|尚未|未能)\s*(?:为您)?(?:进行|办理|处理|原路)?\s*(?:退款|退回|退费|冲正)|退款\s*(?:已经?|已被|被)?\s*取消|""" +
@@ -19,7 +22,7 @@ internal object BankNotificationParser {
             """(?:设置|修改|调整)了?(?:消费|交易|动账|支出)提醒|提醒(?:金额|阈值|门槛|起点|设置)|""" +
             """(?:消费|支出|交易|扣款|转入|转出|支付)(?:金额)?\s*(?:超[过出]|超(?=\s*[人￥¥\d])|达到|大于|高于|低于|不低于|不少于|>=|≥)|元及以[上下]|""" +
             """失败|未成功|没有成功|未完成|未支付|未到账|拒绝|余额不足|处理中|退款中|待确认|待退|取消退款|受理中|已受理|申请|预约|限额|预授权|冻结|解冻|""" +
-            """优惠券|立减金|抽奖|积分兑换|满\s*\d|最高可|有机会|点击领取|累计消费|累计支出|""" +
+            """优惠券|立减金|抽奖|积分兑换|满\s*\d|最高可|有机会|点击领取|""" +
             """美元|美金|港币|港元|欧元|日元|英镑|外币|USD|HKD|EUR|JPY|GBP|[$]""", RegexOption.IGNORE_CASE)
     private val cancelled = Regex("""(?:交易|支付|消费|扣款|订单|转账|付款)\s*(?:已经?|已被|被)?\s*取消|已经?取消|取消支付""")
     private val postedRefund = Regex("""已(?:经)?(?:原路)?(?:退款|退回|到账|入账|入帐)|退款(?:成功|到账|入账|入帐)""")
@@ -109,6 +112,7 @@ internal object BankNotificationParser {
         }
         // 通道名“微信支付”“支付宝”本身不表示钱已扣，商户名也不能决定收支方向。
         val action = seller.replace(context, "").replace("支付宝", "").replace("支付寶", "")
+        if (summary.containsMatchIn(seller.replace(full, ""))) return null
         val kind = when {
             refund.containsMatchIn(action) -> Kind.REFUND
             credit.containsMatchIn(action) && debit.containsMatchIn(action) -> return null
