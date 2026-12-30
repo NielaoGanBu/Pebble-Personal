@@ -21,7 +21,7 @@ val legalAssets = layout.buildDirectory.dir("generated/pebbleLegal")
 val prepareLegalAssets = tasks.register<Sync>("prepareLegalAssets") {
     from(rootProject.file("LICENSE"), rootProject.file("THIRD_PARTY_NOTICES.md"))
     from(rootProject.file("licenses")) {
-        include("Apache-2.0.txt", "Gradle-NOTICE.txt")
+        include("Apache-2.0.txt", "Gradle-NOTICE.txt", "Shizuku-MIT.txt")
         into("licenses")
     }
     into(legalAssets)
@@ -71,6 +71,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
@@ -130,6 +131,8 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.documentfile:documentfile:1.0.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     // 显式覆盖 compose-bom:2024.10.00 带入的旧版 libandroidx.graphics.path.so（旧版未按 16 KB 对齐）。
     implementation("androidx.graphics:graphics-path:1.1.0")
 

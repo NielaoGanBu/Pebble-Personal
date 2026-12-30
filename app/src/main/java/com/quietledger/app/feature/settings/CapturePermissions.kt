@@ -1,11 +1,14 @@
 package com.quietledger.app.feature.settings
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.quietledger.app.feature.capture.BankSms
+import com.quietledger.app.feature.capture.CaptureHealthNotifier
 import com.quietledger.app.feature.capture.CaptureHealthRules
 import com.quietledger.app.feature.capture.LedgerNotificationListener
 
@@ -14,7 +17,7 @@ import com.quietledger.app.feature.capture.LedgerNotificationListener
  *
  * 判定口径（全部只读系统设置，不写、不申请权限）：
  *
- * - **通知使用权**：`enabled_notification_listeners` 是否含本包组件。
+ * - **通知使用权**：权限页在 API 27 起优先查系统授权，并另查连接。旧系统按组件精确匹配。
  * - **无障碍服务**：`enabled_accessibility_services` 是否含该组件。该值可能是 `null` / 空串 / 冒号分隔列表，
  *   也可能被某些 ROM 写成带包名的短形式，因此用 `ComponentName.unflattenFromString` 逐项比对，
  *   而不是字符串 `contains`（`contains` 会把 `com.x.Fake` 误判成 `com.x.Fake2` 已启用）。
@@ -107,6 +110,28 @@ object CapturePermissions {
             Entry(item, TITLES.getValue(item), SUBTITLES.getValue(item), stateOf(context, item, master, connected))
         }
         return Snapshot(master, entries)
+    }
+
+    /** 权限页单独展示通知的授权与连接。首页沿用原来的掉线提醒和冷启动策略。 */
+    internal fun pageSnapshot(context: Context): Snapshot {
+        val base = snapshot(context)
+        val listener = when {
+            !listenerGranted(context) -> State.DISABLED
+            CaptureHealthNotifier.listenerConnected -> State.ENABLED
+            else -> State.ENABLED_BUT_NOT_RUNNING
+        }
+        return base.copy(entries = base.entries.map {
+            if (it.item == Item.NOTIFICATION) it.copy(state = listener) else it
+        })
+    }
+
+    internal fun listenerGranted(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 27) {
+            val component = ComponentName(context, LedgerNotificationListener::class.java)
+            runCatching { context.getSystemService(NotificationManager::class.java)
+                ?.isNotificationListenerAccessGranted(component) }.getOrNull()?.let { return it }
+        }
+        return isListenerEnabled(context)
     }
 
     /** 首页警告横幅文案；全部生效或仅处于冷启动 20 秒绑定宽限期内时返回 null。 */

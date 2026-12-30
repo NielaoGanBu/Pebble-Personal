@@ -42,6 +42,7 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         "android.permission.FOREGROUND_SERVICE", "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_SMS", "android.permission.USE_BIOMETRIC",
         "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.WAKE_LOCK",
+        "moe.shizuku.manager.permission.API_V23",
         package[1] + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
     if "android.permission.POST_NOTIFICATIONS" not in permissions:
@@ -52,6 +53,21 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         problems.append("missing receive permission or SMS sender protection")
     for permission in sorted(set(permissions) - allowed):
         problems.append("unexpected permission " + permission)
+    if "moe.shizuku.manager.permission.API_V23" not in permissions:
+        problems.append("missing Shizuku client permission")
+    providers = re.findall(r"(?m)^[ \t]*E: provider\b[^\n]*\n((?:[ \t]*A: [^\n]*\n)+)", manifest)
+    shizuku = [p for p in providers if '="rikka.shizuku.ShizukuProvider"' in p]
+    expected = {
+        "authorities": '"' + package[1] + '.shizuku"',
+        "permission": '"android.permission.INTERACT_ACROSS_USERS_FULL"',
+        "exported": "true", "enabled": "true", "multiprocess": "false",
+    }
+    if len(shizuku) != 1 or any(not re.search(
+            r":" + key + r"(?:\(0x[0-9a-fA-F]+\))?=" + re.escape(value) + r"(?:\s|$)", shizuku[0])
+            for key, value in expected.items()):
+        problems.append("missing or incorrectly protected Shizuku provider")
+    if re.search(r'android:name(?:\(0x[0-9a-fA-F]+\))?="[^"]*PermissionGrantService"', manifest):
+        problems.append("Shizuku user service should not be an Android component")
     if "com.sunyt.testdemo" in manifest or "CampusAccessibilityService" in manifest:
         problems.append("retired campus service or target package")
     for binding in ("BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE"):
@@ -63,10 +79,13 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         if any(re.search(r"(?i)^assets/ocr/|\.onnx$|onnx[-_]?runtime", name) for name in entries):
             problems.append("OCR model, library or obsolete runtime notice")
         if not {"assets/LICENSE", "assets/THIRD_PARTY_NOTICES.md",
-                "assets/licenses/Apache-2.0.txt", "assets/licenses/Gradle-NOTICE.txt"} <= set(entries):
+                "assets/licenses/Apache-2.0.txt", "assets/licenses/Gradle-NOTICE.txt",
+                "assets/licenses/Shizuku-MIT.txt"} <= set(entries):
             problems.append("missing bundled license or notice")
         if "classes.dex" not in entries:
             problems.append("missing program code")
+        grant_service = b"Lcom/quietledger/app/feature/settings/PermissionGrantService;"
+        found_service = False
         retired = (
             b"Lai/onnxruntime/", b"/core/engine/ocr/", b"/feature/capture/ecard/",
             b"/CampusBillParser", b"/CampusLedgerWriter", b"/LegacyCampusTransfers", b"/RpaStateMachine",
@@ -76,8 +95,11 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         for name in entries:
             if re.fullmatch(r"classes\d*\.dex", name):
                 code = archive.read(name)
+                found_service |= grant_service in code
                 if any(marker in code for marker in retired):
                     problems.append("retired feature code in " + name)
+        if not found_service:
+            problems.append("Shizuku user service missing or renamed")
     print(f"{package[1]} {package[3]} ({package[2]}), {apk.stat().st_size / 1048576:.2f} MiB, "
           f"{len(permissions)} permissions, {len(problems)} findings")
     return problems

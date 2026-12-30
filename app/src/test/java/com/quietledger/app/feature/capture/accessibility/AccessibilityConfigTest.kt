@@ -20,7 +20,8 @@ class AccessibilityConfigTest {
 
     @Suppress("DEPRECATION")
     private val info get() = app.packageManager.getPackageInfo(
-        app.packageName, PackageManager.GET_SERVICES or PackageManager.GET_PERMISSIONS or PackageManager.GET_META_DATA,
+        app.packageName, PackageManager.GET_SERVICES or PackageManager.GET_PERMISSIONS or
+            PackageManager.GET_META_DATA or PackageManager.GET_PROVIDERS,
     )
 
     @Test fun bothNetworkPermissionsAreAbsentFromTheMergedPackage() {
@@ -30,12 +31,30 @@ class AccessibilityConfigTest {
         assertFalse(Manifest.permission.ACCESS_NETWORK_STATE in requested)
     }
 
+    @Test fun shizukuOnlyAddsProtectedBridgeAndClientPermission() {
+        val requested = info.requestedPermissions.orEmpty().toSet()
+        assertTrue("moe.shizuku.manager.permission.API_V23" in requested)
+        assertFalse("android.permission.INTERACT_ACROSS_USERS_FULL" in requested)
+        assertFalse(Manifest.permission.WRITE_SECURE_SETTINGS in requested)
+        assertFalse(Manifest.permission.READ_SMS in requested)
+        val provider = info.providers.orEmpty().single { it.name == "rikka.shizuku.ShizukuProvider" }
+        assertTrue(provider.exported && provider.enabled && !provider.multiprocess)
+        assertEquals(app.packageName + ".shizuku", provider.authority)
+        assertEquals("android.permission.INTERACT_ACROSS_USERS_FULL", provider.readPermission)
+        assertEquals(provider.readPermission, provider.writePermission)
+        assertFalse(info.services.orEmpty().any { it.name.endsWith(".PermissionGrantService") })
+    }
+
     @Test fun installedAssetsContainRulesAndLicensesButNoCaptchaModels() {
         val assets = app.assets
         assertTrue("categories_v1.json" in assets.list("rules").orEmpty())
         assertTrue(assets.list("ocr").isNullOrEmpty())
         assertFalse(assets.list("").orEmpty().any { it.endsWith(".onnx", ignoreCase = true) })
-        assertEquals(setOf("Apache-2.0.txt", "Gradle-NOTICE.txt"), assets.list("licenses").orEmpty().toSet())
+        assertEquals(setOf("Apache-2.0.txt", "Gradle-NOTICE.txt", "Shizuku-MIT.txt"),
+            assets.list("licenses").orEmpty().toSet())
+        assets.open("licenses/Shizuku-MIT.txt").bufferedReader().use {
+            assertTrue(it.readText().contains("Copyright (c) 2021 RikkaW"))
+        }
         for (name in listOf("LICENSE", "THIRD_PARTY_NOTICES.md")) {
             assets.open(name).bufferedReader().use { reader ->
                 val text = reader.readText()

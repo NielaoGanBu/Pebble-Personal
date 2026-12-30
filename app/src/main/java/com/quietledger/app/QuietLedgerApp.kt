@@ -24,6 +24,12 @@ import kotlinx.coroutines.launch
  */
 class QuietLedgerApp : Application() {
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // 仅接入 Shizuku 管理器，不自动初始化其他特权后端。
+        rikka.shizuku.ShizukuProvider.disableAutomaticSuiInitialization()
+    }
+
     /** 标准依赖容器，随进程存活，统一提供 Room 实例与各页面 viewModelFactory。 */
     val container: AppContainer by lazy { AppContainer(applicationContext) }
 

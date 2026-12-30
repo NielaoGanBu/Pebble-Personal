@@ -17,6 +17,7 @@
       只声明真正需要拉起的包与 `alipays` scheme，不做全量可见性豁免。
     -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="cmb.pb" />
@@ -40,6 +41,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.QuietLedger"
         tools:targetApi="s">
+
+        <!-- 官方 Binder 交接入口。跨用户权限只用于保护此 Provider，应用自身不申请。 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <activity
             android:name=".MainActivity"
