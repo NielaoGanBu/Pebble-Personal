@@ -14,6 +14,11 @@ private fun fixed(text: String) = Change("修复", text)
 
 // 发布时在顶部追加一版。只写用户能感知的变化，避免个人交易示例和开发记录。
 internal val releaseNotes = listOf(
+    ReleaseNote("1.2.1-personal.4", "2026-12-30",
+        fixed("修复手记误合并、微信退款漏记、CSV 导入和 AA 核销等问题。旧账请自行核对。"),
+        fixed("首页跨月刷新预算和流水，待核对提醒计入收件箱里的未决记录。"),
+        improved("成功恢复主账本会清除本机商家归并。从 personal.3 之前升级请重设自动备份。本预发行版尚未上机验证。"),
+    ),
     ReleaseNote("1.2.1-personal.3", "2026-12-29",
         added("新建的账本和存款备份使用口令加密。请重新设置自动备份，妥善保管口令。"),
         added("在「我的」中可开启应用锁、管理屏幕和桌面小组件隐私，或预览并清理历史敏感记录。"),

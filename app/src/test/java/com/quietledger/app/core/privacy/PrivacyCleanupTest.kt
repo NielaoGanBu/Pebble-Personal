@@ -67,7 +67,7 @@ class PrivacyCleanupTest {
         prefs.edit().clear().putStringSet(marker, setOf("甲", "乙"))
             .putStringSet("早餐", setOf(merchantKey(marker), "包子", "豆浆"))
             .putStringSet("午餐", setOf("饭店", "面馆"))
-            .putStringSet("晚餐", setOf("小炒店", "13812345678")).commit()
+            .putStringSet("晚餐", setOf("小炒店", "138****5678")).commit()
         val stale = PrivacyCleanup.preview(db, now, groups)
         assertEquals(3, stale.merchantGroups)
         prefs.edit().remove(marker).putStringSet("顾客 alice@example.org", setOf("甲", "乙")).commit()
