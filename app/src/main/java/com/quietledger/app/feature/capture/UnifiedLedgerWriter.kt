@@ -15,6 +15,7 @@ import com.quietledger.app.core.model.AaStatus
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.ClassifyTier
+import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
@@ -318,8 +319,8 @@ object UnifiedLedgerWriter {
 
         private suspend fun applyMoves(db: AppDatabase, signal: CaptureSignal) {
             val cents = signal.amountCents
-            // 支付宝核对时手动选花呗，账户里的正数表示待还，方向与余额相反。
-            val debt = signal.source == CaptureSource.ALIPAY_A11Y &&
+            // 支付宝核对和新版 CSV 导入的花呗账户都用正数表示待还。
+            val debt = (signal.source == CaptureSource.ALIPAY_A11Y || DedupHash.isCsvV2(signal.dedupHash)) &&
                 db.accountDao().findById(signal.accountId)?.kind == AccountKind.LIABILITY
             val debit = if (debt) cents else -cents
             val moves = if (signal.type == TxType.TRANSFER) {

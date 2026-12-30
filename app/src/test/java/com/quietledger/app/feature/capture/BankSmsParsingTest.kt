@@ -10,6 +10,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BankSmsParsingTest {
+    @Test fun aggregateAmountsInEitherWordOrderAreNotPostedMovements() {
+        val bank = BankApp.ICBC
+        for (summary in listOf("累计转入", "转入累计", "合计转出", "共计收入", "累计 入账", "汇总扣款", "总计转入")) {
+            val body = "尾号1234账户本月${summary}500元"
+            assertNull(body, BankSms.parse(body))
+            val notice = NotificationPayload(bank.packageName, bank.label, body, postTime = 1L)
+            assertTrue(body, BankNotificationParser.parse(notice, bank).isEmpty())
+        }
+        assertEquals(Kind.CREDIT, BankSms.parse("尾号1234账户转入500元，余额900元")?.kind)
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号1234账户消费12元，商户：累计消费书店")?.kind)
+    }
+
     @Test fun summariesCancellationsAndScheduledChargesAreNotMovements() {
         for (body in listOf(
             "尾号1234信用卡本期账单消费总额5000元",

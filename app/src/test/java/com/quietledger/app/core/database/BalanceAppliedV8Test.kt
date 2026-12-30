@@ -10,6 +10,7 @@ import com.quietledger.app.core.backup.BackupCodec
 import com.quietledger.app.core.backup.BackupRepository
 import com.quietledger.app.core.backup.CsvBillImporter
 import com.quietledger.app.core.backup.RestoreResult
+import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.LedgerZone
@@ -123,6 +124,81 @@ class BalanceAppliedV8Test {
         val result = TxRemovalLedger.remove(db, id)
         assertTrue(result is TxRemovalLedger.Result.RemovedWithBalance)
         assertEquals(100_000L, balanceOf("CMB_4601"))
+    }
+
+    @Test fun csvDedupSeparatesAccountDirectionMerchantAndTargetInPreviewAndImport() = runBlocking {
+        val csv = """
+            ${CsvBillImporter.EXPECTED_HEADER}
+            2026-12-01 12:30,支出,10,微信,甲店,餐饮,
+            2026-12-01 12:30,支出,10,招商银行卡,甲店,餐饮,
+            2026-12-01 12:30,收入,10,微信,甲店,餐饮,
+            2026-12-01 12:31,支出,10,微信,乙店,餐饮,
+            2026-12-01 12:32,支出,10,微信,甲店,餐饮,
+            2026-12-01 12:30,转账,10,微信->招商银行卡,转存,转账,
+            2026-12-01 12:30,转账,10,微信->支付宝余额,转存,转账,
+            2026-12-01 12:31,转账,10,微信,转存,转账,
+        """.trimIndent()
+        assertEquals(7, CsvBillImporter.preview(db, csv, zone).newCount)
+        val result = CsvBillImporter.import(db, csv, zone = zone, rulesJson = rulesJson)
+        assertEquals(7, result.insertedCount)
+        assertEquals(1, result.skippedDuplicateCount)
+        val rows = db.transactionDao().findBetween(0L, Long.MAX_VALUE)
+        assertEquals(3, rows.mapNotNull { it.targetAccountId }.distinct().size)
+        assertEquals(8, CsvBillImporter.preview(db, csv, zone).duplicateCount)
+        assertEquals(8, CsvBillImporter.import(db, csv, zone = zone, rulesJson = rulesJson).skippedDuplicateCount)
+    }
+
+    @Test fun csvLegacyHashOnlyMatchesTheOriginalAccountDirectionAndMerchant() = runBlocking {
+        val first = "${CsvBillImporter.EXPECTED_HEADER}\n2026-12-01 12:30,支出,10,微信,甲店,餐饮,"
+        CsvBillImporter.import(db, first, zone = zone, rulesJson = rulesJson)
+        val legacy = DedupHash.txHash(ts(12, 1, 12, 30), 1_000L, "甲店")
+        db.openHelper.writableDatabase.execSQL("UPDATE transactions SET dedup_hash = ?", arrayOf(legacy))
+        val csv = first + "\n2026-12-01 12:30,支出,10,招商银行卡,甲店,餐饮," +
+            "\n2026-12-01 12:30,收入,10,微信,甲店,餐饮,\n2026-12-01 12:31,支出,10,微信,乙店,餐饮,"
+        assertEquals(3, CsvBillImporter.preview(db, csv, zone).newCount)
+        assertEquals(3, CsvBillImporter.import(db, csv, zone = zone, rulesJson = rulesJson).insertedCount)
+        assertEquals(4, db.transactionDao().count())
+    }
+
+    @Test fun csvHuabeiUsesPositiveDebtAndDeletionReversesBothTransferEnds() = runBlocking {
+        val debt = db.accountDao().findByAccountKey("ALIPAY_HUABEI")!!
+        db.accountDao().setEnabled(debt.id, true)
+        db.accountDao().updateBalance(debt.id, 10_000L, ts(12, 1, 8, 0))
+        suspend fun checkRow(type: String, account: String, expectedDebt: Long, expectedBank: Long, sync: Boolean = true) {
+            val csv = "${CsvBillImporter.EXPECTED_HEADER}\n2026-12-01 12:30,$type,20,$account,甲店,,"
+            assertEquals(1, CsvBillImporter.import(db, csv, sync, zone, rulesJson).insertedCount)
+            val row = db.transactionDao().findBetween(0L, Long.MAX_VALUE).single()
+            assertEquals(expectedDebt, balanceOf(debt.accountKey))
+            assertEquals(expectedBank, balanceOf("CMB_4601"))
+            TxRemovalLedger.remove(db, row.id)
+            assertEquals(10_000L, balanceOf(debt.accountKey))
+            assertEquals(100_000L, balanceOf("CMB_4601"))
+        }
+        checkRow("支出", "花呗", 12_000L, 100_000L)
+        checkRow("收入", "花呗", 8_000L, 100_000L)
+        checkRow("转账", "花呗->招商银行卡", 12_000L, 102_000L)
+        checkRow("转账", "招商银行卡->花呗", 8_000L, 98_000L)
+        checkRow("支出", "花呗", 10_000L, 100_000L, sync = false)
+    }
+
+    @Test fun csvLegacyDebtRollsBackItsOriginalSignAfterRestore() = runBlocking {
+        val debt = db.accountDao().findByAccountKey("ALIPAY_HUABEI")!!
+        db.accountDao().setEnabled(debt.id, true)
+        val at = ts(12, 1, 12, 30)
+        val csv = "${CsvBillImporter.EXPECTED_HEADER}\n2026-12-01 12:30,支出,20,花呗,甲店,,"
+        val legacy = DedupHash.txHash(at, 2_000L, "甲店")
+        db.transactionDao().insert(TransactionEntity(
+            type = TxType.EXPENSE, amountCents = 2_000L, effectiveAmountCents = 2_000L,
+            accountId = debt.id, categoryId = "daily", merchantRaw = "甲店", dedupHash = legacy,
+            occurredAt = at, createdAt = at, balanceApplied = true,
+        ))
+        // 旧版从待还 100 元里扣过 20 元。新版本不能重新导入或在删除时再扣一次。
+        db.accountDao().updateBalance(debt.id, 8_000L, at)
+        val repo = BackupRepository(db, context.contentResolver)
+        assertTrue(repo.restoreText(repo.exportText()) is RestoreResult.Restored)
+        assertEquals(0, CsvBillImporter.import(db, csv, true, zone, rulesJson).insertedCount)
+        TxRemovalLedger.remove(db, db.transactionDao().findByDedupHash(legacy)!!.id)
+        assertEquals(10_000L, balanceOf(debt.accountKey))
     }
 
     @Test

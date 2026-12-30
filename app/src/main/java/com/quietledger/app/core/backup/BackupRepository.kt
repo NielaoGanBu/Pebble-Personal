@@ -3,6 +3,10 @@ import android.content.ContentResolver; import android.database.Cursor; import a
 import androidx.room.withTransaction
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.Converters
+import com.quietledger.app.core.model.AaReceivable
+import com.quietledger.app.core.model.Account
+import com.quietledger.app.core.model.BudgetConfig
+import com.quietledger.app.core.model.Category
 import kotlinx.coroutines.CancellationException
 import com.quietledger.app.core.model.AccountKind; import com.quietledger.app.core.model.ReviewStatus; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
@@ -91,9 +95,20 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
             require((unassigned || row["account_id"] in accountIds) && (row["amount_cents"] as Long) > 0L &&
                 (row["occurred_at"] as Long) > 0L && hash.isNotBlank()) { "同步核对记录无效" }
         }
+        // 旧备份可能列类型合法，却在首页构造领域对象时才失败。替换前复用相同的构造约束。
         for (row in accounts) {
-            converters.toAccountType(row["type"] as String)
-            converters.toAccountKind(row["kind"] as String)
+            Account(
+                name = row["name"] as String, accountKey = row["account_key"] as String,
+                type = converters.toAccountType(row["type"] as String),
+                kind = converters.toAccountKind(row["kind"] as String),
+                cardLast4 = row["card_last4"] as String?,
+            )
+        }
+        for (row in payload.rows("categories")) {
+            Category(id = row["id"] as String, name = row["name"] as String)
+        }
+        for (row in payload.rows("budget_configs")) {
+            BudgetConfig(monthKey = row["month_key"] as String, monthlyLimitCents = row["monthly_limit_cents"] as Long)
         }
         for (row in payload.rows("transactions")) {
             val type = converters.toTxType(row["type"] as String)
@@ -110,8 +125,18 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
         for (row in payload.rows("pending_signals")) converters.toSignalSource(row["source"] as String)
         for (row in payload.rows("raw_capture_events")) converters.toCaptureSource(row["source"] as String)
         for (row in payload.rows("aa_receivables")) {
-            converters.toAaStatus(row["status"] as String)
-            require(row["headcount"] as Long in 2L..Int.MAX_VALUE.toLong()) { "AA 人数错误" }
+            val headcount = row["headcount"] as Long
+            require(headcount in 2L..Int.MAX_VALUE.toLong()) { "AA 人数错误" }
+            val pool = AaReceivable(
+                originTxId = row["origin_tx_id"] as Long,
+                totalPaidCents = row["total_paid_cents"] as Long,
+                selfShareCents = row["self_share_cents"] as Long,
+                remainingCents = row["remaining_cents"] as Long,
+                status = converters.toAaStatus(row["status"] as String),
+                headcount = headcount.toInt(),
+            )
+            // 用减法再核对一次，避免两个非负 Long 相加溢出后绕过上限。
+            require(pool.remainingCents <= pool.totalPaidCents - pool.selfShareCents)
         }
     }
 

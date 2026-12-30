@@ -16,6 +16,7 @@ import com.quietledger.app.core.engine.fusion.CaptureRole
 import com.quietledger.app.core.engine.ledger.AaRules
 import com.quietledger.app.core.engine.ledger.AccountRefundRules
 import com.quietledger.app.core.engine.ledger.RefundRules
+import com.quietledger.app.core.engine.manual.ManualEntry
 import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.core.engine.payment.*
 import com.quietledger.app.core.engine.wechat.*
@@ -502,7 +503,9 @@ object WeChatAccessibilityCoordinator {
             val otherBill = row.kind == PaymentKind.TRANSFER_OUT && otherMinute != minute &&
                 it.occurredAt % 60_000L == 0L && it.dedupHash.substringBefore('#') ==
                     DedupHash.txHash(it.occurredAt, row.amountCents, row.title)
-            !reserved && !otherBill && it.id !in matchedOrInsertedIds && it.wechatBillKey == null &&
+            // 手记也标为 RAW。手记只有商户一致才能认领，已转换的转账仍按原方向配对。
+            val otherShop = row.kind == PaymentKind.PAYMENT && it.isDifferentManualPurchase(row.title)
+            !reserved && !otherBill && !otherShop && it.id !in matchedOrInsertedIds && it.wechatBillKey == null &&
                 it.refundOfTxId == null && it.reviewStatus != ReviewStatus.IGNORED &&
                 (it.type == TxType.TRANSFER || evidence?.canPairBill(it, row.kind, row.title, minute) != false) &&
                 matchesDirectionalWalletTx(it, account.id, row.kind.type)
@@ -650,7 +653,7 @@ object WeChatAccessibilityCoordinator {
             if (tx.enrichmentState != EnrichmentState.RAW) continue
             if (tx.reviewStatus == ReviewStatus.USER_CONFIRMED) continue
             if (tx.aaReceivableId != null || tx.refundOfTxId != null) continue
-            if (tx.dedupHash == com.quietledger.app.core.engine.manual.ManualEntry.dedupHashOf(tx.occurredAt, tx.amountCents, tx.itemTitle)) continue
+            if (tx.dedupHash == ManualEntry.dedupHashOf(tx.occurredAt, tx.amountCents, tx.itemTitle)) continue
 
             // 占位词允许跨首尾边界分钟清理；非占位词仍保留严格内部区间保护
             val isPlaceholder = isPlaceholderMerchant(tx.merchantRaw)
@@ -770,14 +773,18 @@ object WeChatAccessibilityCoordinator {
         val remaining = if (origin.aaReceivableId != null) unrefunded else minOf(origin.effectiveAmountCents, unrefunded)
         if (remaining <= 0L) return
         val title = "${row.title}-退款"
+        // 旧版用商户名做标记。保留该原单已有的忽略决定，另一笔同名同额原单不受影响。
+        if (row.kind != PaymentKind.TRANSFER_OUT) {
+            val legacy = DedupHash.txHash(origin.occurredAt, remaining, "${row.title}#账单退款标记")
+            if (db.transactionDao().findByDedupHash(legacy)?.refundOfTxId == origin.id) return
+        }
         // 同名同分同额原单也能分别退还。原单指纹在翻页或只显示其中一条时保持不变。
-        val markSource = if (row.kind == PaymentKind.TRANSFER_OUT) origin.dedupHash else row.title
         AccountRefundLedger.recordInTx(
             db,
             AccountRefundLedger.Request(
                 accountId = account.id, amountCents = remaining, occurredAt = origin.occurredAt, title = title,
                 merchantHint = row.title,
-                dedupHash = DedupHash.txHash(origin.occurredAt, remaining, "$markSource#账单退款标记"),
+                dedupHash = DedupHash.txHash(origin.occurredAt, remaining, "${origin.dedupHash}#账单退款标记"),
                 captureSource = CaptureSource.WECHAT_A11Y, packageName = PackageWhitelist.WECHAT,
                 reportUnmatched = false, anchorOriginId = origin.id,
             ),
@@ -814,6 +821,15 @@ object WeChatAccessibilityCoordinator {
             }
         }
     }
+
+    // 自动采集的掩码商户也可能经用户确认。只用新旧手记指纹判定来源，保留原有的账单补全。
+    private fun TransactionEntity.isDifferentManualPurchase(title: String): Boolean {
+        if (type != TxType.EXPENSE || reviewStatus != ReviewStatus.USER_CONFIRMED ||
+            merchantRaw == title || WeChatCmbMatcher.sameShop(merchantRaw, title)) return false
+        return dedupHash == ManualEntry.dedupHashOf(occurredAt, amountCents, merchantRaw, accountId, type) ||
+            dedupHash == ManualEntry.dedupHashOf(occurredAt, amountCents, merchantRaw)
+    }
+
     private suspend fun existing(
         db: AppDatabase,
         accountId: Long,
@@ -829,7 +845,7 @@ object WeChatAccessibilityCoordinator {
             .filter {
                 it.id !in excludeIds && !WeChatOutgoing.isPage(it.dedupHash) &&
                     it.refundOfTxId == null &&
-                    it.reviewStatus != ReviewStatus.IGNORED &&
+                    it.reviewStatus != ReviewStatus.IGNORED && !it.isDifferentManualPurchase(title) &&
                     matchesDirectionalWalletTx(it, accountId, type)
             }
             .sortedWith(

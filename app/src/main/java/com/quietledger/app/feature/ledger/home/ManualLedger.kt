@@ -17,7 +17,7 @@ import com.quietledger.app.core.model.TxType
  * 漏账是常态而不是意外——漏了却补不了，账本就会长期偏离实际。
  *
  * 三条必须守住的东西：
- * 1. **余额走既有算术**：扣减复用 `SingleSourceLedger.applyWalletDelta`，不另写一套加减。
+ * 1. **余额走既有算术**：按账户 DAO 实际更新行数记录是否动过余额。
  * 2. **查账户/插流水/改余额同一个事务**：任何一步失败整体回滚，不会出现「流水在、余额没动」。
  * 3. **指纹带盐**：见 [ManualEntry.dedupHashOf]，与自动采集永不相同的拼法。
  */
@@ -42,11 +42,11 @@ object ManualLedger {
         db: AppDatabase,
         draft: ManualEntry.Draft,
         nowMillis: Long = System.currentTimeMillis(),
-    ): Result {
+    ): Result = db.withTransaction {
         val account = db.accountDao().findById(draft.accountId)?.takeIf { it.isEnabled }
-        return when (val outcome = ManualEntry.build(draft, account != null, nowMillis)) {
+        when (val outcome = ManualEntry.build(draft, account != null, nowMillis)) {
             is ManualEntry.Outcome.Rejected -> Result.Rejected(outcome.reason)
-            is ManualEntry.Outcome.Accepted -> db.withTransaction {
+            is ManualEntry.Outcome.Accepted -> {
                 val entry = outcome.entry
                 // 幂等闸：指纹唯一索引是最后一道防线，先查一次给出准确语义（而不是等 ABORT 异常）。
                 val transactions = db.transactionDao()
@@ -61,6 +61,9 @@ object ManualLedger {
                 }?.let {
                     return@withTransaction Result.Duplicated(it.id)
                 }
+                // 未校准的账户不会命中 UPDATE。以后再校准、删除这条手记时也不能回滚它。
+                val delta = if (entry.type == TxType.EXPENSE) -entry.amountCents else entry.amountCents
+                val applied = db.accountDao().applyBalanceDelta(entry.accountId, delta, nowMillis) > 0
                 val entity = TransactionEntity(
                     type = entry.type,
                     amountCents = entry.amountCents,
@@ -78,10 +81,9 @@ object ManualLedger {
                     dedupHash = entry.dedupHash,
                     occurredAt = entry.occurredAt,
                     createdAt = nowMillis,
+                    balanceApplied = applied,
                 )
                 val id = transactions.insert(entity)
-                // 同一个余额扣减函数，方向由 type 决定（支出负、收入正）。
-                applyBalanceDelta(db, entry.accountId, entry.type, entry.amountCents, nowMillis)
                 // 用户手填商户并指定具体分类时（非内部转账/社交转账），一并反哺商户记忆，供后续自动采集直接命中。
                 if (
                     entry.type != TxType.TRANSFER &&
@@ -104,13 +106,5 @@ object ManualLedger {
                 Result.Inserted(id)
             }
         }
-    }
-
-    /** 余额原子增减：复用 [AppDatabase.accountDao] 同一条 SQL 语义（`balance_cents IS NULL` 不命中）。 */
-    private suspend fun applyBalanceDelta(
-        db: AppDatabase, accountId: Long, type: TxType, amountCents: Long, nowMillis: Long,
-    ) {
-        val delta = if (type == TxType.EXPENSE) -amountCents else amountCents
-        db.accountDao().applyBalanceDelta(accountId, delta, nowMillis)
     }
 }

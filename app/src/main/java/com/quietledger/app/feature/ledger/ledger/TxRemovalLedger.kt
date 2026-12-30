@@ -7,6 +7,7 @@ import com.quietledger.app.feature.capture.accessibility.AlipayBillReview
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.ledger.TxRemoval
 import com.quietledger.app.core.model.AccountKind
+import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.ReviewStatus
 
 /**
@@ -140,7 +141,7 @@ object TxRemovalLedger {
     }
 
     private suspend fun rollback(db: AppDatabase, row: TransactionEntity, deltas: Map<Long, Long>): Map<Long, Long> {
-        if (AlipayBillReview.owns(row.dedupHash) &&
+        if ((AlipayBillReview.owns(row.dedupHash) || DedupHash.isCsvV2(row.dedupHash)) &&
             db.accountDao().findById(row.accountId)?.kind == AccountKind.LIABILITY) {
             return deltas.mapValues { (id, delta) -> if (id == row.accountId) -delta else delta }
         }
