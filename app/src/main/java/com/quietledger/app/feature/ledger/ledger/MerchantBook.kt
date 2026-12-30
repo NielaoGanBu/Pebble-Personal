@@ -13,12 +13,15 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** 仅存用户选择的归并关系。没有修改交易、商户分类记忆、备份或账户的写入路径。 */
+internal typealias MerchantGroupMap = Map<String, Set<String>>
+
+/** 仅存用户选择的归并关系，不随备份导出。 */
 class MerchantGroups(private val context: Context?) {
     private val prefs by lazy { context?.getSharedPreferences("merchant_groups_v1", Context.MODE_PRIVATE) }
     private val lock = Mutex()
@@ -30,6 +33,37 @@ class MerchantGroups(private val context: Context?) {
     }
 
     suspend fun read() = withContext(Dispatchers.IO) { lock.withLock { snapshot() } }
+
+    /** 先锁定归并，再开启 Room 事务。事务最后同步写入偏好，提交失败时恢复原快照。 */
+    internal suspend fun <T> withLedgerChange(
+        block: suspend (MerchantGroupMap, replace: (MerchantGroupMap) -> Unit) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val before = snapshot()
+            var changed = false
+            fun write(groups: MerchantGroupMap) {
+                val editor = checkNotNull(prefs).edit().clear()
+                groups.forEach { (label, members) -> editor.putStringSet(label, members) }
+                check(editor.commit()) { "商家归并设置保存失败" }
+            }
+            // 防止提交完成后因协程取消而只回滚偏好。
+            withContext(NonCancellable) {
+                try {
+                    val result = block(before) { after ->
+                        if (before != after) {
+                            changed = true // 即使 commit 返回 false，内存也可能已变更。
+                            write(after)
+                        }
+                    }
+                    if (changed) revision.value++
+                    result
+                } catch (failure: Throwable) {
+                    if (changed) runCatching { write(before) }.exceptionOrNull()?.let(failure::addSuppressed)
+                    throw failure
+                }
+            }
+        }
+    }
 
     suspend fun change(label: String, members: Set<String>, remove: Boolean): String? = withContext(Dispatchers.IO) {
         lock.withLock {

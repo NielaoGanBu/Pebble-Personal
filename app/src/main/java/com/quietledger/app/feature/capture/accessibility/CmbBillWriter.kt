@@ -1382,7 +1382,7 @@ object CmbBillWriter {
     suspend fun ignoreBankReview(db: AppDatabase, hash: String): Boolean =
         UnifiedLedgerWriter.withIngestLock(db) {
             val review = db.transactionDao().review(hash) ?: return@withIngestLock false
-            if (review.resolved || CmbNotificationGuard.isNotice(review) ||
+            if (review.resolved || (CmbNotificationGuard.isNotice(review) && !CmbNotificationGuard.isSms(review)) ||
                 (com.quietledger.app.feature.capture.WalletNotificationGuard.owns(hash) &&
                     review.fundingHint != WeChatCmbMatcher.BILL_REVIEW)) return@withIngestLock false
             // 主动忽略没有合并目标，候选账单日后删除也不应重开。

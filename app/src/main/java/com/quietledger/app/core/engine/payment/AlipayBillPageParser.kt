@@ -36,6 +36,7 @@ import java.time.ZoneId
  * 见下方 `refundable` 注释），并在留痕表里记录，绝不静默丢弃。
  */
 object AlipayBillPageParser {
+    private val closedStatuses = setOf("交易关闭", "交易已关闭", "已关闭", "交易關閉", "交易已關閉", "已關閉")
 
     /** 月度汇总行：`支出1,286.40` / `收入0.00` 或原生 `支出 ￥1,286.40    收入 ￥0.00`。 */
     internal val WALLET_INTEREST = setOf("余额升级服务收益发放", "余额宝收益发放", "餘額升級服務收益發放", "餘額寶收益發放")
@@ -254,7 +255,7 @@ object AlipayBillPageParser {
             }
             val dm = dateMd
             val hm = timeHm
-            if (dm != null && hm != null) {
+            if (dm != null && hm != null && metadata.none(closedStatuses::contains)) {
                 occurredAt(pageYear, dm.first, dm.second, hm.first, hm.second, pageAt, zone)?.let { ts ->
                     out += Row(
                         merchantRaw = merchant,
@@ -315,6 +316,7 @@ object AlipayBillPageParser {
         if (merchantFull.isEmpty()) return null
 
         val metadata = segs.subList(amountIdx + 1, segs.lastIndex)
+        if (metadata.any(closedStatuses::contains)) return null
         val payStatus = metadata.getOrNull(0).orEmpty()
         val categoryHint = metadata.getOrNull(1).orEmpty()
         val isCredit = sign == "+" || (sign.isEmpty() && merchantFull in WALLET_INTEREST)

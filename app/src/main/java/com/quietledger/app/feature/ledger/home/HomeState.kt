@@ -22,6 +22,7 @@ import com.quietledger.app.feature.ledger.common.QuietToastController
 import com.quietledger.app.feature.ledger.common.ToastTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -287,13 +289,31 @@ class HomeViewModel(
     private val db: AppDatabase,
     private val zone: ZoneId = LedgerZone.current,
     private val appContext: android.content.Context? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
-    private val selectedMonth = MutableStateFlow(YearMonth.now(zone))
+    private val dateRefresh = MutableStateFlow(0L)
+
+    // 订阅期间按账本时区的下一个午夜刷新。恢复前台时重读系统时间，覆盖休眠和手动校时。
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val today = dateRefresh.flatMapLatest {
+        flow {
+            while (true) {
+                val now = clock()
+                val day = LedgerZone.localDateOf(now, zone)
+                emit(day)
+                val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                delay((midnight - now).coerceAtLeast(1L))
+            }
+        }
+    }.distinctUntilChanged()
+
+    fun refreshDate() { dateRefresh.value++ }
+
     private val syncHintFlow = MutableStateFlow<String?>(null)
     private val wechatBalanceMismatchFlow = MutableStateFlow<WeChatBalanceMismatchPrompt?>(null)
     private val savingsSnapshotFlow: StateFlow<SavingsFundStore.Snapshot> =
         if (appContext != null) {
-            kotlinx.coroutines.flow.flow {
+            flow {
                 emit(SavingsFundStore.snapshot(appContext))
                 SavingsFundStore.revision.collect {
                     emit(SavingsFundStore.snapshot(appContext))
@@ -313,8 +333,8 @@ class HomeViewModel(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val txWindowFlow: Flow<List<TransactionEntity>> =
-        combine(selectedMonth, db.ledgerExtrasDao().observeAllBudgetConfigs()) { month, budgets ->
-            month to budgets
+        combine(today, db.ledgerExtrasDao().observeAllBudgetConfigs()) { day, budgets ->
+            YearMonth.from(day) to budgets
         }.flatMapLatest { (month, budgetEntities) ->
             val monthStart = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -338,13 +358,15 @@ class HomeViewModel(
             categoryNames = categoryEntities.associate { it.id to it.name },
             transactions = txEntities.map(::toTransaction),
             budgets = budgetEntities.map(::toBudget),
-            nowMillis = System.currentTimeMillis(),
+            nowMillis = clock(),
             zone = zone,
             savingsAdjustmentCents = savingsSnap.balanceCents,
             bankCardOrder = cardOrder,
             savingsRecords = savingsSnap.records,
-                savingsProblem = savingsSnap.problem,
+            savingsProblem = savingsSnap.problem,
         )
+    }.combine(db.transactionDao().observePendingCount().distinctUntilChanged()) { ui, count ->
+        ui.copy(pendingCount = count)
     }.combine(syncHintFlow) { ui, hint ->
         ui.copy(syncHint = hint)
     }.combine(wechatBalanceMismatchFlow) { ui, mismatch ->
@@ -674,7 +696,7 @@ class HomeViewModel(
     }
 
     /** 当前月的 `monthKey`（`YYYY-MM`），供预算弹层预填。 */
-    fun currentMonthKey(nowMillis: Long = System.currentTimeMillis()): String =
+    fun currentMonthKey(nowMillis: Long = clock()): String =
         YearMonth.from(Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()).toString()
 
     /** 读取某月已存在的预算配置；没有则返回 null（弹层据此区分首次设置与编辑）。 */
@@ -705,7 +727,7 @@ class HomeViewModel(
         }
     }
     /** 供单测直接校验一次快照计算。 */
-    suspend fun snapshot(nowMillis: Long = System.currentTimeMillis()): HomeUiState =
+    suspend fun snapshot(nowMillis: Long = clock()): HomeUiState =
         withContext(Dispatchers.IO) { load(nowMillis) }
     private suspend fun load(nowMillis: Long): HomeUiState {
         val extras = db.ledgerExtrasDao()
@@ -722,6 +744,7 @@ class HomeViewModel(
         val fund = appContext?.let { SavingsFundStore.snapshot(it) }
         return HomePresenter.present(accounts, names, txs, allBudgets, nowMillis, zone,
             fund?.balanceCents ?: 0L, savingsRecords = fund?.records.orEmpty(), savingsProblem = fund?.problem)
+            .copy(pendingCount = db.transactionDao().pendingCount())
     }
     companion object {
         /** 只看近 40 天：今日与当月支出足够，避免整库读入内存。 */

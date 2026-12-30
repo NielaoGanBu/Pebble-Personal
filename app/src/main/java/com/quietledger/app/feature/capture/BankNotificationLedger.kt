@@ -113,7 +113,9 @@ internal object BankNotificationLedger {
         db: AppDatabase, review: SyncReviewEntity, receipts: List<RawCaptureEventEntity>,
     ): List<TransactionEntity> {
         val at = review.occurredAt
-        val ids = receipts.mapNotNull { it.linkedTransactionId }.distinct()
+        // 短信留痕会定期清理。原单 ID 只补充人工候选，仍须通过下方的金额、卡和方向校验。
+        val origin = review.originTxId.takeIf { it > 0 && owns(review.dedupHash) && isSms(review.dedupHash) }
+        val ids = (receipts.mapNotNull { it.linkedTransactionId } + listOfNotNull(origin)).distinct()
         val dao = db.transactionDao()
         val rows = dao.findByAmountWithin(review.amountCents, at - CmbNotificationGuard.WINDOW_MS,
             at + CmbNotificationGuard.WINDOW_MS)

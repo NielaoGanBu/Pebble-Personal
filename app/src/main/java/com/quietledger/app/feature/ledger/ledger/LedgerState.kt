@@ -769,7 +769,7 @@ class LedgerViewModel(
 
     val state: StateFlow<LedgerUiState> = combine(
         combine(
-            db.accountDao().observeEnabled(),
+            db.accountDao().observeAccounts(),
             db.accountDao().observeCategories(),
             monthTransactionsWithAaFlow,
             selectedMonth,
@@ -1528,34 +1528,17 @@ class LedgerViewModel(
     /** 账单详情中为收入流水手动关联「AA回款」。 */
     fun linkAaRepayment(txId: Long, aaId: Long, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { linkAaRepaymentInTx(txId, aaId) }
+            val result = db.withTransaction { LedgerReconciler.linkAaInTx(db, txId, aaId) }
+            val ok = result == LedgerReconciler.AaLink.SAVED
             SyncTrace("manual").event("link_aa", "tx" to txId, "saved" to ok, "aa" to aaId)
             if (requestedTx == txId) openTx(txId)
-            if (ok) {
-                QuietLedgerApp.notifyLedgerChanged()
-                onDone("已关联 AA 回款并重算待收")
-            } else {
-                onDone("该 AA 订单已结清或已删除，请重新选择")
-            }
+            if (ok) QuietLedgerApp.notifyLedgerChanged()
+            onDone(result.message)
         }
     }
 
     suspend fun linkAaRepaymentInTx(txId: Long, aaId: Long): Boolean = db.withTransaction {
-        val tx = db.transactionDao().findById(txId) ?: return@withTransaction false
-        if (tx.type != TxType.INCOME || tx.reviewStatus == ReviewStatus.IGNORED || tx.refundOfTxId != null) {
-            return@withTransaction false
-        }
-        val oldAaId = tx.aaReceivableId
-        val pool = db.ledgerExtrasDao().findAaReceivable(aaId)
-        if (pool == null || (pool.status != AaStatus.OPEN && oldAaId != aaId)) {
-            return@withTransaction false
-        }
-        db.transactionDao().confirmAaRepayment(txId, ReviewStatus.USER_CONFIRMED, aaId)
-        LedgerReconciler.recalculateAaPoolInTx(db, aaId)
-        if (oldAaId != null && oldAaId != aaId) {
-            LedgerReconciler.recalculateAaPoolInTx(db, oldAaId)
-        }
-        true
+        LedgerReconciler.linkAaInTx(db, txId, aaId) == LedgerReconciler.AaLink.SAVED
     }
 
     fun linkRefund(refundId: Long, option: RefundOption, onDone: (String) -> Unit) {
@@ -1595,7 +1578,7 @@ class LedgerViewModel(
         requestedTx = txId
         requestedWallet = null
         detailLoad = viewModelScope.launch {
-            val accounts = db.accountDao().getEnabled().map { it.toDomain() }
+            val accounts = db.accountDao().getAll().map { it.toDomain() }
             val categories = db.accountDao().getCategories().associate { it.id to it.name }
             db.transactionDao().findById(txId)?.let { entity ->
                 val domain = entity.toDomain()
@@ -1656,8 +1639,8 @@ class LedgerViewModel(
         requestedWallet = accountId
         detailLoad = viewModelScope.launch {
             val target = selectedMonth.value
-            val accounts = db.accountDao().getEnabled().map { it.toDomain() }
-            val account = accounts.firstOrNull { it.id == accountId } ?: return@launch
+            val accounts = db.accountDao().getAll().map { it.toDomain() }
+            val account = accounts.firstOrNull { it.id == accountId && it.isEnabled } ?: return@launch
             val categories = db.accountDao().getCategories().associate { it.id to it.name }
             val txs = walletTxWithCrossMonthRefunds(target)
             val refundOriginIds = txs.mapNotNull { it.refundOfTxId }.distinct()

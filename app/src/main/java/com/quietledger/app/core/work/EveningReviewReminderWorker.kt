@@ -20,7 +20,6 @@ import androidx.work.WorkerParameters
 import com.quietledger.app.MainActivity
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.model.LedgerZone
-import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import java.time.Duration
 import java.time.Instant
@@ -82,7 +81,7 @@ object EveningReviewReminderStore {
 
 /**
  * 每晚 21:30 低打扰本地提醒 Worker：
- * 仅当 `ReviewStatus.PENDING > 0` 时发送一条本地通知（点击直达收件箱）；`pendingCount == 0` 静默跳过。
+ * 收件箱仍有待确认流水或核对卡片时发送一条本地通知（点击直达收件箱）。
  */
 class EveningReviewReminderWorker(
     appContext: Context,
@@ -95,9 +94,7 @@ class EveningReviewReminderWorker(
         val db = borrowed ?: owned ?: return Result.retry()
         return try {
             if (EveningReviewReminderStore.isEnabled(applicationContext)) {
-                if (db.transactionDao().findByReviewStatus(ReviewStatus.PENDING).isNotEmpty()) {
-                    sendNotification(applicationContext)
-                }
+                remindIfPending(applicationContext, db)
                 scheduleNext(applicationContext)
             }
             Result.success()
@@ -114,6 +111,10 @@ class EveningReviewReminderWorker(
         private const val CHANNEL_ID = "evening_review_reminder"
         private const val NOTIFICATION_ID = 4201
         private const val TAG = "EveningReviewReminder"
+
+        internal suspend fun remindIfPending(context: Context, db: AppDatabase) {
+            if (db.transactionDao().pendingCount() > 0) sendNotification(context)
+        }
 
         internal fun sendNotification(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

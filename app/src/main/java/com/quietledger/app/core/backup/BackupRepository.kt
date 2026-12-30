@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import com.quietledger.app.core.model.AccountKind; import com.quietledger.app.core.model.ReviewStatus; import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
 import com.quietledger.app.feature.capture.BankNotificationLedger
+import com.quietledger.app.feature.ledger.ledger.MerchantGroups
 /** 恢复结果：成功带恢复行数，失败带可展示原因；调用方据此给 toast，不吞异常。 */
 sealed interface RestoreResult {
     data class Restored(val rowCount: Int) : RestoreResult
@@ -20,7 +21,11 @@ sealed interface RestoreResult {
  * 仅 CSV 直接写入 SAF。账本 JSON 是内存中间结果，文件写入前由备份调用方加密。
  * 恢复走「单事务清空 + 重插」，任一环节异常整体回滚（`withTransaction` 抛错即 ROLLBACK），绝不留下半套账本。
  */
-class BackupRepository(private val db: AppDatabase, private val resolver: ContentResolver) {
+class BackupRepository(
+    private val db: AppDatabase,
+    private val resolver: ContentResolver,
+    private val merchantGroups: MerchantGroups = MerchantGroups(null),
+) {
     /** 内存版导出（单测与预览共用）：返回编码后的 JSON 文本。 */
     suspend fun exportText(nowMillis: Long = System.currentTimeMillis()) = BackupCodec.encode(snapshot(nowMillis))
 
@@ -37,12 +42,15 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
         is DecodeResult.Invalid -> RestoreResult.Failed("无法识别备份格式，请检查文件。")
         is DecodeResult.Valid -> try {
             val payload = BackupPrivacy.minimize(decoded.payload)
-            UnifiedLedgerWriter.withIngestLock(db) {
-                validateRestore(payload)
-                clearAll()
-                insertAll(payload)
-                ensureBuiltInCategories()
-                BalanceRecalculator.apply(db, payload)
+            merchantGroups.withLedgerChange { _, replace ->
+                UnifiedLedgerWriter.withIngestLock(db) {
+                    validateRestore(payload)
+                    clearAll()
+                    insertAll(payload)
+                    ensureBuiltInCategories()
+                    BalanceRecalculator.apply(db, payload)
+                    replace(emptyMap())
+                }
             }
             RestoreResult.Restored(payload.rowCount())
         } catch (e: CancellationException) {
@@ -180,7 +188,7 @@ class BackupRepository(private val db: AppDatabase, private val resolver: Conten
                 val values = columns.map { col ->
                     when {
                         name == "transactions" && col in DEFERRED -> null
-                        col in optional -> row[col] ?: BackupCodec.optionalDefault(name, col)
+                        col in optional -> row[col] ?: BackupCodec.optionalDefault(name, col, row)
                         else -> row[col]
                     }
                 }

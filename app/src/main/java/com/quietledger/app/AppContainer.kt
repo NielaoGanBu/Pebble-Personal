@@ -24,14 +24,14 @@ class AppContainer(private val appContext: Context) {
     }
 
     val backupRepository: BackupRepository by lazy {
-        BackupRepository(database, appContext.contentResolver)
+        BackupRepository(database, appContext.contentResolver, merchantGroups)
     }
 
     val homeViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer { HomeViewModel(db = database, appContext = appContext) }
     }
 
-    private val merchantGroups = com.quietledger.app.feature.ledger.ledger.MerchantGroups(appContext)
+    val merchantGroups = com.quietledger.app.feature.ledger.ledger.MerchantGroups(appContext)
 
     val ledgerViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer { LedgerViewModel(db = database, appContext = appContext, merchantGroups = merchantGroups) }

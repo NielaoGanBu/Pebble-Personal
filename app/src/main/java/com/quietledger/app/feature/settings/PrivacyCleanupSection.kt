@@ -44,11 +44,12 @@ fun PrivacyCleanupSection() {
         scope.launch {
             try {
                 val db = QuietLedgerApp.sharedDatabase(context)
+                val groups = QuietLedgerApp.containerOf(context).merchantGroups
                 if (expected == null) {
-                    val result = withContext(Dispatchers.IO) { PrivacyCleanup.preview(db) }
+                    val result = withContext(Dispatchers.IO) { PrivacyCleanup.preview(db, groups = groups) }
                     preview = result.takeIf { it.total > 0 }
                     status = if (result.total == 0) "没有发现需要清理的记录" else "发现 ${result.total} 条可清理记录，尚未修改"
-                } else if (withContext(Dispatchers.IO) { PrivacyCleanup.confirm(db, expected) }) {
+                } else if (withContext(Dispatchers.IO) { PrivacyCleanup.confirm(db, expected, groups = groups) }) {
                     status = "已清理 ${expected.total} 条记录，账单和余额已保留"
                     QuietLedgerApp.notifyLedgerChanged()
                 } else {
@@ -95,6 +96,7 @@ private fun PrivacyCleanup.Preview.description() = buildString {
     if (memories > 0) appendLine("清除 $memories 条商户记忆中的原始样本或敏感别名")
     if (forgotten > 0) appendLine("删除 $forgotten 条含敏感商户名或不再使用的自动记忆")
     if (budgets > 0) appendLine("删除 $budgets 条含敏感商户名的预算规则")
+    if (merchantGroups > 0) appendLine("清理 $merchantGroups 组商家归并中的敏感成员，名称敏感或清理后不足两家的归并会解除")
     if (reviews > 0) appendLine("清除 $reviews 条核对记录中的敏感字段或已处理的商户名")
     if (signals > 0) appendLine("删除 $signals 条过期、已用或含敏感信息的临时记录")
     if (receipts > 0) appendLine("精简或删除 $receipts 条采集摘要")
