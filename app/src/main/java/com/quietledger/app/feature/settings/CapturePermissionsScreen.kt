@@ -7,10 +7,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.selection.toggleable
 import com.quietledger.app.feature.capture.BankSms
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,10 +41,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.quietledger.app.core.engine.classify.CategoryRulesSource
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerCard
@@ -60,15 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 /**
  * 「采集与权限」页。
  *
- * 为什么需要它：通知和无障碍服务的授权在 App 里**既没有入口也没有状态**，
- * 而每次 `adb install -r`（覆盖安装）都会清空 `enabled_accessibility_services`。
- * 用户装完新版打开 App，采集实际是断的，却看不出哪里断了。
- *
- * 两个设计要点：
- * 1. **总开关单列**：无障碍总开关关闭时，单个服务开关即使开着也不工作。UI 必须把它说清楚，
- *    否则用户会以为「我明明开了」。这是 [`CapturePermissions.State.BLOCKED_BY_MASTER`] 存在的理由。
- * 2. **回前台自动重测**：用户点进系统设置、开完开关再返回，本页要立刻反映新状态，
- *    不能停在旧快照上让用户以为没生效。
+ * 区分无障碍总开关、授权、实际连接和应用采集开关。回到前台时重新读取。
  */
 @Composable
 fun CapturePermissionsContent(
@@ -78,11 +68,13 @@ fun CapturePermissionsContent(
 ) {
     val context = LocalContext.current
     val colors = QuietLedgerTheme.colors
-    var snapshot by remember { mutableStateOf(CapturePermissions.snapshot(context)) }
+    var snapshot by remember { mutableStateOf(CapturePermissions.pageSnapshot(context)) }
+    var grants by remember(context) { mutableStateOf(GrantSnapshot.read(context)) }
     var withinGrace by remember { mutableStateOf(CapturePermissions.isWithinColdStartGrace()) }
     var sms by remember(context) { mutableStateOf(BankSms.status(context)) }
     fun refresh() {
-        snapshot = CapturePermissions.snapshot(context)
+        snapshot = CapturePermissions.pageSnapshot(context)
+        grants = GrantSnapshot.read(context)
         withinGrace = CapturePermissions.isWithinColdStartGrace()
         sms = BankSms.status(context)
     }
@@ -97,13 +89,13 @@ fun CapturePermissionsContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 若有服务处于已授权但未连上，在冷启动 20 秒宽限期内每秒重测一次：绑定一就绪即转绿，超时再提示重开。
-    LaunchedEffect(snapshot, withinGrace) {
-        val hasPendingBind = snapshot.entries.any { it.state == CapturePermissions.State.ENABLED_BUT_NOT_RUNNING }
-        if (hasPendingBind && withinGrace) {
-            kotlinx.coroutines.delay(1_000L)
-            snapshot = CapturePermissions.snapshot(context)
-            withinGrace = CapturePermissions.isWithinColdStartGrace()
+    // 仅在本页可见时跟踪授权后延迟绑定、断连和重连。
+    LaunchedEffect(lifecycleOwner, context) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(if (withinGrace) 1_000L else 3_000L)
+                refresh()
+            }
         }
     }
 
@@ -129,7 +121,8 @@ fun CapturePermissionsContent(
         MasterBanner(snapshot.masterEnabled)
 
         if (snapshot.masterEnabled && !withinGrace &&
-            snapshot.entries.any { it.state == CapturePermissions.State.ENABLED_BUT_NOT_RUNNING }
+            snapshot.entries.any { it.item == CapturePermissions.Item.PAYMENT &&
+                it.state == CapturePermissions.State.ENABLED_BUT_NOT_RUNNING }
         ) {
             Spacer(Modifier.height(Dimens.cardGap))
             NotRunningBanner()
@@ -162,7 +155,7 @@ fun CapturePermissionsContent(
 
         QuietLedgerText(
             "点任意一行会跳到系统设置里对应的开关页，返回后状态自动重新检测。\n" +
-                "请按需授权。Pebble 只能读取授权与连接状态，无法替你更改系统设置。",
+                "无障碍和受限项目请在系统设置里亲自确认。授权后还需等待服务连接。",
             token = TypeTokens.labelSmall, color = colors.labelTertiary, tabular = false,
             modifier = Modifier.padding(top = Dimens.cardGap, start = 4.dp, end = 4.dp),
         )
@@ -170,8 +163,11 @@ fun CapturePermissionsContent(
         Spacer(Modifier.height(Dimens.cardGap))
         BankSmsSetting(sms) { enable ->
             BankSms.setEnabled(context, enable)
-            sms = BankSms.status(context)
+            refresh()
         }
+
+        Spacer(Modifier.height(Dimens.cardGap))
+        ShizukuGrantSection(grants, onRefresh = ::refresh)
 
         Spacer(Modifier.height(Dimens.sectionGapTop))
         Box(Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)
@@ -219,7 +215,7 @@ private fun MasterBanner(masterEnabled: Boolean) {
         body = if (masterEnabled) {
             "各项服务按自己的开关状态工作。"
         } else {
-            "即使下面某个服务单独开着，只要总开关关闭，它就完全不会工作。这是最容易被忽略的一种「看起来开了其实没开」。"
+            "账单读取与自动翻页需要无障碍总开关。通知监听和银行短信记账可独立使用。"
         },
     )
 }
@@ -245,10 +241,10 @@ private fun PermissionRow(
 ) {
     val colors = QuietLedgerTheme.colors
     val (label, tint) = when (entry.state) {
-        CapturePermissions.State.ENABLED -> "已开启" to colors.green
+        CapturePermissions.State.ENABLED -> "运行中" to colors.green
         CapturePermissions.State.BLOCKED_BY_MASTER -> "总开关关了" to colors.orange
         CapturePermissions.State.ENABLED_BUT_NOT_RUNNING ->
-            if (withinGrace) "正在连接" to colors.blue else "未连上 · 需重开" to colors.orange
+            if (withinGrace) "已授权 · 连接中" to colors.blue else "已授权 · 未连接" to colors.orange
         CapturePermissions.State.DISABLED -> "未开启" to colors.labelTertiary
     }
     Column(Modifier.fillMaxWidth()) {
@@ -289,20 +285,8 @@ private fun PermissionRow(
  * 个别 ROM 没有目标页时回退到「应用详情」，绝不让点击变成静默无反应。
  */
 private fun openSettings(context: Context, item: CapturePermissions.Item) {
-    val action = CapturePermissions.settingsAction(item)
-    val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, null, context, null)
-                    // `toUri()` 来自 androidx.core.kotlin，等价于 Uri.parse 且 lint 认这条路径。
-                    .setData("package:${context.packageName}".toUri())
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
+    if (item == CapturePermissions.Item.NOTIFICATION) openGrantSettings(context, GrantItem.LISTENER)
+    else launchSettings(context, listOf(Intent(CapturePermissions.settingsAction(item))))
 }
 
 @Composable
@@ -334,10 +318,11 @@ private fun BankSmsSetting(status: BankSms.Status, update: (Boolean) -> Unit) {
             } else if (!status.granted && (denied || status.receiverEnabled)) {
                 QuietLedgerText("未获得接收短信权限。若系统不允许授权，可继续使用银行 App 通知记账。",
                     token = TypeTokens.footnote, color = colors.orange, modifier = Modifier.padding(top = 8.dp))
+                if (status.receiverEnabled) QuietLedgerText("原接收开关仍保留，重新授权后会恢复接收。",
+                    token = TypeTokens.footnote, color = colors.orange, modifier = Modifier.padding(top = 4.dp))
                 QuietLedgerText("查看应用权限", token = TypeTokens.footnote, color = colors.blue,
                     modifier = Modifier.clickable {
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            ("package:" + context.packageName).toUri()))
+                        openGrantSettings(context, GrantItem.SMS)
                     }.padding(vertical = 12.dp))
             }
         }
