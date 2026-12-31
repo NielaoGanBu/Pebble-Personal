@@ -15,6 +15,7 @@ import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
+import com.quietledger.app.core.model.TxType
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -83,6 +84,114 @@ class BankSmsRoutingTest {
         val cards = vm.state.value.duplicates
         assertEquals(2, cards.size)
         assertTrue(cards.all { it.canIgnore && !it.bankQuery && it.matches.single().first == originalId })
+    }
+
+    @Test fun incomingTransfersCreditOnlyTheirOwnCardAndRepeatsDoNotAddMoney() = runBlocking {
+        val abc = card("农业银行", "8807")
+        val bocom = card("交通银行", "6507")
+        val remittance = "尾号8807账户收到跨行汇款1,514.70元"
+        val transfer = "您尾号6507账户收到转账1,833.70元，余额5005.51元"
+        BankSms.handle(db, "95559", remittance, at)
+        BankSms.handle(db, "10086", transfer, at)
+        BankSms.handle(db, "95559", "$transfer，待到账", at)
+        assertEquals(0, dao.count())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(0, db.rawCaptureEventDao().count())
+
+        for (prefix in listOf("+86", "")) {
+            BankSms.handle(db, "${prefix}95599", remittance, at)
+            BankSms.handle(db, "${prefix}95559", transfer, at)
+        }
+        val rows = dao.findBetween(at, at + 1L)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it.type == TxType.INCOME && it.balanceApplied })
+        assertEquals(mapOf(abc to 151470L, bocom to 183370L), rows.associate { it.accountId to it.amountCents })
+        assertTrue(dao.reviews().isEmpty())
+
+        repeat(2) { BankSms.handle(db, "95559", transfer, at + 30_000L) }
+        val pending = dao.reviews().single()
+        assertTrue(pending.isCredit)
+        val original = rows.single { it.accountId == bocom }
+        assertEquals(listOf(original), BankNotificationLedger.matches(db, pending))
+        assertTrue(BankNotificationLedger.resolve(db, pending.dedupHash, original.id))
+        assertEquals(2, dao.count())
+        assertEquals(161470L, balance(abc))
+        assertEquals(193370L, balance(bocom))
+    }
+
+    @Test fun detailedReceiptsUseTheCorrectCardBalanceAndReviewPath() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val cmb = card("招商银行", "5678")
+        val incoming = "您1234账户于08:16收到跨行汇款，汇款人张某，入账金额26.35元；活期余额人民币50,649.75元"
+        val transfer = "您尾号5678的储蓄卡今日收到转账，付款人周某，实收98.48元\n余额：9000元"
+        ignored("$incoming，交易已撤销")
+        ignored("您1234账户昨日共消费15元，合计3笔")
+        ignored("尾号1234借记卡今日转出12元，交易已撤销")
+        ignored("汇款人尾号1234借记卡收到转账12元")
+        repeat(2) {
+            BankSms.handle(db, "95588", incoming, at)
+            BankSms.handle(db, "95555", transfer, at)
+        }
+        BankSms.handle(db, "95588", "尾号1234借记卡今日向赵某转账5.90元成功，余额88元", at + 10_000L)
+        assertEquals(3, dao.count())
+        assertEquals(12_045L, balance(icbc))
+        assertEquals(19_848L, balance(cmb))
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "95588", incoming, at + 30_000L)
+        val pending = dao.reviews().single()
+        val original = BankNotificationLedger.matches(db, pending).single()
+        assertEquals(TxType.INCOME, original.type)
+        assertEquals(2635L, original.amountCents)
+        assertTrue(BankNotificationLedger.resolve(db, pending.dedupHash, original.id))
+        assertEquals(3, dao.count())
+        assertEquals(12_045L, balance(icbc))
+    }
+
+    @Test fun postedNoticeWithPayerIsReplayedOnceAndConflictsLeaveNoTrace() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val message = "【工商银行】动账通知：您的借记卡（尾号1234）于15:20收到刘某的转账，余额990元，入账金额38.06元"
+        for (state in listOf("交易作废", "尚在清算", "已拒收", "交易已终止", "已挂账")) {
+            ignored("尾号1234卡收到转账38.06元，余额990元，备注：$state")
+            ignored("$message，附言：$state")
+        }
+        ignored(message.replace("尾号1234", "尾号5678"))
+        ignored(message.replace("您的借记卡", "付款人借记卡"))
+        assertEquals(10_000L, balance(icbc))
+        repeat(2) { BankSms.handle(db, "95588", message, at) }
+        val row = dao.findBetween(at, at + 1L).single()
+        assertEquals(TxType.INCOME, row.type)
+        assertEquals(icbc, row.accountId)
+        assertEquals(3806L, row.amountCents)
+        assertEquals(13_806L, balance(icbc))
+        BankSms.handle(db, "95588", message, at + 30_000L)
+        val pending = dao.reviews().single()
+        assertEquals(listOf(row), BankNotificationLedger.matches(db, pending))
+        assertTrue(BankNotificationLedger.ignore(db, pending.dedupHash))
+        assertEquals(1, dao.count())
+        assertEquals(13_806L, balance(icbc))
+    }
+
+    @Test fun combinedReceiptFieldsRespectConflictsAndOnlyCreditThePostedAmountOnce() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val message = "您尾号1234的工资卡【资金入账通知】：收到跨行汇款成功，付款户名：韩＊本次到账15.03元，" +
+            "余额880元，附言“材料费”，款项已成功到账。敬请查收。"
+        for (other in listOf("下个星期到账", "仅供测试", "对方已拒收", "作废", "另收8元", "尾号5678")) {
+            ignored(message.replace("材料费", other))
+        }
+        ignored(message.replace("本次到账15.03元，", ""))
+        ignored(message.replace("工资卡", "工资卡，尾号4321账户"))
+        assertEquals(10_000L, balance(icbc))
+
+        repeat(2) { BankSms.handle(db, "95588", message, at) }
+        val row = dao.findBetween(at, at + 1L).single()
+        assertEquals(TxType.INCOME, row.type)
+        assertEquals(icbc, row.accountId)
+        assertEquals(1503L, row.amountCents)
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "+8695588", message, at + 30_000L)
+        assertEquals(listOf(row), BankNotificationLedger.matches(db, dao.reviews().single()))
+        assertEquals(1, dao.count())
+        assertEquals(11_503L, balance(icbc))
     }
 
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {

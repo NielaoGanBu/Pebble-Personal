@@ -83,6 +83,7 @@ internal object BankSms {
             """请点击|请回复|活动期间|消费满|消费达|可获|积分|抽奖|返现活动|达标|邀请您|未扣款|未入账|未支付|不成功""",
         RegexOption.IGNORE_CASE,
     )
+
     fun safeBody(body: String) = body.length in 5..1200 && !SensitiveText.isSensitive(body)
 
     fun parse(body: String): BankNotificationParser.Fields? {
@@ -93,7 +94,7 @@ internal object BankSms {
         val normalized = visible.replace(
             Regex("""(您|贵户)(\d{4})(?=账户|卡|储蓄卡|信用卡|借记卡)"""), "$1尾号$2 ",
         )
-        return BankNotificationParser.parseFields("", normalized)
+        return BankSmsMovement.parse(normalized)
     }
 
     suspend fun handle(db: AppDatabase, sender: String, body: String, at: Long) {

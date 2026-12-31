@@ -80,9 +80,12 @@ internal object BankNotificationParser {
         fun movement(bank: BankApp, at: Long) = BankMovement(bank, tail, kind, cents, merchant, channel, at)
     }
 
+    // 短信会重排余额等字段，先对原文执行相同的拒绝规则。
+    fun rejectsBody(body: String) = reject.containsMatchIn(body)
+
     fun parseFields(title: String, body: String): Fields? {
         val full = "$title $body"
-        if (body.isBlank() || SensitiveText.isSensitive(full) || reject.containsMatchIn(body)) return null
+        if (body.isBlank() || SensitiveText.isSensitive(full) || rejectsBody(body)) return null
         val text = body.substringBeforeBalance()
         val match = amount.findAll(text).singleOrNull() ?: return null
         val value = match.groupValues[1].ifEmpty { match.groupValues[2] }
