@@ -14,6 +14,11 @@ private fun fixed(text: String) = Change("修复", text)
 
 // 发布时在顶部追加一版。只写用户能感知的变化，避免个人交易示例和开发记录。
 internal val releaseNotes = listOf(
+    ReleaseNote("1.2.1-personal.5", "2027-01-01",
+        added("正式版可选用 Shizuku 协助授权和后台保护。豁免可能增加耗电，不保证常驻。"),
+        fixed("修复跨行来账漏记和冲正误退旧单。升级不会自动纠正旧账。"),
+        improved("支持回导 CSV 普通收支。短信经模拟器电话服务注入验证，未测真机基带。"),
+    ),
     ReleaseNote("1.2.1-personal.4", "2026-12-30",
         fixed("修复手记误合并、微信退款漏记、CSV 导入和 AA 核销等问题。旧账请自行核对。"),
         fixed("首页跨月刷新预算和流水，待核对提醒计入收件箱里的未决记录。"),

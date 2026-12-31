@@ -36,8 +36,8 @@ android {
         applicationId = "com.quietledger.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.2.1-personal.4"
+        versionCode = 25
+        versionName = "1.2.1-personal.5"
     }
 
     signingConfigs {

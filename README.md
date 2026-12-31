@@ -6,7 +6,7 @@
 
 Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
-[**下载预发行 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.4/Pebble-Personal-1.2.1-personal.4.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.4) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[**下载正式版 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.5/Pebble-Personal-1.2.1-personal.5.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
 
 </div>
 
@@ -24,16 +24,16 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 </tr>
 </table>
 
-> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。**v1.2.1-personal.4 为预发行版，尚未上机验证。**
+> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前稳定版为 **v1.2.1-personal.5**。
 
-## 本版修复了什么
+## 正式版更新
 
-- **记账和导入**　微信核对区分不同商家的手记，同一分钟的多笔全额退款逐笔关联。修复启动时误隐藏手记、校准后删除未动过余额的手记导致余额变化、CSV 同额漏记和花呗待还方向错误。
-- **采集和核对**　过滤银行累计金额和支付宝已关闭交易。重复短信在清理采集摘要后仍可核对或忽略。首页和晚间提醒计入未处理的核对记录。
-- **预算和明细**　首页跨月刷新预算和流水。AA 超额回款会被拒绝，保留正常分摊取整。历史明细能显示停用账户及转账另一方。
-- **恢复和隐私**　恢复前加强旧备份校验，修正旧校园卡记录缺失余额标记时的处理。历史隐私清理覆盖敏感商家归并。
+- **后台运行保护**　在「我的 → 采集与权限」中，可用 Shizuku 协助申请电池优化豁免，也可手动设置。默认不申请，不会开启短信记账。豁免可能增加耗电，不能保证永久常驻。
+- **银行短信**　改进跨行汇款、转账、他行来账、贷记入账和货款等识别，区分本次动账、余额和同笔金额复述。
+- **消费冲正**　例如「消费 20 元，本笔已全额冲正」只说明本次消费状态。缺少独立退款到账或原单凭据时，不会拿这 20 元冲销过去的同额支出。明确的退款仍可核对，旧账不会自动修正。
+- **导入和手记**　支持回导本应用 CSV 中已确认的普通收支，余额同步默认关闭。手记提示会区分收入、支出及账户是否已校准。
 
-查看[全部 16 项修复和升级说明](RELEASE_NOTES.md)或[以往版本](https://github.com/NielaoGanBu/Pebble-Personal/releases)。
+查看[本版更新与升级说明](RELEASE_NOTES.md)、[personal.4 的 16 项修复](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.4/RELEASE_NOTES.md)或[全部版本](https://github.com/NielaoGanBu/Pebble-Personal/releases)。
 
 ## 从一笔 38.50 元的消费说起
 
@@ -69,7 +69,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 第一次使用
 
-1. 从 [预发行页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.4) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
+1. 从 [正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
 2. 先试着手记一笔。需要自动记录时，在「首页 → 管理账户」启用对应钱包。银行卡请填写正确的银行和尾号。
 3. 打开「我的 → 采集与权限」，只开启需要的入口。转移旧数据前，分别备份普通账本和存款基金。先核对新账本，再决定是否移除旧应用。
 
@@ -78,16 +78,16 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 | 通知使用权 | 识别支持的支付平台及银行 App 通知。隐藏正文可能影响识别 |
 | 银行短信记账 | 默认关闭。授权后系统可投递新短信，应用按服务号和卡尾过滤，不读取历史收件箱。部分安装器可能不允许授权 |
 | 账单读取与自动翻页 | 使用无障碍服务读取支持的交易页面，主动同步时可能切换到支付应用 |
-| [后台运行保护](使用教程.md#可选的后台运行保护)（开发版） | 默认不申请。可选用 Shizuku 协助本应用申请电池优化豁免，也可手动设置。可能增加耗电，不保证常驻。尚未上机验证 |
-| [Shizuku 一键授权](使用教程.md#可选的-shizuku-一键授权)（开发版） | 只协助本次勾选并确认的权限。可继续手动授权，无障碍始终由本人在系统中开启。尚未上机验证 |
+| [后台运行保护](使用教程.md#可选的后台运行保护) | 默认不申请。可选用 Shizuku 协助本应用申请电池优化豁免，也可手动设置。可能增加耗电，不保证常驻 |
+| [Shizuku 一键授权](使用教程.md#可选的-shizuku-一键授权) | 只协助本次勾选并确认的权限。可继续手动授权，无障碍始终由本人在系统中开启 |
 
 应用不申请联网权限。账本、导出的 CSV 和备份均可能包含敏感信息。反馈问题请使用[虚构示例](.github/ISSUE_TEMPLATE/bug_report.md)，不要公开真实短信、卡号、备份或验证码。
 
 ## 隐私保护
 
 - **备份与换机**　主账本和存款基金分别用口令加密备份。恢复需要创建该文件时的口令，遗忘后无法找回。升级不会加密或删除旧文件。先验证新备份，再自行处理旧明文、云端副本和回收站。CSV 仍是明文。
-- **CSV 增量导入（开发版）**　支持[中文模板和本应用导出的英文八列 CSV](使用教程.md#从其他账本增量导入)。导出金额单位为元，时间为北京时间。回导仅支持已确认的普通收支，预览会提示跳过的转账、退款等记录，余额同步默认关闭。旧文件可能缺少关联标记，请先核对。
-- **自动备份**　自动备份仅包含主账本。已在 personal.3 配置加密自动备份的用户，可点「立即备份」检查写入。只关闭定时任务会保留目录权限和本机加密保存的口令。如需一并移除，点「解除目录绑定」并保存。
+- **CSV 增量导入**　支持[中文模板和本应用导出的英文八列 CSV](使用教程.md#从其他账本增量导入)。导出金额单位为元，时间为北京时间。回导仅支持已确认的普通收支，预览会提示跳过的转账、退款等记录，余额同步默认关闭。旧文件可能缺少关联标记，请先核对。
+- **自动备份**　自动备份仅包含主账本。已配置加密自动备份的用户，可点「立即备份」检查写入。只关闭定时任务会保留目录权限和本机加密保存的口令。如需一并移除，点「解除目录绑定」并保存。
 - **历史隐私清理**　在「我的」中先预览再确认。会处理命中的敏感字段、商户样本、归并名称和成员及部分采集记录，保留流水、余额和必要的去重信息。清理无法撤销，不会处理存款基金和外部文件。
 - **屏幕隐私**　默认开启屏幕保护，桌面小组件默认隐藏金额和待核对笔数。可另外开启应用锁。保护范围限于应用窗口，无法遮挡其他应用或替代本机数据加密。
 
@@ -99,15 +99,15 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ```sh
 ./gradlew :app:assembleDebug
-./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest
+./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease
 ./gradlew :app:assembleRelease
 ```
 
-调试包在 `app/build/outputs/apk/debug/`，发布包在 `app/build/outputs/apk/release/`。未配置个人签名时发布包为 unsigned。自行构建的 APK 不能用不同签名覆盖本仓库的预发行包。
+调试包在 `app/build/outputs/apk/debug/`，发布包在 `app/build/outputs/apk/release/`。未配置个人签名时发布包为 unsigned。自行构建的 APK 不能用不同签名覆盖本仓库发布的安装包。
 
 ## 版本验证
 
-下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.4/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。自动化测试使用模拟交易和本地数据库，无法覆盖所有手机系统的后台行为。
+下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.5/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。本版在隔离模拟器上通过 Android 电话服务注入合成短信，核对了系统投递、交易入账、重发和冲正。未测试真机基带、运营商投递或各厂商长期后台表现。详见[验收范围](docs/构建与测试.md#短信端到端验收)。
 
 请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 
