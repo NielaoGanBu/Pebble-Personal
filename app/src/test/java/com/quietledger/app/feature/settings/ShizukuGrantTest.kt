@@ -6,17 +6,20 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.pm.PackageInfo
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.UserManager
 import android.provider.Settings
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
+import com.quietledger.app.BuildConfig
 import com.quietledger.app.core.ui.ComposeFrames
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.feature.capture.BankSms
@@ -169,6 +172,92 @@ class ShizukuGrantTest {
             }
         }
         assertEquals(2, closed)
+    }
+
+    @Test fun powerReadbackIsForThisPackageAndForegroundSystemUserOnly() {
+        val power = shadowOf(requireNotNull(app.getSystemService(PowerManager::class.java)))
+        val users = shadowOf(requireNotNull(app.getSystemService(UserManager::class.java)))
+        users.setIsSystemUser(true)
+        users.setUserForeground(true)
+        power.setIgnoringBatteryOptimizations("another.app", true)
+        assertEquals(false, BackgroundSnapshot.read(app).exempt)
+        assertTrue(BackgroundSnapshot.canRequest(app))
+        power.setIgnoringBatteryOptimizations(BuildConfig.APPLICATION_ID, true)
+        assertEquals(true, BackgroundSnapshot.read(app).exempt)
+        users.setUserForeground(false)
+        assertFalse(BackgroundSnapshot.canRequest(app))
+        users.setUserForeground(true)
+        users.setIsSystemUser(false)
+        assertFalse(BackgroundSnapshot.canRequest(app))
+        users.setIsSystemUser(true)
+        users.setManagedProfile(true)
+        assertFalse(BackgroundSnapshot.canRequest(app))
+        users.setManagedProfile(false)
+        users.setUserRestriction(Process.myUserHandle(), UserManager.DISALLOW_APPS_CONTROL, true)
+        assertFalse(BackgroundSnapshot.canRequest(app))
+    }
+
+    @Test @Config(sdk = [30]) fun oldSystemCanReadPowerStateButCannotRequestAssistance() {
+        shadowOf(requireNotNull(app.getSystemService(PowerManager::class.java)))
+            .setIgnoringBatteryOptimizations(BuildConfig.APPLICATION_ID, true)
+        assertEquals(true, BackgroundSnapshot.read(app).exempt)
+        assertFalse(BackgroundSnapshot.canRequest(app))
+    }
+
+    @Test fun batteryChangesRequireConfirmationAndNeverControlSmsOrAnExistingExemption() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val changes = mutableListOf<BatteryAction>()
+        val state = mutableStateOf(BackgroundSnapshot(false, true, true))
+        var opens = 0
+        var closes = 0
+        BankSms.setEnabled(app, false)
+        val session = object : BackgroundSession {
+            override suspend fun connect(): GrantResult? { opens++; return null }
+            override suspend fun change(action: BatteryAction): GrantResult {
+                changes += action
+                state.value = state.value.copy(exempt = action.target)
+                return GrantResult.GRANTED
+            }
+            override fun close() { closes++ }
+        }
+        try {
+            val activity = controller.get()
+            activity.setContent {
+                QuietLedgerTheme(darkTheme = false) {
+                    BackgroundProtectionSection(state.value, {}, { session }, { state.value })
+                }
+            }
+            val root = activity.window.decorView
+            fun hasUndo() = frames.nodes(root).any { it.has("撤销本次豁免") }
+            root.click("用 Shizuku 申请豁免")
+            dialog(root).click("取消")
+            frames.advance(root)
+            assertEquals(0, opens)
+            state.value = state.value.copy(exempt = true)
+            assertFalse(hasUndo())
+            root.click("系统电池优化设置")
+            assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+            state.value = state.value.copy(exempt = false)
+            root.click("用 Shizuku 申请豁免")
+            dialog(root).click("确认申请")
+            assertTrue(hasUndo())
+            root.click("撤销本次豁免")
+            dialog(root).click("确认撤销")
+            assertFalse(hasUndo())
+            assertEquals(listOf(BatteryAction.ENABLE, BatteryAction.UNDO), changes)
+            root.click("用 Shizuku 申请豁免")
+            dialog(root).click("确认申请")
+            assertTrue(hasUndo())
+            controller.pause().resume()
+            assertFalse(hasUndo())
+            assertTrue(state.value.exempt == true)
+            assertFalse(BankSms.status(app).receiverEnabled)
+            assertEquals(3, opens)
+            assertEquals(opens, closes)
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
     }
 
     private fun render(session: GrantSession, verify: (View) -> Unit) {

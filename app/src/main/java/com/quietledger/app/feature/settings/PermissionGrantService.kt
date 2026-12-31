@@ -7,9 +7,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
+import android.os.IBinder
 import android.os.Parcel
+import android.os.PowerManager
 import android.os.Process
 import android.os.UserHandle
+import android.os.UserManager
 import androidx.annotation.Keep
 import com.quietledger.app.BuildConfig
 import com.quietledger.app.feature.capture.LedgerNotificationListener
@@ -38,6 +41,20 @@ internal object GrantProtocol {
     }
 }
 
+/** 每次连接只接受一种工作。电池变更仅限一次同步调用，不能夹带包名、命令或权限参数。 */
+internal class GrantTransactions {
+    private val used = mutableSetOf<GrantItem>()
+    private var usedBattery = false
+
+    fun accept(item: GrantItem?, battery: BatteryAction?, extraBytes: Int, flags: Int): Boolean {
+        if (extraBytes != 0 || flags and IBinder.FLAG_ONEWAY != 0 || usedBattery) return false
+        if (item != null) return battery == null && used.add(item)
+        if (battery == null || used.isNotEmpty()) return false
+        usedBattery = true
+        return true
+    }
+}
+
 /**
  * 仅由 Shizuku API 13+ 以本 APK 的 Context 构造，不注册 Android Service。
  * 调用方只能给出事务号。目标应用、用户、权限和通知组件全部来自本地。
@@ -45,7 +62,7 @@ internal object GrantProtocol {
 @Keep
 class PermissionGrantService(private val context: Context) : Binder() {
     private val privileged = Process.myUid() == 2000 || Process.myUid() == 0
-    private val used = mutableSetOf<GrantItem>()
+    private val transactions = GrantTransactions()
 
     init {
         // 管理器突然掉线而无法送达 DESTROY 时也不驻留。只退出独立 UserService 进程。
@@ -59,10 +76,12 @@ class PermissionGrantService(private val context: Context) : Binder() {
         if (code == GrantProtocol.DESTROY && (caller == Process.myUid() || caller == context.applicationInfo.uid)) {
             exitProcess(0)
         }
-        val item = GrantProtocol.operation(code, Build.VERSION.SDK_INT, caller, context.applicationInfo.uid,
-            context.packageName) ?: return false
+        val uid = context.applicationInfo.uid
+        val item = GrantProtocol.operation(code, Build.VERSION.SDK_INT, caller, uid, context.packageName)
+        val action = BatteryAction.resolve(code, Build.VERSION.SDK_INT, caller, uid, context.packageName)
+        if (item == null && action == null) return false
         data.enforceInterface(GrantProtocol.TOKEN)
-        if (reply == null || data.dataAvail() != 0 || !used.add(item)) return false
+        if (reply == null || !transactions.accept(item, action, data.dataAvail(), flags)) return false
         val identity = clearCallingIdentity()
         val result = try {
             val user = UserHandle.getUserHandleForUid(caller)
@@ -70,6 +89,7 @@ class PermissionGrantService(private val context: Context) : Binder() {
                 GrantItem.SMS -> runtime(item, Manifest.permission.RECEIVE_SMS, user)
                 GrantItem.POST -> runtime(item, Manifest.permission.POST_NOTIFICATIONS, user)
                 GrantItem.LISTENER -> listener(user)
+                null -> battery(requireNotNull(action), user, caller)
             }
         } catch (_: ReflectiveOperationException) {
             GrantResult.MANUAL
@@ -83,6 +103,25 @@ class PermissionGrantService(private val context: Context) : Binder() {
         reply.writeNoException()
         reply.writeInt(result.ordinal)
         return true
+    }
+
+    private fun battery(action: BatteryAction, user: UserHandle, caller: Int): GrantResult {
+        // 系统按 appId 维护常规豁免，跨用户共享。无法证明只有系统用户、独立 UID 就不写。
+        if (user != Process.myUserHandle() || !BackgroundSnapshot.canRequest(context)) return GrantResult.RESTRICTED
+        val users = context.getSystemService(UserManager::class.java) ?: return GrantResult.MANUAL
+        val power = context.getSystemService(PowerManager::class.java) ?: return GrantResult.MANUAL
+        val pkg = BuildConfig.APPLICATION_ID
+        val manager = Class.forName("android.os.PowerExemptionManager")
+        val api = manager.getConstructor(Context::class.java).newInstance(context)
+        val change = manager.getMethod(when (action) {
+            BatteryAction.ENABLE -> "addToPermanentAllowList"
+            BatteryAction.UNDO -> "removeFromPermanentAllowList"
+        }, String::class.java)
+        val allUsers = UserManager::class.java.getMethod("getUsers").invoke(users) as? List<*>
+        val packages = context.packageManager.getPackagesForUid(caller)
+        return changeOwnExemption(action, allUsers?.size, packages,
+            read = { power.isIgnoringBatteryOptimizations(pkg) },
+            apply = { change.invoke(api, pkg) })
     }
 
     // 系统接口仅在 UserService 使用。厂商未提供、权限检查失败时终止该项，绝不回退写设置。

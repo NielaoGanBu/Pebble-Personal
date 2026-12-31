@@ -4,7 +4,7 @@ Pebble 自有代码的许可见 [LICENSE](LICENSE)。以下组件归各自权利
 
 ## 运行时与构建工具
 
-- [RikkaApps Shizuku-API](https://github.com/RikkaApps/Shizuku-API) 13.1.5（`api`、`provider`、`shared`、`aidl`）。Copyright (c) 2021 RikkaW。随附 [MIT 许可](licenses/Shizuku-MIT.txt)。仅用于可选的本机权限协助，安装包不含 Shizuku 管理器或服务端。
+- [RikkaApps Shizuku-API](https://github.com/RikkaApps/Shizuku-API) 13.1.5（`api`、`provider`、`shared`、`aidl`）。Copyright (c) 2021 RikkaW。随附 [MIT 许可](licenses/Shizuku-MIT.txt)。仅用于可选的本机权限和电池优化豁免协助，安装包不含 Shizuku 管理器或服务端。
 
 - Gradle Wrapper 8.14.3。Copyright Gradle, Inc. 及贡献者。随附 [Apache License 2.0](licenses/Apache-2.0.txt) 和 [Gradle NOTICE](licenses/Gradle-NOTICE.txt)。Wrapper 用于构建，Gradle 发行包不在源码中。
 - [AndroidX 与 Jetpack Compose](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/LICENSE.txt)、[Kotlin](https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt) 等依赖由构建系统获取。完整版本以 [应用构建文件](app/build.gradle.kts) 及其解析出的依赖为准。组件内附的许可和版权声明继续适用。
