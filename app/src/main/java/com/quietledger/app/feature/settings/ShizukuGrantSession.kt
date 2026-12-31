@@ -22,7 +22,7 @@ import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 
 /** 一次确认对应一个请求码和一个非驻留服务。只在本次授权期间持有 SDK 回调。 */
-internal class ShizukuGrantSession(context: Context) : GrantSession {
+internal class ShizukuGrantSession(context: Context) : GrantSession, BackgroundSession {
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val requestCode = nextRequest.incrementAndGet()
@@ -108,26 +108,30 @@ internal class ShizukuGrantSession(context: Context) : GrantSession {
         return if (withTimeoutOrNull(8_000) { waitFor(service) } == null) GrantResult.TIMEOUT else null
     }
 
-    override suspend fun grant(item: GrantItem): GrantResult = try {
+    override suspend fun grant(item: GrantItem) = send(item.code) { item.allowedByPolicy(app) }
+
+    override suspend fun change(action: BatteryAction) = send(action.code) { BackgroundSnapshot.canRequest(app) }
+
+    private suspend fun send(code: Int, allowed: () -> Boolean): GrantResult = try {
         val binder = waitFor(service)
         remote {
             when {
                 !Shizuku.pingBinder() || !binder.isBinderAlive -> GrantResult.DISCONNECTED
-                !item.allowedByPolicy(app) -> GrantResult.RESTRICTED
+                !allowed() -> GrantResult.RESTRICTED
                 closed.get() || disconnected.isCompleted -> GrantResult.DISCONNECTED
-                else -> transact(binder, item)
+                else -> transact(binder, code)
             }
         }
     } catch (_: DeadObjectException) {
         GrantResult.DISCONNECTED
     }
 
-    private fun transact(binder: IBinder, item: GrantItem): GrantResult {
+    private fun transact(binder: IBinder, code: Int): GrantResult {
         val request = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
             request.writeInterfaceToken(GrantProtocol.TOKEN)
-            if (!binder.transact(item.code, request, reply, 0)) return GrantResult.FAILED
+            if (!binder.transact(code, request, reply, 0)) return GrantResult.FAILED
             reply.readException()
             GrantResult.entries.getOrNull(reply.readInt()) ?: GrantResult.FAILED
         } finally {

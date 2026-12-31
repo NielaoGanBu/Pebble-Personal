@@ -48,7 +48,70 @@ internal object BankSmsMovement {
     private val timestamp = Regex("""(?:交易|入账|到账)?时间\s*[:：]?\s*$WHEN""")
     private val completed = Regex("""(?:交易|转账|支付)?成功|已完成""")
 
-    fun parse(body: String): BankNotificationParser.Fields? {
+    private val reversalBoundary = Regex("""(?<![:：为\s])\s+(?=[^，,。；;|\r\n]{0,32}冲\s*正)""")
+    // “消费冲正20元”和“退款金额20元”有自己的金额；“消费已被银行冲正，金额20元”仍是消费状态。
+    private val refundLabel = Regex(
+        """(?:冲正|退款|退费)(?:款项?|交易)?(?:已?(?:到账|入账|完成)|成功)?[，,；;、:：|]*(?:金额)?[为是]?[:：]?$""",
+    )
+    private val chargeBeforeStatus = Regex("""(?:消费|支出|扣款|支付|付款|转出|借方交易)(?!冲正|退款|退费)""")
+    private val reversalType = Regex("""(?:交易|业务)类型[:：为](?:消费|交易)?冲正(?=$|[，,。；;|【])""")
+    private val reversalConflict = Regex(
+        """待|未|将|拟|申请|取消|拒|失败|撤[回销]|作废|无效|不成功|无法|尚在|正在|清算|在途|受理|审核|""" +
+            """(?:冲正|退款|入账|到账|处理|办理|操作|进行|确认|审批)中|预计|预约|请确认|是否|测试|模拟|金额不(?:详|明|确定)""",
+    )
+    private val partialReversal = Regex("""部[分份]|差额|非全额|分[笔次]|按比例|半额|一半|仅[退冲]|[%％]""")
+    private val otherAmount = Regex(
+        """(?:金额|冲正|实退|已退|退款|退回|退还|返还|到账|入账)[为是:：]*[+－-]?\d|(?<![\d.])\d+\.\d+(?![\d.])""",
+    )
+    private val originalCharge = Regex("""原(?:交易|消费|扣款|支付|订单|流水|凭证)|此前的?消费|上笔交易""")
+    private val returnedFunds = Regex(
+        """(?:^|[，,。；;、:：|（(]|元|冲正(?:成功|完成)?|并)(?:您的?)?(?:""" +
+            """(?:退款|退费|退回款项?|款项|资金|已?冲正(?:款项?)?)(?:已经?)?(?:成功)?(?:到账|入账|入帐)|""" +
+            """(?:款项|资金|退款)?已经?(?:成功|全额)?(?:原路)?(?:退款|退回|退还)|(?:退款|原路退回)成功|收到退款""" +
+            """)(?=$|[，,。；;、|）)【！!])""",
+    )
+    private val description = Regex(
+        """(?:商户(?:名称|名)?|商家|收款[方人]|付款[方人]|交易对方|对方户名|备注|摘要|附言|用途)\s*[:：为“][^，,。；;\r\n|]*""",
+    )
+
+    data class Parsed(val fields: BankNotificationParser.Fields, val reviewOnly: Boolean = false)
+
+    fun parse(body: String): Parsed? {
+        val fields = parseFields(body) ?: return null
+        if ('冲' !in body) return Parsed(fields)
+
+        val text = body.replace(reversalBoundary, "，").replace('\n', '，').filterNot(Char::isWhitespace)
+        if ("冲正" !in text) return Parsed(fields)
+        val action = text.replace(description, "，")
+        if ("冲正" !in action) {
+            // 商户名中的“冲正”不改变方向，备注里的冲正也不能单独作为退款依据。
+            if (fields.kind == Kind.REFUND && BankNotificationParser.parseFields("", action)?.kind != Kind.REFUND) return null
+            return Parsed(fields)
+        }
+        val status = action.filterNot { it in "，,。；;、:：|" }
+        if (reversalConflict.containsMatchIn(status)) return null
+
+        // 余额后的状态、第二个金额也必须参与判断。始终在原文上校验数值，不拼接空格两侧的数字。
+        val withoutBalance = body.replace(balance, "，")
+        val (refund, money) = BankNotificationParser.parseSingleMovement(withoutBalance) ?: return null
+        if (refund.kind != Kind.REFUND || refund.tail != fields.tail || refund.cents != fields.cents) return null
+        val other = withoutBalance.replaceRange(money, "，").replace(description, "，").filterNot(Char::isWhitespace)
+        if (otherAmount.containsMatchIn(other)) return null
+        val label = withoutBalance.substring(0, money.first).replace(description, "，")
+            .filterNot(Char::isWhitespace).replace("微信支付", "").replace("支付宝", "")
+        val independent = (refundLabel.containsMatchIn(label) || reversalType.containsMatchIn(action)) &&
+            !chargeBeforeStatus.containsMatchIn(label)
+        val partial = partialReversal.containsMatchIn(status)
+        val referenced = originalCharge.containsMatchIn(action)
+        // “消费20元，…冲正”默认只说明消费状态。部分冲正不能借用原消费全额，即使另有到账字样。
+        if (!independent) {
+            if (partial) return null
+            if (!referenced && !returnedFunds.containsMatchIn(action)) return null
+        }
+        return Parsed(refund, reviewOnly = referenced || partial)
+    }
+
+    private fun parseFields(body: String): BankNotificationParser.Fields? {
         if (summary.containsMatchIn(body)) return null
         if (BankSmsReceipt.isReceipt(body)) return BankSmsReceipt.parse(body)
         val existing = BankNotificationParser.parseFields("", body)

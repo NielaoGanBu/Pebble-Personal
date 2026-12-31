@@ -70,11 +70,13 @@ fun CapturePermissionsContent(
     val colors = QuietLedgerTheme.colors
     var snapshot by remember { mutableStateOf(CapturePermissions.pageSnapshot(context)) }
     var grants by remember(context) { mutableStateOf(GrantSnapshot.read(context)) }
+    var background by remember(context) { mutableStateOf(BackgroundSnapshot.read(context)) }
     var withinGrace by remember { mutableStateOf(CapturePermissions.isWithinColdStartGrace()) }
     var sms by remember(context) { mutableStateOf(BankSms.status(context)) }
     fun refresh() {
         snapshot = CapturePermissions.pageSnapshot(context)
         grants = GrantSnapshot.read(context)
+        background = BackgroundSnapshot.read(context)
         withinGrace = CapturePermissions.isWithinColdStartGrace()
         sms = BankSms.status(context)
     }
@@ -168,6 +170,9 @@ fun CapturePermissionsContent(
 
         Spacer(Modifier.height(Dimens.cardGap))
         ShizukuGrantSection(grants, onRefresh = ::refresh)
+
+        Spacer(Modifier.height(Dimens.cardGap))
+        BackgroundProtectionSection(background, onRefresh = ::refresh)
 
         Spacer(Modifier.height(Dimens.sectionGapTop))
         Box(Modifier.fillMaxWidth().heightIn(min = Dimens.touchTargetMin)

@@ -15,6 +15,7 @@ import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
+import com.quietledger.app.core.model.Money
 import com.quietledger.app.core.model.TxType
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
@@ -294,6 +295,187 @@ class BankSmsRoutingTest {
         assertTrue(dao.reviews().isEmpty())
         assertEquals(0,db.rawCaptureEventDao().count())
     }
+    @Test fun voidChargeCreatesNeitherRefundReviewNorUnmatchedEvent() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        ignored("尾号1234消费20.20元，本笔已冲正")
+        ignored("尾号1234消费20.20元，余额79.80元，该笔交易已冲正")
+        assertEquals(10_000L, balance(id))
+
+        repeat(2) { BankSms.handle(db, "95588", "尾号1234消费冲正20.20元", at) }
+        assertTrue(AccountRefundLedger.isRefundReview(dao.reviews().single().dedupHash))
+        assertEquals(1, db.rawCaptureEventDao().recentNotifications(
+            at, at + 1, 2020L, AccountRefundLedger.EVENT_UNMATCHED,
+        ).size)
+        assertEquals(0, dao.count())
+        assertEquals(10_000L, balance(id))
+    }
+
+    @Test fun voidChargeCannotRefundAnEarlierPurchaseAtTheSameMerchant() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val charge = "尾号1234消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95588", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        val events = db.rawCaptureEventDao().count()
+        assertEquals(7_980L, balance(id))
+
+        BankSms.handle(db, "95588", "$charge，本笔已冲正", at + 60_000)
+        BankSms.handle(db, "95588", "尾号1234消费20.20元，本笔已冲正", at + 90_000)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertEquals(1, dao.count())
+        assertTrue(dao.findRefundsOf(original.id).isEmpty())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(events, db.rawCaptureEventDao().count())
+
+        repeat(2) { BankSms.handle(db, "95588", "尾号1234消费冲正20.20元，商户：青竹书店", at + 120_000) }
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(0L, dao.findById(original.id)!!.effectiveAmountCents)
+        assertEquals(10_000L, balance(id))
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun fullReversalCannotRefundAnEarlierChargeOnEitherBank() = runBlocking {
+        assertNoRefundOfPriorCharges("本笔已全额冲正")
+    }
+
+    @Test fun bankReversalCannotRefundAnEarlierChargeOnEitherBank() = runBlocking {
+        assertNoRefundOfPriorCharges("该交易已被银行冲正")
+    }
+
+    @Test fun completedReversalCannotRefundAnEarlierChargeOnEitherBank() = runBlocking {
+        assertNoRefundOfPriorCharges("本笔已完成冲正")
+    }
+
+    @Test fun ambiguousAndPendingReversalsCannotRestoreTheOriginalAmount() = runBlocking {
+        assertNoRefundOfPriorCharges(
+            "交易冲正", "本次部分冲正，退款已到账", "余额79.80元，已冲正，退款已到账9元",
+            "本笔冲正失败", "本笔尚未全额冲正", "冲正申请处理中", "本笔已完成冲正，款项尚在清算",
+        )
+    }
+
+    private suspend fun assertNoRefundOfPriorCharges(vararg endings: String) {
+        val ids = listOf(accounts.findByAccountKey("card-中国工商银行-1234")!!.id, card("招商银行", "5678"))
+        val messages = listOf("95588" to "尾号1234消费20.20元，商户：青竹书店",
+            "95555" to "尾号5678消费20.20元，商户：青竹书店")
+        for ((sender, charge) in messages) BankSms.handle(db, sender, charge, at)
+        val originals = dao.findBetween(at, at + 1)
+        val events = db.rawCaptureEventDao().count()
+        val expected = listOf(7_980L, 7_980L)
+        assertEquals(2, originals.size)
+        assertEquals(expected, ids.map { balance(it) })
+        for ((index, ending) in endings.withIndex()) {
+            for ((sender, charge) in messages) {
+                repeat(2) { BankSms.handle(db, sender, "$charge，$ending", at + (index + 1) * 60_000L) }
+            }
+            assertEquals(ending, expected, ids.map { balance(it) })
+            assertEquals(ending, 2, dao.count())
+            for (origin in originals) {
+                assertEquals(ending, origin, dao.findById(origin.id))
+                assertTrue(ending, dao.findRefundsOf(origin.id).isEmpty())
+            }
+            assertTrue(ending, dao.reviews().isEmpty())
+            assertEquals(ending, events, db.rawCaptureEventDao().count())
+        }
+    }
+
+    @Test fun successiveStatusMessagesPreserveAllThreeDebitsAndTheirCombinedBalance() = runBlocking {
+        val id = card("中国工商银行", "6825")
+        accounts.updateBalance(id, 104_000L, at)
+        val cases = listOf(
+            Triple("青禾花店", 5181L, "本笔已全额冲正"),
+            Triple("苍松书屋", 5282L, "该交易已被银行冲正"),
+            Triple("橙光文具", 5383L, "本笔已完成冲正"),
+        )
+        var expected = 104_000L
+        for ((index, case) in cases.withIndex()) {
+            val (merchant, cents, status) = case
+            val time = at + index * 120_000L
+            val charge = "尾号6825消费" + Money.format(cents) + "元，商户：$merchant"
+            BankSms.handle(db, "95588", charge, time)
+            expected -= cents
+            assertEquals(expected, balance(id))
+            val events = db.rawCaptureEventDao().count()
+            repeat(2) { BankSms.handle(db, "95588", "$charge，$status", time + 30_000) }
+            assertEquals(expected, balance(id))
+            assertEquals(events, db.rawCaptureEventDao().count())
+        }
+        val rows = dao.findBetween(at, at + 360_000)
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it.type == TxType.EXPENSE && it.balanceApplied && it.refundOfTxId == null })
+        assertEquals(cases.map { it.second }, rows.map { it.effectiveAmountCents }.sorted())
+        assertEquals(88_154L, balance(id))
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun explicitPartialReversalUsesOnlyItsOwnAmountAfterReviewAndReplay() = runBlocking {
+        val id = card("招商银行", "5678")
+        val charge = "尾号5678消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95555", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        val message = "尾号5678部分冲正金额5.05元，商户：青竹书店，已入账"
+        repeat(2) { BankSms.handle(db, "95555", message, at + 60_000) }
+        val review = dao.reviews().single()
+        assertTrue(AccountRefundLedger.isRefundReview(review.dedupHash))
+        assertEquals(505L, review.amountCents)
+        assertEquals(id, review.accountId)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertTrue(AccountRefundLedger.resolveReview(db, review.dedupHash, original.id))
+        BankSms.handle(db, "95555", message, at + 60_000)
+        assertEquals(505L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(1_515L, dao.findById(original.id)!!.effectiveAmountCents)
+        assertEquals(8_485L, balance(id))
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun aConfirmedReturnCanStillReverseAPurchaseOnce() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val charge = "尾号1234消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95588", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        repeat(2) { BankSms.handle(db, "95588", "$charge，本笔已全额冲正，退款已到账", at + 60_000) }
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(0L, dao.findById(original.id)!!.effectiveAmountCents)
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(10_000L, balance(id))
+    }
+
+    @Test fun referencedReversalWaitsForSelectionEvenWithAnIdenticalPurchase() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val charge = "尾号1234消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95588", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        val reversal = "$charge，本笔已冲正，原交易流水号：A1028"
+        BankSms.handle(db, "95555", reversal, at + 60_000)
+        assertTrue(dao.reviews().isEmpty())
+        repeat(2) { BankSms.handle(db, "95588", reversal, at + 60_000) }
+        val review = dao.reviews().single()
+        assertTrue(AccountRefundLedger.isRefundReview(review.dedupHash))
+        assertEquals(2020L, review.amountCents)
+        assertEquals(id, review.accountId)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertTrue(AccountRefundLedger.resolveReview(db, review.dedupHash, original.id))
+        BankSms.handle(db, "95588", reversal, at + 60_000)
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(10_000L, balance(id))
+    }
+
+    @Test fun cmbIgnoresVoidedPurchaseButHonorsActualReturnOfFunds() = runBlocking {
+        val id = card("招商银行", "5678")
+        val charge = "尾号5678消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95555", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        BankSms.handle(db, "95555", "$charge，本次消费已冲正", at + 60_000)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "95555", "$charge，本次消费已冲正，退款已到账", at + 120_000)
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(10_000L, balance(id))
+    }
+
     @Test fun code() = runBlocking { ignored("尾号1234账户支出12元，商户：书店 动态校验号：4532，切勿泄漏") }
     @Test fun phone() = runBlocking { ignored("您的账户支出12元，绑定手机尾号1234。") }
     @Test fun future() = runBlocking { ignored("您尾号1234卡将在明日10时扣款12元，请保持余额充足。") }

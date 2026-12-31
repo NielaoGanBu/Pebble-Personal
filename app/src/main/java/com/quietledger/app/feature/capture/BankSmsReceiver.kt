@@ -86,7 +86,9 @@ internal object BankSms {
 
     fun safeBody(body: String) = body.length in 5..1200 && !SensitiveText.isSensitive(body)
 
-    fun parse(body: String): BankNotificationParser.Fields? {
+    fun parse(body: String): BankNotificationParser.Fields? = read(body)?.fields
+
+    private fun read(body: String): BankSmsMovement.Parsed? {
         if (!safeBody(body)) return null
         val visible = body.replace(invisible, "")
         if (unsafe.containsMatchIn(visible)) return null
@@ -99,11 +101,25 @@ internal object BankSms {
 
     suspend fun handle(db: AppDatabase, sender: String, body: String, at: Long) {
         if (!accepts(sender) || at <= 0) return
-        val fields = parse(body) ?: return
+        val parsed = read(body) ?: return
+        val fields = parsed.fields
         val tail = fields.tail ?: return
         val issuer = number(sender)
-        val accounts = db.accountDao().getEnabled()
         val token = "sms-" + DedupHash.sha256Hex(issuer, at.toString(), body)
+        if (parsed.reviewOnly) {
+            // 原交易引用无法直接核验，部分冲正也不能凭同额同商户自动选单。
+            UnifiedLedgerWriter.withIngestLock(db) {
+                val accounts = db.accountDao().getEnabled()
+                val card = if (issuer == CMB) BankCardLookup.resolveCmb(accounts, tail)
+                    else BankNotificationLedger.choices(fields.movement(banks.getValue(issuer), at), accounts).singleOrNull()
+                if (card != null && db.transactionDao().findByDedupHash(token) == null &&
+                    !AccountRefundLedger.hasReview(db, token)) {
+                    AccountRefundLedger.holdRefund(db, card.id, fields.cents, at, "原交易冲正", token)
+                }
+            }
+            return
+        }
+        val accounts = db.accountDao().getEnabled()
         if (issuer != CMB) {
             val event = fields.movement(banks.getValue(issuer), at)
             if (BankNotificationLedger.choices(event, accounts).singleOrNull() == null) return

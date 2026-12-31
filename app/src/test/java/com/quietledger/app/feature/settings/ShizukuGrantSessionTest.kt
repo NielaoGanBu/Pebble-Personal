@@ -7,6 +7,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
+import android.os.UserManager
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.async
@@ -112,6 +113,24 @@ class ShizukuGrantSessionTest {
                 bindings.single().getParcelable(Api.USER_SERVICE_ARG_COMPONENT, ComponentName::class.java))
             pumpUntil { removals.size == 2 }
             assertEquals(listOf(true, false), removals.toList())
+
+            val users = shadowOf(requireNotNull(app.getSystemService(UserManager::class.java)))
+            users.setIsSystemUser(true)
+            users.setUserForeground(true)
+            for (action in BatteryAction.entries) {
+                val job = async {
+                    changeBackground(action, ShizukuGrantSession(app), {
+                        BackgroundSnapshot(if (action.code in grants) action.target else !action.target, true, true)
+                    }, { true })
+                }
+                pumpUntil { job.isCompleted }
+                assertEquals(GrantResult.GRANTED, job.await())
+            }
+            pumpUntil { removals.size == 6 }
+            assertEquals(listOf(GrantItem.POST.code, BatteryAction.ENABLE.code, BatteryAction.UNDO.code), grants.toList())
+            assertTrue(bindings.all { !it.getBoolean(Api.USER_SERVICE_ARG_DAEMON, true) })
+            assertEquals(3, removals.count { it })
+            assertEquals(3, removals.count { !it })
         } finally {
             Shizuku.onBinderReceived(null, app.packageName)
         }

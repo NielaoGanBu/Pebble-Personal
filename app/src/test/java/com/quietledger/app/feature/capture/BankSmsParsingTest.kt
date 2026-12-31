@@ -418,6 +418,109 @@ class BankSmsParsingTest {
         assertTrue(BankNotificationParser.parse(notice.copy(text = "$debit\n校验号4532\n转入1元"), bank).isEmpty())
     }
 
+    @Test fun reversedChargeInTheSameMessageIsNotASecondMovement() {
+        for (body in listOf(
+            "尾号1234消费20.20元，本笔已冲正",
+            "【工商银行】您尾号1234借记卡消费人民币20.20元，本笔交易已经冲正。",
+            "尾号1234扣款20.20元，商户：青竹书店\n该笔交易已被冲正",
+            "尾号1234支付20.20元，余额300元；本次支付冲正成功",
+            "尾号1234支出￥20.20，此笔 已 冲正【工商银行】",
+            "尾号1234消费20.20元已冲正，备注：退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，商户：原交易退款到账",
+            "尾号1234消费20.20元，本笔已冲正，退款尚未到账",
+            "尾号1234消费20.20元，商户：青竹书店 本笔已冲正",
+            "尾号1234消费20.20元，该笔交易已由系统自动冲正",
+            "尾号1234消费20.20元，本笔已冲正，若退款到账，请留意",
+            "尾号1234消费20.20元，本笔已冲正，退款到账时间以银行为准",
+            "尾号1234消费20.20元，备注：本笔已冲正",
+            "尾号1234消费20.20元，本笔已冲正，退款预计明日到账",
+            "尾号1234消费20.20元，余额300元，本笔已冲正，退款已到账18元",
+            "尾号1234消费20.20元，本笔待冲正",
+            "尾号1234消费20.20元，冲正中",
+            "尾号1234消费20.20元，冲正已取消",
+        )) assertNull(body, BankSms.parse(body))
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号1234消费20.20元，商户：冲正书店")?.kind)
+    }
+
+    @Test fun aChargeAmountDoesNotBecomeARefundWhenTheStatusWordingChanges() {
+        for (charge in listOf("消费20.20元", "扣款人民币20.20元", "支出￥20.20")) {
+            for (suffix in listOf(
+                "本笔已全额冲正", "该交易已被银行冲正", "本笔已完成冲正", "交易冲正",
+                "系统已在后台自动整笔冲正", "该笔交易由发卡行原额冲正", "本笔已处理完毕（冲 正）",
+                "本次已做冲正处理，备注：退款已到账", "本笔已完成冲正，商户：原交易退款到账",
+            )) {
+                for (separator in listOf("，商户：青竹书店，", "，商户：青竹书店 ", "，余额100元；", "\n")) {
+                    val body = "尾号1234$charge$separator$suffix"
+                    assertNull(body, BankSms.parse(body))
+                }
+            }
+        }
+        assertNull(BankSms.parse("尾号1234本笔消费已被银行冲正，金额20.20元"))
+        assertNull(BankSms.parse("尾号1234本笔已全额冲正，消费金额20.20元"))
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号1234消费20.20元，商户： 冲正书店")?.kind)
+    }
+
+    @Test fun partialOrUnsettledReversalsNeverBorrowTheChargeAmount() {
+        val charge = "尾号1234消费20.20元，商户：青竹书店，"
+        for (suffix in listOf(
+            "本笔已部分冲正", "本笔已完成部分冲正，退款已到账", "本次冲正50%，款项已到账",
+            "本笔已部 分冲正，退款已到账", "本笔已完成冲正，退款已到账，退还8",
+            "本笔已冲正，退款已到账，冲正金额不详", "交易类型：冲正",
+            "已全额冲正，退款已到账9元", "原交易流水号A103，部分冲正", "本笔冲正，已退回，实退金额为8.20",
+            "已全额冲正，可用额度100元，退款已到账9元", "余额100元，冲正金额9.00元",
+            "冲正已受理，原交易流水号A103", "该交易尚未全额冲正，原订单号A103",
+            "该交易已被银行冲正，退款尚在清算", "该交易已冲正，退款已到账，冲正失败",
+            "已冲正，退款已到账，原交易已作废", "该笔已完成冲正，退款已到账，实退金额5",
+        )) assertNull(suffix, BankSms.parse(charge + suffix))
+        for (prefix in listOf("尚待系统自动", "申请", "未完成", "正在办理", "模拟")) {
+            assertNull(prefix, BankSms.parse("尾号1234" + prefix + "冲正金额20.20元"))
+        }
+    }
+
+    @Test fun aReversalWithItsOwnAmountOrAnExplicitReferenceKeepsItsEvidence() {
+        for (detail in listOf(
+            "交易冲正金额为20.20元", "消费冲正人民币20.20元，商户：青竹书店",
+            "交易金额20.20元，交易类型：冲正，商户：青竹书店",
+            "消费20.20元，商户：青竹书店，已全额冲正，退款已到账，余额100元",
+            "消费20.20元，已被银行冲正，款项已原路退回", "收到退款20.20元，商户：冲正书店",
+        )) {
+            val result = requireNotNull(BankSmsMovement.parse("尾号1234$detail")) { detail }
+            assertEquals(detail, Kind.REFUND, result.fields.kind)
+            assertEquals(detail, 2020L, result.fields.cents)
+            assertEquals(detail, false, result.reviewOnly)
+        }
+        for (detail in listOf(
+            "原消费20.20元已全额冲正", "本笔已完成冲正，原订单号A332，金额20.20元",
+            "消费20.20元，交易冲正，原交易流水号：A332", "部分冲正金额20.20元，已入账",
+            "退款20.20元已到账，原交易部分冲正", "消费20.20元，本笔已被银行冲正，原交易时间2026.12.21 11:10",
+            "消费20.20元，本笔余额异常，该交易执行冲正处理，原订单号：A332",
+        )) {
+            val result = requireNotNull(BankSmsMovement.parse("尾号1234$detail")) { detail }
+            assertEquals(detail, Kind.REFUND, result.fields.kind)
+            assertEquals(detail, 2020L, result.fields.cents)
+            assertTrue(detail, result.reviewOnly)
+        }
+    }
+
+    @Test fun independentReversalPostedRefundAndOriginalReferenceKeepRefundSemantics() {
+        for (body in listOf(
+            "尾号1234冲正20.20元", "尾号1234消费冲正20.20元，余额300元",
+            "尾号1234消费20.20元，本笔已冲正，退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，款项已原路退回",
+            "尾号1234消费20.20元，余额300元，本笔已冲正，退款已到账",
+            "尾号1234消费20.20元，已冲正入账",
+            "尾号1234消费20.20元，本笔已冲正，您的退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，已全额退款",
+            "尾号1234原消费20.20元已冲正",
+            "尾号1234消费20.20元，本笔已冲正，原交易流水号：A1028",
+        )) {
+            val fields = BankSms.parse(body)
+            assertEquals(body, Kind.REFUND, fields?.kind)
+            assertEquals(body, "1234", fields?.tail)
+            assertEquals(body, 2020L, fields?.cents)
+        }
+    }
+
     @Test fun pendingAndCancelledRefundsCannotReverseTheOriginalDebit() {
         for (body in listOf(
             "您尾号5678消费的12元正在退款，请耐心等待。",
