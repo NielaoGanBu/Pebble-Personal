@@ -294,6 +294,81 @@ class BankSmsRoutingTest {
         assertTrue(dao.reviews().isEmpty())
         assertEquals(0,db.rawCaptureEventDao().count())
     }
+    @Test fun voidChargeCreatesNeitherRefundReviewNorUnmatchedEvent() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        ignored("尾号1234消费20.20元，本笔已冲正")
+        ignored("尾号1234消费20.20元，余额79.80元，该笔交易已冲正")
+        assertEquals(10_000L, balance(id))
+
+        repeat(2) { BankSms.handle(db, "95588", "尾号1234消费冲正20.20元", at) }
+        assertTrue(AccountRefundLedger.isRefundReview(dao.reviews().single().dedupHash))
+        assertEquals(1, db.rawCaptureEventDao().recentNotifications(
+            at, at + 1, 2020L, AccountRefundLedger.EVENT_UNMATCHED,
+        ).size)
+        assertEquals(0, dao.count())
+        assertEquals(10_000L, balance(id))
+    }
+
+    @Test fun voidChargeCannotRefundAnEarlierPurchaseAtTheSameMerchant() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val charge = "尾号1234消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95588", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        val events = db.rawCaptureEventDao().count()
+        assertEquals(7_980L, balance(id))
+
+        BankSms.handle(db, "95588", "$charge，本笔已冲正", at + 60_000)
+        BankSms.handle(db, "95588", "尾号1234消费20.20元，本笔已冲正", at + 90_000)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertEquals(1, dao.count())
+        assertTrue(dao.findRefundsOf(original.id).isEmpty())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(events, db.rawCaptureEventDao().count())
+
+        repeat(2) { BankSms.handle(db, "95588", "尾号1234消费冲正20.20元，商户：青竹书店", at + 120_000) }
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(0L, dao.findById(original.id)!!.effectiveAmountCents)
+        assertEquals(10_000L, balance(id))
+        assertTrue(dao.reviews().isEmpty())
+    }
+
+    @Test fun referencedReversalWaitsForSelectionEvenWithAnIdenticalPurchase() = runBlocking {
+        val id = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val charge = "尾号1234消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95588", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        val reversal = "$charge，本笔已冲正，原交易流水号：A1028"
+        BankSms.handle(db, "95555", reversal, at + 60_000)
+        assertTrue(dao.reviews().isEmpty())
+        repeat(2) { BankSms.handle(db, "95588", reversal, at + 60_000) }
+        val review = dao.reviews().single()
+        assertTrue(AccountRefundLedger.isRefundReview(review.dedupHash))
+        assertEquals(2020L, review.amountCents)
+        assertEquals(id, review.accountId)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertTrue(AccountRefundLedger.resolveReview(db, review.dedupHash, original.id))
+        BankSms.handle(db, "95588", reversal, at + 60_000)
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(10_000L, balance(id))
+    }
+
+    @Test fun cmbIgnoresVoidedPurchaseButHonorsActualReturnOfFunds() = runBlocking {
+        val id = card("招商银行", "5678")
+        val charge = "尾号5678消费20.20元，商户：青竹书店"
+        BankSms.handle(db, "95555", charge, at)
+        val original = dao.findBetween(at, at + 1).single()
+        BankSms.handle(db, "95555", "$charge，本次消费已冲正", at + 60_000)
+        assertEquals(7_980L, balance(id))
+        assertEquals(original, dao.findById(original.id))
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "95555", "$charge，本次消费已冲正，退款已到账", at + 120_000)
+        assertEquals(2020L, dao.findRefundsOf(original.id).single().amountCents)
+        assertEquals(10_000L, balance(id))
+    }
+
     @Test fun code() = runBlocking { ignored("尾号1234账户支出12元，商户：书店 动态校验号：4532，切勿泄漏") }
     @Test fun phone() = runBlocking { ignored("您的账户支出12元，绑定手机尾号1234。") }
     @Test fun future() = runBlocking { ignored("您尾号1234卡将在明日10时扣款12元，请保持余额充足。") }

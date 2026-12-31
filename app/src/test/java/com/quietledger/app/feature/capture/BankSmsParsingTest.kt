@@ -418,6 +418,49 @@ class BankSmsParsingTest {
         assertTrue(BankNotificationParser.parse(notice.copy(text = "$debit\n校验号4532\n转入1元"), bank).isEmpty())
     }
 
+    @Test fun reversedChargeInTheSameMessageIsNotASecondMovement() {
+        for (body in listOf(
+            "尾号1234消费20.20元，本笔已冲正",
+            "【工商银行】您尾号1234借记卡消费人民币20.20元，本笔交易已经冲正。",
+            "尾号1234扣款20.20元，商户：青竹书店\n该笔交易已被冲正",
+            "尾号1234支付20.20元，余额300元；本次支付冲正成功",
+            "尾号1234支出￥20.20，此笔 已 冲正【工商银行】",
+            "尾号1234消费20.20元已冲正，备注：退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，商户：原交易退款到账",
+            "尾号1234消费20.20元，本笔已冲正，退款尚未到账",
+            "尾号1234消费20.20元，商户：青竹书店 本笔已冲正",
+            "尾号1234消费20.20元，该笔交易已由系统自动冲正",
+            "尾号1234消费20.20元，本笔已冲正，若退款到账，请留意",
+            "尾号1234消费20.20元，本笔已冲正，退款到账时间以银行为准",
+            "尾号1234消费20.20元，备注：本笔已冲正",
+            "尾号1234消费20.20元，本笔已冲正，退款预计明日到账",
+            "尾号1234消费20.20元，余额300元，本笔已冲正，退款已到账18元",
+            "尾号1234消费20.20元，本笔待冲正",
+            "尾号1234消费20.20元，冲正中",
+            "尾号1234消费20.20元，冲正已取消",
+        )) assertNull(body, BankSms.parse(body))
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号1234消费20.20元，商户：冲正书店")?.kind)
+    }
+
+    @Test fun independentReversalPostedRefundAndOriginalReferenceKeepRefundSemantics() {
+        for (body in listOf(
+            "尾号1234冲正20.20元", "尾号1234消费冲正20.20元，余额300元",
+            "尾号1234消费20.20元，本笔已冲正，退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，款项已原路退回",
+            "尾号1234消费20.20元，余额300元，本笔已冲正，退款已到账",
+            "尾号1234消费20.20元，已冲正入账",
+            "尾号1234消费20.20元，本笔已冲正，您的退款已到账",
+            "尾号1234消费20.20元，本笔已冲正，已全额退款",
+            "尾号1234原消费20.20元已冲正",
+            "尾号1234消费20.20元，本笔已冲正，原交易流水号：A1028",
+        )) {
+            val fields = BankSms.parse(body)
+            assertEquals(body, Kind.REFUND, fields?.kind)
+            assertEquals(body, "1234", fields?.tail)
+            assertEquals(body, 2020L, fields?.cents)
+        }
+    }
+
     @Test fun pendingAndCancelledRefundsCannotReverseTheOriginalDebit() {
         for (body in listOf(
             "您尾号5678消费的12元正在退款，请耐心等待。",

@@ -48,7 +48,50 @@ internal object BankSmsMovement {
     private val timestamp = Regex("""(?:交易|入账|到账)?时间\s*[:：]?\s*$WHEN""")
     private val completed = Regex("""(?:交易|转账|支付)?成功|已完成""")
 
-    fun parse(body: String): BankNotificationParser.Fields? {
+    private const val THIS_CHARGE = """(?:本笔|该笔|此笔|本次)(?:交易|消费|支付|扣款)?"""
+    private val reversalBoundary = Regex("""\s+(?=$THIS_CHARGE)""")
+    private val reversalStatus = Regex(
+        """(?:已经?(?:被|由|做)?|被|$THIS_CHARGE)(?:系统)?(?:成功|自动)?冲正|冲正(?:成功|完成)""",
+    )
+    private val pendingReversal = Regex(
+        """(?:待|未|将|正在|准备|申请|取消)(?:进行|自动)?冲正|冲正(?:中|待|未|已?取消|已?受理|申请|处理中)""",
+    )
+    private val originalCharge = Regex("""原(?:交易|消费|扣款|支付|订单|流水|凭证)|此前的?消费|上笔交易""")
+    private val returnedFunds = Regex(
+        """(?:^|[，,。；;、:：|（(]|元|冲正(?:成功|完成)?|并)(?:您的?)?(?:""" +
+            """(?:退款|退费|退回款项?|款项|资金|已?冲正(?:款项?)?)(?:已经?)?(?:成功)?(?:到账|入账|入帐)|""" +
+            """(?:款项|资金|退款)?已经?(?:成功|全额)?(?:原路)?(?:退款|退回|退还)|(?:退款|原路退回)成功|收到退款""" +
+            """)(?=$|[，,。；;、|）)【！!])""",
+    )
+    private val description = Regex(
+        """(?:商户(?:名称|名)?|商家|收款[方人]|付款[方人]|交易对方|对方户名|备注|摘要|附言|用途)\s*[:：为“][^，,。；;\r\n|]*""",
+    )
+
+    data class Parsed(val fields: BankNotificationParser.Fields, val reviewOnly: Boolean = false)
+
+    fun parse(body: String): Parsed? {
+        val fields = parseFields(body) ?: return null
+        if ('冲' !in body) return Parsed(fields)
+
+        // “消费冲正20元”是独立冲正。“消费20元，本笔已冲正”在状态之前已经是一笔完整支出。
+        // 在完整短信上找状态（可能在余额之后），商户和附言不能充当原单或退款到账凭据。
+        val text = body.replace(reversalBoundary, "，").replace('\n', '，').filterNot(Char::isWhitespace)
+        val action = text.replace(description, "，")
+        if (pendingReversal.containsMatchIn(action)) return null
+        val status = reversalStatus.find(text) ?: return Parsed(fields)
+        val referenced = originalCharge.containsMatchIn(action)
+        val prior = BankNotificationParser.parseFields("", text.substring(0, status.range.first).replace(description, "，"))
+        if (!referenced && prior?.kind != Kind.DEBIT) return Parsed(fields)
+        if (!referenced && !returnedFunds.containsMatchIn(action)) return null
+
+        // 共用解析器只读取余额之前的动账。去掉明确的余额字段后仍须是同卡、同额的唯一退款。
+        val withoutBalance = body.replace(balance, "，")
+        val refund = if (withoutBalance == body) fields else BankNotificationParser.parseFields("", withoutBalance)
+        if (refund?.kind != Kind.REFUND || refund.tail != fields.tail || refund.cents != fields.cents) return null
+        return Parsed(refund, reviewOnly = referenced)
+    }
+
+    private fun parseFields(body: String): BankNotificationParser.Fields? {
         if (summary.containsMatchIn(body)) return null
         if (BankSmsReceipt.isReceipt(body)) return BankSmsReceipt.parse(body)
         val existing = BankNotificationParser.parseFields("", body)
