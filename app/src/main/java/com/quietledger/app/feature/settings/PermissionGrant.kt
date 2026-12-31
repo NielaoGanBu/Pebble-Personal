@@ -36,7 +36,7 @@ internal enum class GrantItem(val title: String, val purpose: String, val code: 
         !users.hasUserRestriction(UserManager.DISALLOW_APPS_CONTROL) && when (this) {
             SMS -> !users.hasUserRestriction(UserManager.DISALLOW_SMS)
             POST -> true
-            LISTENER -> !users.isManagedProfile
+            LISTENER -> Build.VERSION.SDK_INT >= 30 && !users.isManagedProfile
         }
     }.getOrDefault(false)
 }

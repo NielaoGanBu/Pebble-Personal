@@ -69,6 +69,7 @@ class ShizukuGrantTest {
     }
 
     @Test @Config(sdk = [26]) fun androidEightUsesManualListAndExactComponent() {
+        assertFalse(GrantItem.LISTENER.allowedByPolicy(app))
         assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
             grantSettings(app, GrantItem.LISTENER).single().action)
         Settings.Secure.putString(app.contentResolver, "enabled_notification_listeners",
@@ -99,6 +100,14 @@ class ShizukuGrantTest {
             manager.setNotificationListenerAccessGranted(component, false)
             assertEquals(CapturePermissions.State.DISABLED, state())
         } finally { CaptureHealthNotifier.setListenerConnected(false) }
+    }
+
+    @Test @Config(sdk = [30]) fun androidElevenAllowsListenerOnlyOutsideWorkProfiles() {
+        val users = shadowOf(requireNotNull(app.getSystemService(UserManager::class.java)))
+        assertTrue(GrantItem.LISTENER.allowedByPolicy(app))
+        users.setManagedProfile(true)
+        assertFalse(GrantItem.LISTENER.allowedByPolicy(app))
+        assertTrue(GrantItem.LISTENER in GrantSnapshot.read(app).restricted)
     }
 
     @Test fun userRestrictionsAndWorkProfilesExcludePrivilegedOperations() {
