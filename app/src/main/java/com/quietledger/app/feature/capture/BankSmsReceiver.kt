@@ -107,7 +107,7 @@ internal object BankSms {
         val issuer = number(sender)
         val token = "sms-" + DedupHash.sha256Hex(issuer, at.toString(), body)
         if (parsed.reviewOnly) {
-            // 短信里的原交易引用无法与本地订单直接核验。同额同商户也只能交给用户选单。
+            // 原交易引用无法直接核验，部分冲正也不能凭同额同商户自动选单。
             UnifiedLedgerWriter.withIngestLock(db) {
                 val accounts = db.accountDao().getEnabled()
                 val card = if (issuer == CMB) BankCardLookup.resolveCmb(accounts, tail)

@@ -48,13 +48,20 @@ internal object BankSmsMovement {
     private val timestamp = Regex("""(?:交易|入账|到账)?时间\s*[:：]?\s*$WHEN""")
     private val completed = Regex("""(?:交易|转账|支付)?成功|已完成""")
 
-    private const val THIS_CHARGE = """(?:本笔|该笔|此笔|本次)(?:交易|消费|支付|扣款)?"""
-    private val reversalBoundary = Regex("""\s+(?=$THIS_CHARGE)""")
-    private val reversalStatus = Regex(
-        """(?:已经?(?:被|由|做)?|被|$THIS_CHARGE)(?:系统)?(?:成功|自动)?冲正|冲正(?:成功|完成)""",
+    private val reversalBoundary = Regex("""(?<![:：为\s])\s+(?=[^，,。；;|\r\n]{0,32}冲\s*正)""")
+    // “消费冲正20元”和“退款金额20元”有自己的金额；“消费已被银行冲正，金额20元”仍是消费状态。
+    private val refundLabel = Regex(
+        """(?:冲正|退款|退费)(?:款项?|交易)?(?:已?(?:到账|入账|完成)|成功)?[，,；;、:：|]*(?:金额)?[为是]?[:：]?$""",
     )
-    private val pendingReversal = Regex(
-        """(?:待|未|将|正在|准备|申请|取消)(?:进行|自动)?冲正|冲正(?:中|待|未|已?取消|已?受理|申请|处理中)""",
+    private val chargeBeforeStatus = Regex("""(?:消费|支出|扣款|支付|付款|转出|借方交易)(?!冲正|退款|退费)""")
+    private val reversalType = Regex("""(?:交易|业务)类型[:：为](?:消费|交易)?冲正(?=$|[，,。；;|【])""")
+    private val reversalConflict = Regex(
+        """待|未|将|拟|申请|取消|拒|失败|撤[回销]|作废|无效|不成功|无法|尚在|正在|清算|在途|受理|审核|""" +
+            """(?:冲正|退款|入账|到账|处理|办理|操作|进行|确认|审批)中|预计|预约|请确认|是否|测试|模拟|金额不(?:详|明|确定)""",
+    )
+    private val partialReversal = Regex("""部[分份]|差额|非全额|分[笔次]|按比例|半额|一半|仅[退冲]|[%％]""")
+    private val otherAmount = Regex(
+        """(?:金额|冲正|实退|已退|退款|退回|退还|返还|到账|入账)[为是:：]*[+－-]?\d|(?<![\d.])\d+\.\d+(?![\d.])""",
     )
     private val originalCharge = Regex("""原(?:交易|消费|扣款|支付|订单|流水|凭证)|此前的?消费|上笔交易""")
     private val returnedFunds = Regex(
@@ -73,22 +80,35 @@ internal object BankSmsMovement {
         val fields = parseFields(body) ?: return null
         if ('冲' !in body) return Parsed(fields)
 
-        // “消费冲正20元”是独立冲正。“消费20元，本笔已冲正”在状态之前已经是一笔完整支出。
-        // 在完整短信上找状态（可能在余额之后），商户和附言不能充当原单或退款到账凭据。
         val text = body.replace(reversalBoundary, "，").replace('\n', '，').filterNot(Char::isWhitespace)
+        if ("冲正" !in text) return Parsed(fields)
         val action = text.replace(description, "，")
-        if (pendingReversal.containsMatchIn(action)) return null
-        val status = reversalStatus.find(text) ?: return Parsed(fields)
-        val referenced = originalCharge.containsMatchIn(action)
-        val prior = BankNotificationParser.parseFields("", text.substring(0, status.range.first).replace(description, "，"))
-        if (!referenced && prior?.kind != Kind.DEBIT) return Parsed(fields)
-        if (!referenced && !returnedFunds.containsMatchIn(action)) return null
+        if ("冲正" !in action) {
+            // 商户名中的“冲正”不改变方向，备注里的冲正也不能单独作为退款依据。
+            if (fields.kind == Kind.REFUND && BankNotificationParser.parseFields("", action)?.kind != Kind.REFUND) return null
+            return Parsed(fields)
+        }
+        val status = action.filterNot { it in "，,。；;、:：|" }
+        if (reversalConflict.containsMatchIn(status)) return null
 
-        // 共用解析器只读取余额之前的动账。去掉明确的余额字段后仍须是同卡、同额的唯一退款。
+        // 余额后的状态、第二个金额也必须参与判断。始终在原文上校验数值，不拼接空格两侧的数字。
         val withoutBalance = body.replace(balance, "，")
-        val refund = if (withoutBalance == body) fields else BankNotificationParser.parseFields("", withoutBalance)
-        if (refund?.kind != Kind.REFUND || refund.tail != fields.tail || refund.cents != fields.cents) return null
-        return Parsed(refund, reviewOnly = referenced)
+        val (refund, money) = BankNotificationParser.parseSingleMovement(withoutBalance) ?: return null
+        if (refund.kind != Kind.REFUND || refund.tail != fields.tail || refund.cents != fields.cents) return null
+        val other = withoutBalance.replaceRange(money, "，").replace(description, "，").filterNot(Char::isWhitespace)
+        if (otherAmount.containsMatchIn(other)) return null
+        val label = withoutBalance.substring(0, money.first).replace(description, "，")
+            .filterNot(Char::isWhitespace).replace("微信支付", "").replace("支付宝", "")
+        val independent = (refundLabel.containsMatchIn(label) || reversalType.containsMatchIn(action)) &&
+            !chargeBeforeStatus.containsMatchIn(label)
+        val partial = partialReversal.containsMatchIn(status)
+        val referenced = originalCharge.containsMatchIn(action)
+        // “消费20元，…冲正”默认只说明消费状态。部分冲正不能借用原消费全额，即使另有到账字样。
+        if (!independent) {
+            if (partial) return null
+            if (!referenced && !returnedFunds.containsMatchIn(action)) return null
+        }
+        return Parsed(refund, reviewOnly = referenced || partial)
     }
 
     private fun parseFields(body: String): BankNotificationParser.Fields? {

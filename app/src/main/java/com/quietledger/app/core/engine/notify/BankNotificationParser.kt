@@ -83,11 +83,20 @@ internal object BankNotificationParser {
     // 短信会重排余额等字段，先对原文执行相同的拒绝规则。
     fun rejectsBody(body: String) = reject.containsMatchIn(body)
 
-    fun parseFields(title: String, body: String): Fields? {
+    fun parseFields(title: String, body: String): Fields? = parseFields(title, body, wholeAmount = null)
+
+    // 短信已剔除明确的余额数值。必须在整条消息中定位唯一金额，并保留“余额异常”等文字之后的状态。
+    fun parseSingleMovement(body: String): Pair<Fields, IntRange>? {
+        val match = amount.findAll(body).singleOrNull() ?: return null
+        val fields = parseFields("", body, wholeAmount = match) ?: return null
+        return fields to match.range
+    }
+
+    private fun parseFields(title: String, body: String, wholeAmount: MatchResult?): Fields? {
         val full = "$title $body"
         if (body.isBlank() || SensitiveText.isSensitive(full) || rejectsBody(body)) return null
-        val text = body.substringBeforeBalance()
-        val match = amount.findAll(text).singleOrNull() ?: return null
+        val text = if (wholeAmount == null) body.substringBeforeBalance() else body
+        val match = wholeAmount ?: amount.findAll(text).singleOrNull() ?: return null
         val value = match.groupValues[1].ifEmpty { match.groupValues[2] }
         val base = Money.fromYuan(value.removePrefix("-"))?.takeIf { it > 0 } ?: return null
         val multiplier = if (match.value.endsWith("万元")) 10_000L else 1L
