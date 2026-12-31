@@ -20,6 +20,7 @@ import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.feature.ledger.common.QuietToastController
 import com.quietledger.app.feature.ledger.home.ManualEntryEditor
 import com.quietledger.app.feature.ledger.home.ManualEntryForm
+import com.quietledger.app.feature.ledger.home.ManualEntrySheet
 import com.quietledger.app.feature.ledger.home.ManualLedger
 import com.quietledger.app.feature.ledger.home.WalletCardModel
 import com.quietledger.app.feature.ledger.ledger.LedgerContent
@@ -40,6 +41,35 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class ManualEntryRecoveryTest {
     @get:Rule val frames = ComposeFrames()
+
+    @Test fun balanceHintTracksDirectionAndSelectedWalletCalibration() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            controller.get().setContent {
+                QuietLedgerTheme {
+                    ManualEntrySheet(
+                        listOf(WalletCardModel(1L, "零钱", 0L, "微信", "", false),
+                            WalletCardModel(2L, "银行卡", null, "银行", "", false)),
+                        listOf("dining" to "餐饮"), {}, {},
+                    )
+                }
+            }
+            val sheet = dialog(controller.get().window.decorView)
+            fun hint() = frames.nodes(sheet).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                .single { "已确认" in it.text }.text
+            assertTrue(hint().contains("扣减余额"))
+            sheet.click("收入")
+            assertTrue(hint().contains("增加余额"))
+            sheet.click("银行卡")
+            assertTrue(hint().contains("未校准") && hint().contains("不变"))
+            sheet.click("支出")
+            assertTrue(hint().contains("未校准") && hint().contains("不变"))
+            sheet.click("零钱")
+            assertTrue(hint().contains("扣减余额"))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
 
     @Test fun snapshotKeepsPartialFieldsNullableAccountAndTimeShortcut() {
         val partial = ManualEntryForm.State(

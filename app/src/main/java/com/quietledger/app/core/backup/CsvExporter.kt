@@ -11,12 +11,14 @@ object CsvExporter {
     val EXPORT_ZONE: ZoneOffset = ZoneOffset.ofHours(8)
     private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private const val CRLF = "\r\n"
-    /** 时间列给人类可读北京时间；数值列保持机器原值；文本列按需转义。行尾 CRLF（RFC 4180 §2.1）。 */
+    /** 时间按北京时间输出到秒。两列金额均为元，保留历史列名。行尾 CRLF。 */
     fun export(
         transactions: List<Map<String, Any?>>, accountNames: Map<Long, String> = emptyMap(),
         categoryNames: Map<String, String> = emptyMap(),
     ): String = buildString {
         append(HEADER).append(CRLF)
+        // 跨月退款可能不改变原单净额。八列无法记录关联，给两端加标记，防止回导为普通收支。
+        val refunded = transactions.mapNotNullTo(hashSetOf()) { it["refund_of_tx_id"] as? Long }
         transactions.sortedByDescending { (it["occurred_at"] as? Long) ?: 0L }.forEach { row ->
             val categoryId = (row["category_id"] as? String).orEmpty()
             append(timeOf(row["occurred_at"])).append(',')
@@ -26,7 +28,14 @@ object CsvExporter {
             append(escape(accountNames[(row["account_id"] as? Long) ?: 0L].orEmpty())).append(',')
             append(escape(categoryNames[categoryId] ?: categoryId)).append(',')
             append(escape(merchantOf(row))).append(',')
-            append((row["review_status"] as? String).orEmpty()).append(CRLF)
+            append((row["review_status"] as? String).orEmpty())
+            when {
+                row["refund_of_tx_id"] != null || row["id"] in refunded -> append(":REFUND")
+                row["aa_receivable_id"] != null -> append(":AA")
+                row["exclude_from_budget"] == 1L || row["exclude_from_stats"] == 1L ||
+                    row["monthly_spread"] == 1L || row["budget_locked"] == 1L -> append(":CUSTOM")
+            }
+            append(CRLF)
         }
     }
     /**
@@ -36,7 +45,7 @@ object CsvExporter {
     fun yuan(cents: Long): String = Money.format(cents).replace(",", "")
     /** RFC 4180 §2.6/2.7 + 防表格公式注入：前导 `=`/`+`/`-`/`@` 加 `'` 前缀；含分隔符/引号/换行加引号并双写 `"`。 */
     fun escape(value: String): String {
-        val safe = if (value.isNotEmpty() && value[0] in FORMULA_PREFIXES) "'$value" else value
+        val safe = protectFormula(value)
         return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
             "\"" + safe.replace("\"", "\"\"") + "\""
         } else {
@@ -44,6 +53,11 @@ object CsvExporter {
         }
     }
     private val FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@')
+    internal fun protectFormula(value: String): String =
+        if (value.isNotEmpty() && value[0] in FORMULA_PREFIXES) "'$value" else value
+
+    internal fun unprotectFormula(value: String): String =
+        if (value.length > 1 && value[0] == '\'' && value[1] in FORMULA_PREFIXES) value.drop(1) else value
     private fun timeOf(value: Any?): String {
         val millis = value as? Long ?: return ""
         return if (millis <= 0L) "" else TIME.format(Instant.ofEpochMilli(millis).atZone(EXPORT_ZONE))

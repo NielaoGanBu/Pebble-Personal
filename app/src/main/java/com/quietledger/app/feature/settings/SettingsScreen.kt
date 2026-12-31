@@ -101,9 +101,7 @@ class SettingsViewModel(
             }
             result.onSuccess { out ->
                 _state.value = _state.value.copy(
-                    toast = "增量导入完成：新增 ${out.insertedCount} 条，跳过重复 ${out.skippedDuplicateCount} 条" +
-                        (if (out.invalidCount > 0) "，格式异常 ${out.invalidCount} 条" else "") +
-                        (if (out.failedCount > 0) "，写入失败 ${out.failedCount} 条，详见我的" else ""),
+                    toast = out.summary(),
                 )
                 onDone(true)
             }.onFailure { err ->
@@ -374,7 +372,7 @@ fun SettingsContent(
                 if (onOpenCsvImport != null) {
                     SettingsDivider()
                     SettingsRowView(SettingsRow("导入 CSV", GlyphKind.CSV_TABLE, LedgerTint.BLUE, SettingsAction.IMPORT_CSV,
-                        subtitle = "追加账单，保留现有记录"), onOpenCsvImport)
+                        subtitle = "支持本应用导出的普通收支和中文模板"), onOpenCsvImport)
                 }
             }
             // 恢复会替换整个账本，单独成组并用红色图标，避免与备份误触。
@@ -756,7 +754,7 @@ fun rememberSettingsActions(viewModel: SettingsViewModel, rulesJson: String): (S
         AlertDialog(
             onDismissRequest = { confirmCsv = false },
             title = { Text("确认导出明文 CSV？") },
-            text = { Text("CSV 未加密，能访问文件的人都可查看交易时间、金额、账户和商户。云盘或共享目录可能同步或共享这些信息，请选择可信位置。") },
+            text = { Text("CSV 未加密，能访问文件的人都可查看交易时间、金额、账户和商户。云盘或共享目录可能同步或共享这些信息，请选择可信位置。\n\n回导仅支持已确认的普通收支。转账、退款等关联无法还原，完整迁移请使用账本备份。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmCsv = false

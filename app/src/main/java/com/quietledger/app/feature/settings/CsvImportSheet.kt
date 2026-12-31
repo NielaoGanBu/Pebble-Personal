@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.quietledger.app.core.backup.CsvBillImporter
+import com.quietledger.app.core.backup.CsvImportOutcome
 import com.quietledger.app.core.backup.CsvImportPreview
 import com.quietledger.app.core.ui.theme.Dimens
 import com.quietledger.app.core.ui.theme.QuietLedgerText
@@ -78,8 +79,27 @@ internal suspend fun previewCsvForImport(
     CsvImportPreview(headerError = "解析 CSV 失败，请检查表头和文件格式")
 }
 
+internal fun CsvImportPreview.summary(): String = headerError ?: buildString {
+    if (isPebbleExport) append("本应用 CSV · 北京时间 · 金额单位为元\n")
+    append("识别有效流水 $validCount 条，预计新增 $newCount 条，跳过重复 ${duplicateCount - skippedMoneyFundCount} 条")
+    if (skippedMoneyFundCount > 0) append("，跳过理财划转 $skippedMoneyFundCount 条")
+    if (invalidCount > 0) append("，格式异常或账户、分类无法匹配 $invalidCount 条")
+    if (isPebbleExport) {
+        append("\n仅导入已确认普通收支。跳过转账、退款、AA、待核对、已忽略或其他无法还原的记录共 $skippedUnsupportedCount 条。")
+        append("旧文件可能缺少关联标记，请先核对。完整迁移请使用账本备份。")
+    }
+}
+
+internal fun CsvImportOutcome.summary(): String = buildString {
+    append("增量导入完成，新增 $insertedCount 条，跳过重复 ${skippedDuplicateCount - skippedMoneyFundCount} 条")
+    if (skippedMoneyFundCount > 0) append("，跳过理财划转 $skippedMoneyFundCount 条")
+    if (skippedUnsupportedCount > 0) append("，跳过转账、退款等无法还原的记录 $skippedUnsupportedCount 条")
+    if (invalidCount > 0) append("，格式或匹配异常 $invalidCount 条")
+    if (failedCount > 0) append("，写入失败 $failedCount 条，详见我的")
+}
+
 /**
- * 增量导入账单（支持 AI 整理标准 CSV）底部面板：
+ * 增量导入账单（中文模板与本应用导出 CSV）底部面板：
  * 1. 一键复制标准 AI 整理提示词；
  * 2. 支持选择 `.csv` 文件或直接粘贴 CSV 文本，并实时展示新增/重复/异常预览统计；
  * 3. 支持勾选是否同步变动账户余额（默认关闭），确认后单事务增量入库。
@@ -100,8 +120,9 @@ fun CsvImportSheet(
 
     // 只在面板的当前组合中保留正文，输入框也不向系统保存状态注册内容。
     var csvText by remember { mutableStateOf("") }
-    var updateBalance by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf(CsvImportPreview()) }
+    // 换文件或修改内容后，需要重新预览并重新确认是否影响余额。
+    var updateBalance by remember(csvText) { mutableStateOf(false) }
+    var preview by remember(csvText) { mutableStateOf(CsvImportPreview()) }
     val previewError = preview.headerError
     var importing by remember { mutableStateOf(false) }
 
@@ -194,7 +215,7 @@ fun CsvImportSheet(
                 ) {
                     if (csvText.isEmpty()) {
                         QuietLedgerText(
-                            "直接粘贴标准 CSV 文本，或点击上方选择 .csv 文件\n固定表头：${CsvBillImporter.EXPECTED_HEADER}",
+                            "粘贴或选择本应用导出的英文八列 CSV，也可使用中文模板\n${CsvBillImporter.EXPECTED_HEADER}",
                             token = TypeTokens.footnote,
                             color = colors.labelTertiary,
                             tabular = false,
@@ -221,8 +242,7 @@ fun CsvImportSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         QuietLedgerText(
-                            text = previewError ?:
-                                "识别有效流水 ${preview.validCount} 条，预计新增 ${preview.newCount} 条，自动跳过重复 ${preview.duplicateCount} 条，格式异常 ${preview.invalidCount} 条",
+                            text = preview.summary(),
                             token = TypeTokens.footnote.copy(weight = 600),
                             color = if (hasErr) colors.red else accent,
                         )

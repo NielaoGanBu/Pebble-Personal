@@ -364,8 +364,9 @@ fun ManualEntryContent(
     val cents = ManualEntryForm.parseAmount(form.amountDraft)
     val amountBad = ManualEntryForm.amountInvalid(form.amountDraft)
     val timeBad = ManualEntryForm.timeInvalid(form.timeDraft, zone)
+    val selectedWallet = pickable.firstOrNull { it.accountId == form.accountId }
     val saveEnabled = !saving && categories.any { it.first == form.categoryId } &&
-        ManualEntryForm.canSave(form, pickable.any { it.accountId == form.accountId }, zone)
+        ManualEntryForm.canSave(form, selectedWallet != null, zone)
     val amountInk = if (form.type == TxType.INCOME) incomeGreen else colors.label
 
     Column(
@@ -523,7 +524,12 @@ fun ManualEntryContent(
             QuietLedgerText("钱包", token = TypeTokens.caption2.copy(weight = 650), color = colors.labelSecondary, tabular = false)
             Spacer(Modifier.weight(1f))
             QuietLedgerText(
-                "直接计入「已确认」并扣减余额",
+                when {
+                    selectedWallet == null -> "请选择可用钱包"
+                    selectedWallet.balanceCents == null -> "记为已确认，未校准，余额不变"
+                    form.type == TxType.INCOME -> "记为已确认并增加余额"
+                    else -> "记为已确认并扣减余额"
+                },
                 token = TypeTokens.caption2,
                 color = colors.labelTertiary,
                 tabular = false,
