@@ -10,6 +10,50 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BankSmsParsingTest {
+    private fun assertIncoming(body: String, tail: String, cents: Long) {
+        val fields = BankSms.parse(body)
+        assertEquals(body, Kind.CREDIT, fields?.kind)
+        assertEquals(body, tail, fields?.tail)
+        assertEquals(body, cents, fields?.cents)
+    }
+
+    @Test fun postedInterbankRemittanceIsIncome() {
+        assertIncoming("尾号8807账户收到跨行汇款1,514.70元", "8807", 151470L)
+        assertIncoming("您尾号0087的账户已收到跨行汇款人民币15.07元。", "0087", 1507L)
+    }
+
+    @Test fun postedTransferUsesItsOwnAmountEvenWithABalance() {
+        assertIncoming("您尾号6507账户收到转账1,833.70元，余额5005.51元", "6507", 183370L)
+        assertIncoming("尾号6507账户收到转账0.01元，可用余额5,005.51元。", "6507", 1L)
+        assertIncoming("【交通银行】您尾号6507账户收到转账12元，已到账", "6507", 1200L)
+        assertIncoming("您6507账户收到转账12元，余额33元【交通银行】", "6507", 1200L)
+    }
+
+    @Test fun incomingTransferRequiresOneUnambiguousCompletedMovement() {
+        for (verb in listOf("收到跨行汇款", "收到转账")) {
+            val receipt = "尾号6507账户${verb}12元"
+            for (body in listOf(
+                "尾号6507账户即将${verb}12元", "尾号6507账户未${verb}12元",
+                "尾号6507账户将${verb}12元，次日到账", "尾号6507账户尚未${verb}12元，请核对到账情况",
+                "尾号6507账户本月累计${verb}12元，已到账", "尾号6507账户未${verb}12元，请确认是否已入账",
+                "$receipt，待到账", "$receipt，预计明日入账", "$receipt，交易失败",
+                "$receipt，已撤销", "$receipt，余额33元，入账已撤销", "$receipt，已取消",
+                "$receipt，已退款", "$receipt，原路退回", "$receipt，退款处理中",
+                "尾号6507账户本月累计${verb}12元", "$receipt，合计2笔",
+                "$receipt，验证码123456", "$receipt，点击领取奖励", "【待处理】$receipt",
+                "$receipt，已转出", "$receipt，余额33元，转出1元",
+                "$receipt，手续费1元", "$receipt、15元", "$receipt，余额33元，另有15元",
+                "尾号6507账户$verb，余额33元", "尾号6507账户${verb}-12元",
+                "尾号6507账户${verb}1,23.40元", "尾号6507账户${verb}0元",
+                "对方尾号6507账户${verb}12元", "绑定手机尾号6507账户${verb}12元",
+            )) assertNull(body, BankSms.parse(body))
+        }
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号6507账户转出12元，余额33元")?.kind)
+        assertEquals(Kind.DEBIT, BankSms.parse("尾号6507账户消费12元，摘要：收到转账")?.kind)
+        assertEquals(Kind.REFUND, BankSms.parse("尾号6507账户收到退款12元")?.kind)
+        assertEquals(Kind.REFUND, BankSms.parse("尾号6507账户收到转账退款12元，已入账")?.kind)
+    }
+
     @Test fun aggregateAmountsInEitherWordOrderAreNotPostedMovements() {
         val bank = BankApp.ICBC
         for (summary in listOf("累计转入", "转入累计", "合计转出", "共计收入", "累计 入账", "汇总扣款", "总计转入")) {

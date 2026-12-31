@@ -15,6 +15,7 @@ import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
+import com.quietledger.app.core.model.TxType
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -83,6 +84,39 @@ class BankSmsRoutingTest {
         val cards = vm.state.value.duplicates
         assertEquals(2, cards.size)
         assertTrue(cards.all { it.canIgnore && !it.bankQuery && it.matches.single().first == originalId })
+    }
+
+    @Test fun incomingTransfersCreditOnlyTheirOwnCardAndRepeatsDoNotAddMoney() = runBlocking {
+        val abc = card("农业银行", "8807")
+        val bocom = card("交通银行", "6507")
+        val remittance = "尾号8807账户收到跨行汇款1,514.70元"
+        val transfer = "您尾号6507账户收到转账1,833.70元，余额5005.51元"
+        BankSms.handle(db, "95559", remittance, at)
+        BankSms.handle(db, "10086", transfer, at)
+        BankSms.handle(db, "95559", "$transfer，待到账", at)
+        assertEquals(0, dao.count())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(0, db.rawCaptureEventDao().count())
+
+        for (prefix in listOf("+86", "")) {
+            BankSms.handle(db, "${prefix}95599", remittance, at)
+            BankSms.handle(db, "${prefix}95559", transfer, at)
+        }
+        val rows = dao.findBetween(at, at + 1L)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it.type == TxType.INCOME && it.balanceApplied })
+        assertEquals(mapOf(abc to 151470L, bocom to 183370L), rows.associate { it.accountId to it.amountCents })
+        assertTrue(dao.reviews().isEmpty())
+
+        repeat(2) { BankSms.handle(db, "95559", transfer, at + 30_000L) }
+        val pending = dao.reviews().single()
+        assertTrue(pending.isCredit)
+        val original = rows.single { it.accountId == bocom }
+        assertEquals(listOf(original), BankNotificationLedger.matches(db, pending))
+        assertTrue(BankNotificationLedger.resolve(db, pending.dedupHash, original.id))
+        assertEquals(2, dao.count())
+        assertEquals(161470L, balance(abc))
+        assertEquals(193370L, balance(bocom))
     }
 
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
