@@ -194,6 +194,39 @@ class BankSmsRoutingTest {
         assertEquals(11_503L, balance(icbc))
     }
 
+    @Test fun aRestatedCreditPostsOnceAndASeparateReplayGoesToReview() = runBlocking {
+        val cmb = card("招商银行", "0083")
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val notice = "【招商银行】您尾号0083借记卡刚刚账户贷记入账25.70元；\n金额为25.7元，款项已入账，余额900元"
+        for (bad in listOf(
+            notice.replace("25.7元", "26元"), notice.replace("金额为", "另有一笔金额为"),
+            notice.replace("您", "对方"), notice.replace("金额为", "余额1元，金额为"),
+            "$notice，交易已撤销", "$notice，备注：测试数据", "$notice，预计下周到账",
+        )) BankSms.handle(db, "95555", bad, at)
+        assertEquals(0, dao.count())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(0, db.rawCaptureEventDao().count())
+        assertEquals(10_000L, balance(cmb))
+
+        for (country in listOf("", "+86")) {
+            BankSms.handle(db, country + "95555", notice, at)
+            BankSms.handle(db, country + "95588", "您尾号1234的卡刚才收到他行来账9.08元，已到账", at)
+        }
+        val rows = dao.findBetween(at, at + 1L)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it.type == TxType.INCOME && it.balanceApplied })
+        assertEquals(mapOf(cmb to 2570L, icbc to 908L), rows.associate { it.accountId to it.amountCents })
+        assertTrue(dao.reviews().isEmpty())
+
+        BankSms.handle(db, "95555", notice, at + 30_000L)
+        val pending = dao.reviews().single()
+        assertTrue(pending.isCredit)
+        assertEquals(rows.filter { it.accountId == cmb }, CmbNotificationGuard.matches(db, pending))
+        assertEquals(2, dao.count())
+        assertEquals(12_570L, balance(cmb))
+        assertEquals(10_908L, balance(icbc))
+    }
+
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
         val body = "尾号1234消费12元，商户：青竹书店"
         for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95588", body, at + offset)

@@ -54,6 +54,8 @@ internal object BankSmsMovement {
         val existing = BankNotificationParser.parseFields("", body)
         if (reversed.containsMatchIn(body)) return existing?.takeIf { it.kind == Kind.REFUND }
         if (existing != null && existing.kind != Kind.CREDIT) return existing
+        // 退款也可能写为“退款…，贷记入账”。先保留明确的退款，其余贷记回执检查余额之后的完整字段。
+        if ("贷记入账" in body) return BankSmsReceipt.parse(body)
 
         val text = body.trim().replace(signature) {
             val name = it.value.drop(1).dropLast(1)

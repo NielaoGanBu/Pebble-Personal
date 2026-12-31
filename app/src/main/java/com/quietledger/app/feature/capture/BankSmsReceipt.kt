@@ -3,18 +3,22 @@ package com.quietledger.app.feature.capture
 import com.quietledger.app.core.engine.notify.BankApp
 import com.quietledger.app.core.engine.notify.BankNotificationParser
 import com.quietledger.app.core.engine.notify.NotifyEvent.BankMovement.Kind
+import com.quietledger.app.core.model.Money
 
 /** 银行短信特有的收款回执。先核验完整原文，再逐字段确认本人卡、收款动作和唯一动账金额。 */
 internal object BankSmsReceipt {
     private const val NAME = """[\u4e00-\u9fffA-Za-z*＊×·]{1,32}"""
-    private const val KIND = """(?:跨行汇款|跨行转账|转账|汇款|工资|薪资|货款)"""
+    private const val INCOMING = """(?:他行|跨行|本行)来账"""
+    private const val KIND = """(?:跨行汇款|跨行转账|转账|汇款|工资|薪资|货款|$INCOMING)"""
     private const val ONE = """(?:一笔|1笔)"""
     private const val CURRENT = """(?:本次|当次|此次|本笔|该笔|此笔|这笔)"""
     private const val TAIL = """(?:尾号|尾数|尾码|末四位|后四位|末4位|后4位)"""
     private val receipt = Regex(
         """(?:(?:已经?)?收到了?(?!退货款)$ONE?(?:$KIND|(?:来自|由)?($NAME?)(?:发起|转来|汇来|转给您|汇给您|向您|转入|汇入)?的?$ONE?$KIND)|""" +
-            """(?:他行|跨行|本行)来账)(?!退款|退回|退费)""",
+            """$INCOMING)(?!退款|退回|退费)""",
     )
+    private val creditAdvice = Regex("""(?:(?:跨行汇款|跨行转账|汇款|转账)[，,；;、]?)?(?:账户)?贷记入账""")
+    private val creditDetails = Regex("""(?:商户(?:名称)?[:：]($NAME)|资金来源[:：](?:微信支付|支付宝|财付通))""")
     private val memoLabel = Regex("""(?:交易)?(?:备注|摘要|附言|商户|用途)[:：]""")
     private val whitespace = Regex("""[\s\p{Zs}]+""")
     // 数字间空白不能拼成金额；相邻的姓名与金额标签也要保留边界。
@@ -35,11 +39,12 @@ internal object BankSmsReceipt {
     )
     private val unsafe = Regex(
         """申请|确认|请求|点击|参与|活动|领取|奖励|红包|可享|返现|优惠|抽奖|领券|""" +
-            """累计|共计|合计|总计|汇总|总额|收款[人方]|收款账户|(?:转出|汇出)(?![人方])|消费|扣款|支出|""" +
+            """累计|共计|合计|总计|汇总|总额|重复|(?:第[一1]|另有?[一1]?|[多几数两二三四五六七八九十百02-9]|\d{2,})笔|""" +
+            """收款[人方]|收款账户|(?:转出|汇出)(?![人方])|消费|扣款|支出|""" +
             """请核对|请查收|退|校验|核验|查看详情|待办|预告|预计|可能|如果|假如""",
     )
     private val specialName = Regex(
-        """余额|卡号|$TAIL|账户|账号|对方|他人|向|收款|付款|支付|转账|汇款|到账|入账|转入|交易|""" +
+        """余额|卡号|$TAIL|账户|账号|对方|他人|向|收款|收到|付款|支付|转账|汇款|到账|入账|转入|交易|笔|""" +
             """预计|尚|正在|将|暂|被|拒|已|未|失败|通知|提醒|提示|撤|退|确认|请求|请|是否|金额|合计|累计|总计""",
     )
 
@@ -108,7 +113,7 @@ internal object BankSmsReceipt {
     private const val DAY = """(?:今[天日]|[本当]日|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2})"""
     private const val CLOCK = """(?:上午|下午|凌晨|晚上)?(?:[01]?\d|2[0-3])(?:[:：][0-5]\d(?:[:：][0-5]\d|分)?|[时点](?:[0-5]?\d分?(?:[0-5]?\d秒)?)?)"""
     private val timestamp = Regex(
-        """(?:(?:交易|入账|到账|转账|汇款|发生)?(?:时间|日期)[:：]?|(?:您)?[于在])?(?:$DAY(?:$CLOCK)?|$CLOCK)(?![\d.元])""",
+        """刚刚|刚才|方才|(?:(?:交易|入账|到账|转账|汇款|发生)?(?:时间|日期)[:：]?|(?:您)?[于在])?(?:$DAY(?:$CLOCK)?|$CLOCK)(?![\d.元])""",
     )
     private const val NUMBER = """(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"""
     private const val YUAN = """(?:(?:人民币|CNY|RMB|[¥￥])[:：]?[¥￥]?\+?${NUMBER}元?|\+?${NUMBER}元)"""
@@ -120,11 +125,15 @@ internal object BankSmsReceipt {
     )
     private val channel = Regex("""(?:交易渠道[:：]?)?(?:(?:手机|网上|电子)银行|网银|(?:本行|他行|跨行)(?:来账)?)""")
     // 成功、完成仅描述状态，不能替代收款动作。带金额的“本次到账”优先按金额字段解析。
-    private val status = Regex(
-        """(?:$CURRENT?(?:[该此本]?(?:款项?|资金|交易|转账|汇款))?""" +
-            """(?:已经?(?:成功|完成)?(?:入账|到账|收妥)(?:成功)?|已经?完成|""" +
-            """(?:已经?)?成功(?:入账|到账|收妥)?|(?:入账|到账|收妥)成功)|$CURRENT$POSTING)[:：]?""",
+    private const val SUBJECT = """$CURRENT?(?:[该此本]?(?:款项?|资金|交易|转账|汇款))?"""
+    private const val POSTED = """(?:已经?(?:成功|完成)?(?:入账|到账|收妥)(?:成功)?|成功(?:入账|到账|收妥)|(?:入账|到账|收妥)成功)"""
+    private val status = Regex("""(?:$SUBJECT(?:$POSTED|已经?完成|(?:已经?)?成功)|$CURRENT$POSTING)[:：]?""")
+    // 仅直接收款金额后紧跟明确的金额复述和入账确认，才允许将复述折叠。余额、另一笔交易均不能跨越。
+    private val restatedAmount = Regex(
+        """($YUAN)[，,；;、|｜]+$CURRENT?金额(?:为[:：]?|[:：])($YUAN)(?=[，,。；;、|｜]+$SUBJECT$POSTED)""",
     )
+    private val numeric = Regex(NUMBER)
+
     private val label = Regex("""(?:交易|业务|动账)(?:类型|种类|内容)[:：]""")
     private val divider = Regex("""[，。；;、|｜（）()\[\]【】]+|(?<!\d),|,(?!\d)""")
     private val singleCount = Regex("""$CURRENT?(?:(?:到账|入账|收款)?(?:数量|笔数)[为是:：]?|已经?|成功|单笔)?$ONE""")
@@ -143,14 +152,16 @@ internal object BankSmsReceipt {
     )
     private val unsafeNote = Regex(
         """^(?:已|正|尚|被|暂|非|需|须|请|将|不|无法|禁止|注意)|(?:中|无效|作废|挂起|受限)$|""" +
-            """通知|提醒|提示|$TAIL|卡号|账号|账户|收到|到账|入账|转入|汇入|余额|金额|[¥￥]|\d+(?:元|角|分)""",
+            """通知|提醒|提示|$TAIL|卡号|账号|账户|收到|到账|入账|转入|汇入|余额|金额|将(?:转账|汇款)|[¥￥]|\d+(?:元|角|分)""",
     )
 
     // 每次从当前位置消费一个完整字段；出现未识别片段就停止，不能跳过它去找下一个金额。
     private val fields = listOf(
-        divider, owner, receipt, timestamp, titleField, singleCount, label, channel,
-        balance, amount, status, measure, payer, note,
+        divider, owner, receipt, creditAdvice, creditDetails, timestamp, titleField, singleCount, label, channel,
+        balance, restatedAmount, amount, status, measure, payer, note,
     )
+
+    private fun cents(yuan: String): Long? = numeric.find(yuan)?.let { Money.fromYuan(it.value) }?.takeIf { it > 0 }
 
     fun parse(body: String): BankNotificationParser.Fields? {
         if (conflicts(body) || BankNotificationParser.rejectsBody(body)) return null
@@ -161,7 +172,7 @@ internal object BankSmsReceipt {
 
         var tail: String? = null
         var hasAmount = false
-        var received = false
+        var action: Regex? = null
         var hasPayer = false
         var counted = false
         var balanceText: String? = null
@@ -175,7 +186,7 @@ internal object BankSmsReceipt {
             when (field) {
                 divider -> continue
                 titleField -> {
-                    if (received) return null
+                    if (action != null) return null
                     continue
                 }
                 singleCount -> {
@@ -190,14 +201,20 @@ internal object BankSmsReceipt {
                     normalized.append("尾号").append(tail).append("账户，")
                     continue
                 }
-                receipt -> {
+                creditDetails -> {
+                    if (action != creditAdvice || hasPayer || specialName.containsMatchIn(match.groupValues[1])) return null
+                    hasPayer = true
+                }
+                receipt, creditAdvice -> {
                     // “收到跨行汇款（他行来账）”中的括注说明渠道，没有第二笔收款。
-                    if (received && channel.matches(match.value)) continue
-                    if (received || tail == null) return null
-                    received = true
+                    if (action != null && channel.matches(match.value) &&
+                        text.getOrNull(match.range.first - 1) in listOf('（', '(') &&
+                        text.getOrNull(pos) in listOf('）', ')')) continue
+                    if (action != null || tail == null) return null
+                    action = field
                     if (match.value.contains("一笔") || match.value.contains("1笔")) counted = true
                     if (text.getOrNull(pos) == ':' || text.getOrNull(pos) == '：') pos++
-                    val name = match.groupValues[1]
+                    val name = match.groupValues.getOrNull(1).orEmpty()
                     if (name.isNotEmpty()) {
                         if (hasPayer || specialName.containsMatchIn(name)) return null
                         hasPayer = true
@@ -206,6 +223,15 @@ internal object BankSmsReceipt {
                 balance -> {
                     if (balanceText != null) return null
                     balanceText = match.value
+                    continue
+                }
+                restatedAmount -> {
+                    if (action == null || hasAmount) return null
+                    val (original, repeated) = match.destructured
+                    val first = cents(original) ?: return null
+                    if (first != cents(repeated)) return null
+                    hasAmount = true
+                    normalized.append(original).append('，')
                     continue
                 }
                 amount -> {
@@ -226,7 +252,7 @@ internal object BankSmsReceipt {
             }
             normalized.append(match.value).append('，')
         }
-        if (!received || tail == null || !hasAmount) return null
+        if (action == null || tail == null || !hasAmount) return null
         // 余额只移动到末尾，不参与交易金额或方向判断；其余字段保留给共用解析器复核。
         val result = BankNotificationParser.parseFields("入账", normalized.append(balanceText.orEmpty()).toString())
         return result?.takeIf { it.kind == Kind.CREDIT && it.tail == tail }
