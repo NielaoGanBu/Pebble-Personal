@@ -37,6 +37,8 @@ data class CsvImportPreview(
     val invalidCount: Int = 0,
     val headerError: String? = null,
     val skippedMoneyFundCount: Int = 0,
+    val skippedUnsupportedCount: Int = 0,
+    val isPebbleExport: Boolean = false,
 )
 
 /** 增量导入完成后的真实计数结果。 */
@@ -46,15 +48,16 @@ data class CsvImportOutcome(
     val invalidCount: Int,
     val skippedMoneyFundCount: Int = 0,
     val failedCount: Int = 0,
+    val skippedUnsupportedCount: Int = 0,
 )
 
 /**
  * 增量 CSV 账单导入器（绝不清空现有账本）：
- * - 支持 AI 整理后的标准 UTF-8 CSV，固定表头 `时间,类型,金额,账户,商户,分类,备注`；
- * - 金额全程使用 Long 分、时区使用 [LedgerZone]；
- * - 经 [UnifiedLedgerWriter] 写入，只有来源、目标、方向、金额、商户均一致时才在 ±2 分钟内防重；
+ * - 中文模板沿用账本时区与 ±2 分钟防重，按来源、目标、方向、金额、原始商户隔离；
+ * - 本应用八列导出固定为北京时间、元，只还原可识别的已确认普通收支，按导出精度逐笔匹配；
+ * - 两种格式均经 [UnifiedLedgerWriter] 写入，金额全程使用 Long 分；
  * - 默认不动账户余额，支持显式勾选同步变动余额；
- * - 自动命中 `merchant_memory` 展示别名与记忆分类。
+ * - 中文模板优先使用商户记忆分类，英文导出保留原分类。
  */
 object CsvBillImporter {
 
@@ -113,6 +116,7 @@ object CsvBillImporter {
         val dedupHash: String,
         val needsExternalTarget: Boolean = false,
         val rowNumber: Int = 0,
+        val exportStatus: ReviewStatus? = null,
     )
 
     internal data class ParseResult(
@@ -120,6 +124,8 @@ object CsvBillImporter {
         val invalidCount: Int,
         val headerError: String? = null,
         val skippedMoneyFundCount: Int = 0,
+        val skippedUnsupportedCount: Int = 0,
+        val isPebbleExport: Boolean = false,
     )
 
     private data class Movement(
@@ -162,8 +168,11 @@ object CsvBillImporter {
         var newCount = 0
         var dupCount = 0
         val seen = SeenBatch()
+        val matched = mutableSetOf<Long>()
         for (row in parsed.validRows) {
-            if (row in seen || db.transactionDao().findByDedupHash(row.dedupHash) != null ||
+            if (row.exportStatus != null) {
+                if (newExportRow(db, row, matched) == null) dupCount++ else newCount++
+            } else if (row in seen || db.transactionDao().findByDedupHash(row.dedupHash) != null ||
                 hasDbNearDuplicate(db, row, row.targetAccountId)
             ) {
                 dupCount++
@@ -178,6 +187,8 @@ object CsvBillImporter {
             duplicateCount = dupCount + parsed.skippedMoneyFundCount,
             invalidCount = parsed.invalidCount,
             skippedMoneyFundCount = parsed.skippedMoneyFundCount,
+            skippedUnsupportedCount = parsed.skippedUnsupportedCount,
+            isPebbleExport = parsed.isPebbleExport,
         )
     }
 
@@ -196,24 +207,25 @@ object CsvBillImporter {
             return CsvImportOutcome(0, 0, parsed.invalidCount)
         }
 
-        val outcome = IngestFailures.batch(
+        val outcome = IngestFailures.batchWithMatches(
             parsed.validRows,
             { IngestFailures.Item("CSV 第 ${it.rowNumber} 条", it.occurredAt, it.amountCents) },
             CsvImportOutcome(0, 0, 0, failedCount = 1),
             { a, b -> CsvImportOutcome(a.insertedCount + b.insertedCount,
                 a.skippedDuplicateCount + b.skippedDuplicateCount, 0, failedCount = a.failedCount + b.failedCount) },
-        ) { rows -> importRows(db, rows, accounts.toMutableList(), updateBalance, rulesJson) }
+        ) { rows, matched -> importRows(db, rows, accounts.toMutableList(), updateBalance, rulesJson, matched) }
         if (outcome.insertedCount > 0) QuietLedgerApp.notifyLedgerChanged()
         return outcome.copy(
             invalidCount = parsed.invalidCount,
             skippedDuplicateCount = outcome.skippedDuplicateCount + parsed.skippedMoneyFundCount,
             skippedMoneyFundCount = parsed.skippedMoneyFundCount,
+            skippedUnsupportedCount = parsed.skippedUnsupportedCount,
         )
     }
 
     private suspend fun importRows(
         db: AppDatabase, rows: List<ParsedRow>, accounts: MutableList<AccountEntity>,
-        updateBalance: Boolean, rulesJson: String,
+        updateBalance: Boolean, rulesJson: String, matched: MutableSet<Long>,
     ): CsvImportOutcome {
         var inserted = 0
         var skipped = 0
@@ -225,8 +237,9 @@ object CsvBillImporter {
                 db.ledgerExtrasDao().getAllMerchantMemories(),
             )
 
-            for (row in rows) {
-                if (row in seen) {
+            for (input in rows) {
+                val row = if (input.exportStatus == null) input else newExportRow(db, input, matched)
+                if (row == null || row in seen) {
                     skipped++
                     continue
                 }
@@ -241,6 +254,7 @@ object CsvBillImporter {
                     memoryIndex.find(row.merchantNormalized, row.accountId, row.type)
                 }
                 val csvFixedCategory = when {
+                    row.exportStatus != null -> row.csvCategoryId
                     row.type == TxType.TRANSFER -> "social_transfer"
                     mem != null -> null // 命中商户记忆时优先走记忆分类
                     row.csvCategoryId != null && row.csvCategoryId != SeedData.CATEGORY_UNCATEGORIZED -> row.csvCategoryId
@@ -262,17 +276,19 @@ object CsvBillImporter {
                     enrichmentState = EnrichmentState.ENRICHED,
                     fixedCategoryId = csvFixedCategory,
                     fixedClassifyTier = if (csvFixedCategory != null) ClassifyTier.TIER2_RULE else null,
-                    fixedReviewStatus = if (csvFixedCategory != null) ReviewStatus.AUTO_CONFIRMED else null,
-                    applyBalanceDelta = updateBalance,
+                    fixedReviewStatus = row.exportStatus ?: if (csvFixedCategory != null) ReviewStatus.AUTO_CONFIRMED else null,
+                    // 未校准的账户无法执行余额更新，回导后也不能留下将来可被误回滚的标记。
+                    applyBalanceDelta = updateBalance && (row.exportStatus == null ||
+                        db.accountDao().findById(row.accountId)?.balanceCents != null),
                     traceEventKind = "CSV_IMPORT",
                     traceSanitizedText = "CSV导入 ${row.merchantRaw} ${Money.format(row.amountCents)}元",
                 )
                 val outcome = ingest(signal) { database ->
-                    hasDbNearDuplicate(database, row, resolvedTargetId)
+                    row.exportStatus == null && hasDbNearDuplicate(database, row, resolvedTargetId)
                 }
                 if (outcome is UnifiedLedgerWriter.ItemOutcome.Inserted) {
                     inserted++
-                    seen.add(row)
+                    if (row.exportStatus == null) seen.add(row) else matched.add(outcome.entity.id)
                 } else {
                     skipped++
                 }
@@ -306,6 +322,30 @@ object CsvBillImporter {
         return entity.copy(id = id).also { accounts += it }
     }
 
+    /**
+     * 导出丢失毫秒且优先展示归一化商户。按同一秒、账户、方向、金额逐笔占用原单，
+     * 避免把相邻的真实连付折成一笔。导出中完全相同的多行也按实际笔数重放。
+     */
+    private suspend fun newExportRow(db: AppDatabase, row: ParsedRow, matched: MutableSet<Long>): ParsedRow? {
+        val dao = db.transactionDao()
+        val existing = dao.findByAmountWithin(row.amountCents, row.occurredAt, row.occurredAt + 999L)
+        if (existing.any {
+                it.accountId == row.accountId && it.type == row.type && it.targetAccountId == null &&
+                    it.reviewStatus != ReviewStatus.IGNORED && it.refundOfTxId == null && it.aaReceivableId == null &&
+                    (it.merchantNormalized.ifBlank { it.merchantRaw }.trim() == row.merchantRaw ||
+                        it.merchantRaw.trim() == row.merchantRaw) && matched.add(it.id)
+            }) return null
+
+        // 商户可能在入库后被脱敏。保留 csv-v2 指纹与负债方向，只有已匹配的同秒副本才递增序号。
+        var hash = row.dedupHash
+        var sequence = 0
+        while (true) {
+            val prior = dao.findByDedupHash(hash) ?: return row.copy(dedupHash = hash)
+            if (matched.add(prior.id)) return null
+            hash = "${row.dedupHash}#${++sequence}"
+        }
+    }
+
     private suspend fun hasDbNearDuplicate(db: AppDatabase, row: ParsedRow, targetId: Long?): Boolean {
         // 旧指纹未区分账户和方向，只有在同一组内才有效。旧行即使已脱敏也能识别原文件重放。
         val legacyHash = DedupHash.txHash(row.occurredAt, row.amountCents, row.merchantRaw)
@@ -326,17 +366,22 @@ object CsvBillImporter {
         categoryNames: Map<String, String>,
         zone: ZoneId = LedgerZone.current,
     ): ParseResult {
-        val normalizedText = csvText.removePrefix("\uFEFF").trim()
-        val lines = splitCsvRecords(normalizedText).filter { fields -> fields.any { it.isNotBlank() } }
+        val normalizedText = csvText.trim().removePrefix("\uFEFF").trim()
+        val lines = try {
+            splitCsvRecords(normalizedText).filter { fields -> fields.any { it.isNotBlank() } }
+        } catch (_: IllegalArgumentException) {
+            return ParseResult(emptyList(), 0, headerError = "CSV 双引号未闭合，请检查文件是否完整")
+        }
         if (lines.isEmpty()) return ParseResult(emptyList(), 0, headerError = "CSV 内容为空")
 
         val header = lines.first().map { it.trim() }
+        if (header == CsvExporter.HEADER.split(',')) return parseExport(lines, accounts, categoryNames)
         val expectedCols = listOf("时间", "类型", "金额", "账户", "商户", "分类", "备注")
         if (header.size < 6 || header.take(6) != expectedCols.take(6)) {
             return ParseResult(
                 validRows = emptyList(),
                 invalidCount = (lines.size - 1).coerceAtLeast(0),
-                headerError = "表头须为：$EXPECTED_HEADER",
+                headerError = "请使用本应用导出的英文八列表头或中文模板\n$EXPECTED_HEADER",
             )
         }
 
@@ -430,6 +475,73 @@ object CsvBillImporter {
             )
         }
         return ParseResult(valid, invalid, skippedMoneyFundCount = skippedMoneyFund)
+    }
+
+    // 英文列名沿用早期版本，但两列内容均是两位小数的元。拒绝裸整数，避免把分错当成元。
+    private val exportAmount = Regex("[0-9]+\\.[0-9]{2}")
+    private val refundLabel = Regex("退款|退回|退还|退货|退费|冲正|refund", RegexOption.IGNORE_CASE)
+
+    private fun parseExport(
+        records: List<List<String>>, accounts: List<AccountEntity>, categoryNames: Map<String, String>,
+    ): ParseResult {
+        // 导出只给出展示名。不能用中文模板的模糊匹配猜测同名卡、默认卡或分类。
+        val wallets = accounts.groupBy { CsvExporter.protectFormula(it.name) }
+        val categories = categoryNames.keys.groupBy { CsvExporter.protectFormula(categoryNames.getValue(it)) }
+        val rows = ArrayList<ParsedRow>()
+        var invalid = 0
+        var unsupported = 0
+        for (index in 1 until records.size) {
+            val fields = records[index]
+            if (fields.size != 8) {
+                invalid++
+                continue
+            }
+            val type = when (fields[1].trim()) {
+                "EXPENSE" -> TxType.EXPENSE
+                "INCOME" -> TxType.INCOME
+                else -> null
+            }
+            val status = when (fields[7].trim()) {
+                "AUTO_CONFIRMED" -> ReviewStatus.AUTO_CONFIRMED
+                "USER_CONFIRMED" -> ReviewStatus.USER_CONFIRMED
+                else -> null
+            }
+            if (type == null || status == null) {
+                unsupported++
+                continue
+            }
+            val occurredAt = runCatching {
+                LocalDateTime.parse(fields[0].trim(), TIME_SECONDS).toInstant(CsvExporter.EXPORT_ZONE).toEpochMilli()
+            }.getOrNull()
+            val amount = fields[2].trim().takeIf(exportAmount::matches)?.let(Money::fromYuan)
+            val effective = fields[3].trim().takeIf(exportAmount::matches)?.let(Money::fromYuan)
+            if (occurredAt == null || occurredAt <= 0L || amount == null || amount <= 0L || effective == null) {
+                invalid++
+                continue
+            }
+            val merchant = CsvExporter.unprotectFormula(fields[6]).trim()
+            if (amount != effective || type == TxType.INCOME && refundLabel.containsMatchIn(merchant) ||
+                TransferRules.isMoneyFundMovement(merchant)) {
+                unsupported++
+                continue
+            }
+            val account = wallets[fields[4]]?.singleOrNull()
+            val category = categories[fields[5]]?.singleOrNull()
+                ?: fields[5].takeIf { it !in categories && it in categoryNames }
+            if (account == null || account.accountKey == AccountKeys.EXTERNAL_TRANSFER ||
+                category == null || merchant.isBlank()) {
+                invalid++
+                continue
+            }
+            rows += ParsedRow(
+                occurredAt = occurredAt, type = type, amountCents = amount,
+                accountId = account.id, targetAccountId = null,
+                merchantRaw = merchant, merchantNormalized = MerchantNormalizer.normalize(merchant),
+                csvCategoryId = category, exportStatus = status, rowNumber = index + 1,
+                dedupHash = DedupHash.csvHash(occurredAt, amount, merchant, type, account.id, ""),
+            )
+        }
+        return ParseResult(rows, invalid, skippedUnsupportedCount = unsupported, isPebbleExport = true)
     }
 
     private fun parseTimeMillis(raw: String, zone: ZoneId): Long? {
@@ -530,6 +642,8 @@ object CsvBillImporter {
             }
             i++
         }
+        // 文件末尾截断时不能把最后一个未闭合的状态字段误认作已确认。
+        require(!inQuotes)
         if (field.isNotEmpty() || currentRow.isNotEmpty()) {
             currentRow.add(field.toString())
             records.add(currentRow.toList())
