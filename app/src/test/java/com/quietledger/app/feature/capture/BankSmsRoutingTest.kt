@@ -119,6 +119,34 @@ class BankSmsRoutingTest {
         assertEquals(193370L, balance(bocom))
     }
 
+    @Test fun detailedReceiptsUseTheCorrectCardBalanceAndReviewPath() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val cmb = card("招商银行", "5678")
+        val incoming = "您1234账户于08:16收到跨行汇款，汇款人张某，入账金额26.35元；活期余额人民币50,649.75元"
+        val transfer = "您尾号5678的储蓄卡今日收到转账，付款人周某，实收98.48元\n余额：9000元"
+        ignored("$incoming，交易已撤销")
+        ignored("您1234账户昨日共消费15元，合计3笔")
+        ignored("尾号1234借记卡今日转出12元，交易已撤销")
+        ignored("汇款人尾号1234借记卡收到转账12元")
+        repeat(2) {
+            BankSms.handle(db, "95588", incoming, at)
+            BankSms.handle(db, "95555", transfer, at)
+        }
+        BankSms.handle(db, "95588", "尾号1234借记卡今日向赵某转账5.90元成功，余额88元", at + 10_000L)
+        assertEquals(3, dao.count())
+        assertEquals(12_045L, balance(icbc))
+        assertEquals(19_848L, balance(cmb))
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "95588", incoming, at + 30_000L)
+        val pending = dao.reviews().single()
+        val original = BankNotificationLedger.matches(db, pending).single()
+        assertEquals(TxType.INCOME, original.type)
+        assertEquals(2635L, original.amountCents)
+        assertTrue(BankNotificationLedger.resolve(db, pending.dedupHash, original.id))
+        assertEquals(3, dao.count())
+        assertEquals(12_045L, balance(icbc))
+    }
+
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
         val body = "尾号1234消费12元，商户：青竹书店"
         for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95588", body, at + offset)

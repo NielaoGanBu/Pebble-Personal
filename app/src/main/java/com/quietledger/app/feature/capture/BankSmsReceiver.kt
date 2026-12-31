@@ -83,13 +83,6 @@ internal object BankSms {
             """请点击|请回复|活动期间|消费满|消费达|可获|积分|抽奖|返现活动|达标|邀请您|未扣款|未入账|未支付|不成功""",
         RegexOption.IGNORE_CASE,
     )
-    private val transferReceipt = Regex("""收到(?:跨行汇款|转账)(?!退款|退回|退费)""")
-    private val bankSignature = Regex("""^【[^】]{2,16}】|【[^】]{2,16}】$""")
-    private const val YUAN = """\s*(?:[:：]\s*)?(?:(?:人民币|[¥￥])\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*元"""
-    private val postedTransfer = Regex(
-        """(?:您(?:的)?|贵户)?尾号\s*\d{4}\s*的?账户\s*(?:已经?)?${transferReceipt.pattern}$YUAN""" +
-            """(?:[，,]?\s*已(?:到账|入账))?(?:[，,。]\s*(?:可用|账户|当前)?余额$YUAN)?[。.]?""",
-    )
 
     fun safeBody(body: String) = body.length in 5..1200 && !SensitiveText.isSensitive(body)
 
@@ -101,20 +94,7 @@ internal object BankSms {
         val normalized = visible.replace(
             Regex("""(您|贵户)(\d{4})(?=账户|卡|储蓄卡|信用卡|借记卡)"""), "$1尾号$2 ",
         )
-        val movement = normalizeTransfer(normalized) ?: return null
-        return BankNotificationParser.parseFields("", movement)
-    }
-
-    private fun normalizeTransfer(body: String): String? {
-        // 金额之后的摘要可能提到“收到转账”，不能改变原交易方向。
-        if ("收到" !in body || !transferReceipt.containsMatchIn(body.substringBefore('元'))) return body
-        val text = body.trim().replace(bankSignature) {
-            val name = it.value.removeSurrounding("【", "】")
-            if (name == "招商银行" || BankApp.forName(name) != null) "" else it.value
-        }.trim()
-        // 先验证整条回执（含余额之后的内容），防止仅凭“到账”把待收、撤销或汇总记成收入。
-        if (!postedTransfer.matches(text)) return null
-        return text.replace(transferReceipt, "转入")
+        return BankSmsMovement.parse(normalized)
     }
 
     suspend fun handle(db: AppDatabase, sender: String, body: String, at: Long) {
