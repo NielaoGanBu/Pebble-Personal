@@ -179,6 +179,73 @@ class BankSmsParsingTest {
         )) assertNull(body, BankSms.parse(body))
     }
 
+    @Test fun recentReceiptsAndInterbankAdviceHaveOneOwnerAndOnePostedAmount() {
+        for (verb in listOf("收到他行来账", "已收到一笔跨行来账", "收到了本行来账", "收到货款",
+            "收到一笔汇款", "收到转账", "收到跨行汇款", "账户贷记入账")) {
+            for (time in listOf("刚刚", "刚才", "于9月3日 16:45", "本日09:27")) {
+                assertIncoming("【招商银行】贵户尾号0031的借记卡$time$verb" + "16.05元，余额2,005元", "0031", 1605L)
+            }
+        }
+        assertIncoming("您的银行卡尾号0031 2026-06-17 07:45收到他行来账16.05元；款项已入账", "0031", 1605L)
+        assertIncoming("您尾号0031账户贷记入账16.05元，附言：交通费，已到账", "0031", 1605L)
+    }
+
+    @Test fun singleCreditsAndRefundsKeepTheirOriginalEvidence() {
+        val card = "您尾号0031的借记卡"
+        assertIncoming(card + "收到跨行汇款16.05元（他行来账）", "0031", 1605L)
+        assertIncoming(card + "跨行汇款，贷记入账16.05元", "0031", 1605L)
+        val credit = card + "贷记入账16.05元"
+        assertEquals("云山", BankSms.parse("$credit，商户：云山")?.merchant)
+        assertEquals("WECHAT", BankSms.parse("$credit，资金来源：微信支付")?.channel?.name)
+        assertEquals(Kind.REFUND, BankSms.parse(card + "退款16.05元，贷记入账")?.kind)
+    }
+
+    @Test fun aSinglePostedReceiptMayRepeatItsOwnAmountWithDifferentYuanFormatting() {
+        for (verb in listOf("收到跨行汇款", "账户贷记入账", "收到他行来账", "收到一笔汇款", "收到转账", "收到货款")) {
+            for (detail in listOf(
+                "1,201.30元，金额为1201.3元，款项已入账", "人民币1201.30元；\n本笔金额：￥1,201.30，已到账。余额1元",
+                "1201.3元，\n金额为：人民币1,201.30元；入账成功，余额1201.30元",
+            )) assertIncoming("您尾号0412借记卡今日09:52$verb$detail", "0412", 120130L)
+        }
+    }
+
+    @Test fun repeatedNumbersMustNotMergeBalancesOtherCardsOrTwoReceipts() {
+        for (verb in listOf("收到跨行汇款", "账户贷记入账", "收到他行来账", "收到转账")) {
+            val prefix = "您尾号0412账户刚刚$verb"
+            for (detail in listOf(
+                "12元，金额为12.01元，已到账", "12元，金额为12元", "12元，12元，已到账",
+                "12元，另一笔金额为12元，已到账", "12元，余额60元，金额为12元，已到账",
+                "12元，金额为12元，款项已入账，收到货款12元", "12元，金额为12元，已到账，金额为12元",
+                "12元，金额为12元，已到账，尾号1234账户", "12元，金额为12元，已到账，付款人卡号****1234",
+                "12元，金额为-12元，已入账", "12元，金额为12.001元，已到账", "12元，交易金额12元，已入账",
+                "余额12元", "12元，金额为12元，已入账，余额30元，余额90元",
+                "12元，金额为12元，已到账，附言：另有一笔", "12元，金额为12元，已入账，合计2笔",
+                "0元，金额为0元，已到账", "92233720368547759元，金额为92233720368547759元，已入账",
+            )) assertNull(prefix + detail, BankSms.parse(prefix + detail))
+        }
+        for (verb in listOf("收到两笔他行来账", "收到多笔转账", "收到第二笔汇款", "收到转账又收到他行来账",
+            "收到重复的转账", "收到两笔的转账", "收到汇款，另收到他行来账")) {
+            val body = "您尾号0412的卡刚刚" + verb + "12元，金额为12元，已入账"
+            assertNull(body, BankSms.parse(body))
+        }
+    }
+
+    @Test fun recentOrRepeatedReceiptNeverOverridesAnExplicitConflict() {
+        for (verb in listOf("收到他行来账", "收到跨行汇款", "贷记入账", "收到货款")) {
+            val body = "尾号0072的卡刚刚" + verb + "26.04元"
+            for (suffix in listOf("，款项已到账", "，金额为26.04元，已入账")) {
+                for (warning in listOf("已撤回", "预计明日到账", "交易作废", "尚在清算", "测试交易", "下周到账",
+                    "交易失败", "模拟入账", "验证码7265", "点击领取", "对方收款", "请确认", "转出1元", "资金将转账")) {
+                    val message = "$body$suffix，备注：“$warning”"
+                    assertNull(message, BankSms.parse(message))
+                }
+                for (who in listOf("对方", "汇款人", "付款人", "手机", "收款方")) {
+                    assertNull(who, BankSms.parse(who + body + suffix))
+                }
+            }
+        }
+    }
+
     @Test fun postedInterbankRemittanceIsIncome() {
         assertIncoming("尾号8807账户收到跨行汇款1,514.70元", "8807", 151470L)
         assertIncoming("您尾号0087的账户已收到跨行汇款人民币15.07元。", "0087", 1507L)
