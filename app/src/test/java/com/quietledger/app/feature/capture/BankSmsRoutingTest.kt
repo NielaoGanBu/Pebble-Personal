@@ -147,6 +147,30 @@ class BankSmsRoutingTest {
         assertEquals(12_045L, balance(icbc))
     }
 
+    @Test fun postedNoticeWithPayerIsReplayedOnceAndConflictsLeaveNoTrace() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val message = "【工商银行】动账通知：您的借记卡（尾号1234）于15:20收到刘某的转账，余额990元，入账金额38.06元"
+        for (state in listOf("交易作废", "尚在清算", "已拒收", "交易已终止", "已挂账")) {
+            ignored("尾号1234卡收到转账38.06元，余额990元，备注：$state")
+            ignored("$message，附言：$state")
+        }
+        ignored(message.replace("尾号1234", "尾号5678"))
+        ignored(message.replace("您的借记卡", "付款人借记卡"))
+        assertEquals(10_000L, balance(icbc))
+        repeat(2) { BankSms.handle(db, "95588", message, at) }
+        val row = dao.findBetween(at, at + 1L).single()
+        assertEquals(TxType.INCOME, row.type)
+        assertEquals(icbc, row.accountId)
+        assertEquals(3806L, row.amountCents)
+        assertEquals(13_806L, balance(icbc))
+        BankSms.handle(db, "95588", message, at + 30_000L)
+        val pending = dao.reviews().single()
+        assertEquals(listOf(row), BankNotificationLedger.matches(db, pending))
+        assertTrue(BankNotificationLedger.ignore(db, pending.dedupHash))
+        assertEquals(1, dao.count())
+        assertEquals(13_806L, balance(icbc))
+    }
+
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
         val body = "尾号1234消费12元，商户：青竹书店"
         for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95588", body, at + offset)
