@@ -59,7 +59,7 @@ internal object BankSmsMovement {
             val name = it.value.drop(1).dropLast(1)
             if (name == "招商银行" || name == "招行" || BankApp.forName(name) != null) "" else it.value
         }.trim().replace(fieldComma, "，")
-        if (existing != null && BankSmsReceipt.conflicts(body)) return null
+        if (existing != null && (BankSmsReceipt.conflicts(body) || !BankSmsReceipt.hasIndependentCredit(body))) return null
         val card = owner.find(text) ?: return existing
         val action = text.substring(card.range.last + 1)
         if (existing != null) {

@@ -39,6 +39,73 @@ class BankSmsParsingTest {
         }
     }
 
+    @Test fun payerStopsBeforeThePostingVerbEvenWithoutAComma() {
+        for (action in listOf("收到转账", "收到跨行汇款")) {
+            for (payer in listOf("付款户名：林＊", "付款人户名“何某”", "付款方户名:周×明", "汇款户名李**")) {
+                for (posted in listOf("本次到账", "当次入账金额为", "，本笔实际到账：", " 此次实收金额",
+                    "，本次到账，金额为", "，本笔 入账金额：")) {
+                    assertIncoming("您尾号0316的卡$action，$payer${posted}人民币1,056.07元，余额63元", "0316", 105607L)
+                }
+            }
+        }
+    }
+
+    @Test fun aSuccessStatusCanTouchAnAmountLabelOrAQuotedNote() {
+        for (action in listOf("收到转账", "收到跨行汇款")) {
+            for (detail in listOf(
+                "成功，本笔金额：12.30元，附言“日常”", "已成功该笔入账金额12.30元，摘要：「餐补」",
+                "交易成功本次到账金额为12.30元，转账附言“差旅费”", "入账成功，此笔金额人民币12.30，备注『家用』",
+                "，附言“材料费”本笔金额12.30元", "，金额12.30元，汇款附言“项目，尾款”",
+                "已成功，本笔 金额12.30元，交易摘要：“出差”", "成功：本笔交易金额12.30元，备注“餐费”",
+            )) assertIncoming("您尾号0316卡$action$detail，可用余额950元", "0316", 1230L)
+        }
+    }
+
+    @Test fun aSingleReceiptCanSpecifyTheCountAndUseAMeasureBeforeItsAmount() {
+        for (action in listOf("收到转账", "收到跨行汇款")) {
+            for (detail in listOf(
+                "一笔计人民币56.07元，敬请查收。", "1笔，计56.07元。请您知悉！", "一笔，计￥56.07，余额12元，敬请知悉",
+                "，到账数量1笔，金额56.07元，余额90元", "，数量：1笔，金额56.07元，余额90元",
+                "一笔，计人民币56.07元，余额99元，请留意查收。【中国银行】",
+                "一笔，计人民币56.07元，敬请知晓。", "一笔，金额计56.07元，余额500元，谢谢您！",
+            )) assertIncoming("您尾号0316的卡$action$detail", "0316", 5607L)
+        }
+    }
+
+    @Test fun titlesAfterTheAccountAreSeparateFromTheCompletedReceipt() {
+        for (action in listOf("收到转账", "收到跨行汇款")) {
+            for (title in listOf("账户入账交易通知，", "【资金入账通知】：", "转账到账提醒：", "入账成功通知：")) {
+                for (status in listOf("款项已成功到账", "该笔款项已入账", "款已到账", "这笔资金已经入账")) {
+                    assertIncoming("您尾号0316的卡，$title${action}12.30元，余额800元，$status", "0316", 1230L)
+                }
+            }
+            assertIncoming("您尾号0316的卡：资金入账交易通知，${action}12.30元，该款项已到账", "0316", 1230L)
+            assertIncoming("您尾号0316的卡入账通知：${action}12.30元，该笔款项已完成入账", "0316", 1230L)
+        }
+        assertIncoming("您尾号0316的卡入账通知：已转入12.30元，余额800元", "0316", 1230L)
+    }
+
+    @Test fun aTitleOrAQuotedNoteNeverSuppliesPaymentEvidence() {
+        val account = "您尾号0316的银行卡"
+        for (detail in listOf(
+            "入账通知：金额12元", "资金入账通知：余额50元", "收到转账通知，金额50元，余额90元",
+            "收到转账，转账入账通知：金额12元", "收到转账，收到跨行汇款12元", "收到转账一笔，计12元，计20元",
+            "收到转账两笔计12元", "收到转账，付款户名：对方尾号0001，本次到账12元", "收到转账，付款户名林*，余额12元",
+            "收到转账，附言“到账12元”，余额90元", "收到转账12元，附言“另收9元”", "收到转账12元，备注“尾号9999”",
+            "收到转账，付款户名林*本次到账12元，余额13元，到账15元", "收到转账，付款户名：甲*本次到账-12元",
+            "收到转账，付款人户名“李*”，本笔金额1,23.40元", "收到转账，附言“车费，金额12元，余额60元",
+            "收到转账，计12元", "收到转账一笔合计12元", "收到转账一笔共计12元", "收到转账一笔计-12元",
+            "收到转账，付款户名：张某，附言“尾码9999”，本次到账12元", "收到转账，付款账号****1234元",
+            "收到转账12元，付款人张某提示", "收到转账12元，附言“收款提醒”", "收到转账，付款人王某尚需入账12元",
+        )) assertNull(detail, BankSms.parse(account + detail))
+        for (state in listOf("交易作废", "已拒收", "尚在清算", "待确认", "测试数据", "模拟交易", "下周二到账",
+            "下个星期三入账", "后天到账", "付款方已撤回", "尚未到账", "他人收款", "点击参加活动", "验证码1368")) {
+            val message = "${account}资金入账通知：收到转账一笔计12元，余额80元，附言“$state”，敬请查收"
+            assertNull(message, BankSms.parse(message))
+            assertNull(state, BankSms.parse("${account}收到跨行汇款12元，备注“$state”"))
+        }
+    }
+
     @Test fun aNegativeStatusAnywhereOverridesAPostedLookingReceipt() {
         for (status in listOf("已拒收", "交易作废", "尚在清算", "已拒付", "已失效", "款项被拦截",
             "银行已驳回", "正在结算", "尚在核查", "已挂账", "暂不入账", "入账中", "非本人收款",

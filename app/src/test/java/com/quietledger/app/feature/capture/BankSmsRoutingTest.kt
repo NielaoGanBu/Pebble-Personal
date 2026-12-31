@@ -171,6 +171,29 @@ class BankSmsRoutingTest {
         assertEquals(13_806L, balance(icbc))
     }
 
+    @Test fun combinedReceiptFieldsRespectConflictsAndOnlyCreditThePostedAmountOnce() = runBlocking {
+        val icbc = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val message = "您尾号1234的工资卡【资金入账通知】：收到跨行汇款成功，付款户名：韩＊本次到账15.03元，" +
+            "余额880元，附言“材料费”，款项已成功到账。敬请查收。"
+        for (other in listOf("下个星期到账", "仅供测试", "对方已拒收", "作废", "另收8元", "尾号5678")) {
+            ignored(message.replace("材料费", other))
+        }
+        ignored(message.replace("本次到账15.03元，", ""))
+        ignored(message.replace("工资卡", "工资卡，尾号4321账户"))
+        assertEquals(10_000L, balance(icbc))
+
+        repeat(2) { BankSms.handle(db, "95588", message, at) }
+        val row = dao.findBetween(at, at + 1L).single()
+        assertEquals(TxType.INCOME, row.type)
+        assertEquals(icbc, row.accountId)
+        assertEquals(1503L, row.amountCents)
+        assertTrue(dao.reviews().isEmpty())
+        BankSms.handle(db, "+8695588", message, at + 30_000L)
+        assertEquals(listOf(row), BankNotificationLedger.matches(db, dao.reviews().single()))
+        assertEquals(1, dao.count())
+        assertEquals(11_503L, balance(icbc))
+    }
+
     @Test fun icbcRepeatStillHasItsOriginalAfterReceiptPurge() = runBlocking {
         val body = "尾号1234消费12元，商户：青竹书店"
         for (offset in listOf(0L, 30_000L, 60_000L)) BankSms.handle(db, "95588", body, at + offset)
