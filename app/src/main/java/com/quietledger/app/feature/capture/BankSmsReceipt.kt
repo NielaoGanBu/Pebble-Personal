@@ -26,7 +26,8 @@ internal object BankSmsReceipt {
             """尚在|正在|清算|结算中|处理中|入账中|到账中|转账中|在途|审核|复核|核实中|核查|受理|""" +
             """暂存|暂缓|暂停|延迟|延后|挂起|预约|预计|将于|计划|即将|次日|明日|明天|稍后|""" +
             """非本人|非您|对方已到账|异常|过期|提醒设置|仅供|演示|示例|测试短信|模拟交易|(?:请|需)确认|""" +
-            """延时|不确定|尚需|须确认|缓付|不符|无须|作罢|终结|作销|""" +
+            """延时|不确定|尚需|须确认|缓付|不符|无须|作罢|终结|作销|测试数据|测试样本|样例|""" +
+            """下周|下星期|下个工作日|下月|未来|""" +
             """(?:同步|核查|审批|汇款|排队|核对|清分|受理|解付|划拨|复查|结转)中""",
     )
     private val unsafe = Regex(
@@ -60,7 +61,7 @@ internal object BankSmsReceipt {
     private val footer = Regex(
         """(?:(?:如有疑问|详情)[，,]?(?:请)?(?:致电|拨打|咨询)(?:我行)?(?:客服(?:热线|电话)?)?95\d{3}|""" +
             """详情请(?:查询|查阅)?(?:我行)?手机银行(?:查询|查看)?|请(?:您)?(?:注意查收|知悉|查收)|""" +
-            """特此通知|感谢您使用(?:我行)?(?:手机银行|短信服务))[。！!;；]?$""",
+            """特此通知|感谢(?:您)?(?:使用)?(?:我行)?(?:手机银行|短信服务)?|谢谢|请知悉|请留意)[。！!;；]?$""",
     )
 
     private fun isHeader(name: String): Boolean {
@@ -84,8 +85,9 @@ internal object BankSmsReceipt {
         return text
     }
 
-    private const val ACCOUNT = """(?:个人)?(?:[一二三ⅠⅡⅢI]{1,3}类|活期(?:储蓄)?|储蓄|借记|人民币|结算|银行)?(?:账户|账号)"""
-    private const val CARD = """(?:$ACCOUNT|存折|卡号|(?:信用卡|贷记卡|借记卡|储蓄卡|银行卡|结算卡|龙卡|卡片|卡)(?:$ACCOUNT)?)"""
+    private const val PURPOSE = """(?:工资|代发|薪资|社保|医保|公积金|养老金|退休金|补贴|奖金|理财|备用金|生活费|消费|还款|结算|收款|付款|主|副|电子|数字|校园|公务|交通|ETC)"""
+    private const val ACCOUNT = """(?:个人)?(?:[一二三ⅠⅡⅢI]{1,3}类|活期(?:储蓄)?|储蓄|借记|人民币|结算|银行|$PURPOSE)?(?:账户|账号|户)"""
+    private const val CARD = """(?:$ACCOUNT|存折|卡号|(?:信用卡|贷记卡|借记卡|储蓄卡|银行卡|结算卡|龙卡|卡片|卡|${PURPOSE}卡)(?:$ACCOUNT)?)"""
     private const val TAIL = """(?:尾号|尾数|尾码|末四位|后四位|末4位|后4位)"""
     private val owner = Regex(
         """(?:您(?:的|名下)?|贵户)?(?:$CARD(?:的)?[（(【\[]?)?$TAIL(?:为|是)?[:：]?[（(【\[]?[*＊]*(\d{4})(?!\d|年|月|元)""" +
@@ -101,24 +103,26 @@ internal object BankSmsReceipt {
     private const val NUMBER = """(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"""
     private const val YUAN = """(?:(?:人民币|CNY|RMB|[¥￥])[:：]?[¥￥]?\+?${NUMBER}元?|\+?${NUMBER}元)"""
     private val amount = Regex(
-        """(?:(?:(?:交易|转账|汇款|收款|到账|入账|来账|收入|实收|本次|实际到账|实际入账)?金额|实收|实际到账|实际入账|到账|入账)为?[:：]?)?($YUAN)""",
+        """(?:(?:(?:交易|转账|汇款|收款|到账|入账|来账|收入|实收|收妥|本次|实际到账|实际入账)?金额(?:标签)?|实收|收妥|实际到账|实际入账|到账|入账)为?[:：]?)?($YUAN)""",
     )
     private val balance = Regex(
         """(?:当前|最新|本次交易后|交易后|现有|现)?(?:账户|卡内|卡)?(?:活期|人民币|账面|本币)?(?:可用|可取)?(?:余额|结余|可用额度)为?[:：]?$YUAN""",
     )
     private val payer = Regex(
         """(?:(?:汇款|付款|转账|打款|转出|汇出|付)(?:[人方]|单位|户名|账号)|来自|交易对方|对方(?:账号)?)""" +
-            """(?:姓名|户名|名称)?[:：为]?[（(]?($NAME)[）)]?""",
+            """(?:姓名|户名|名称)?[:：为]?[“"「『（(]?($NAME)[”"」』）)]?""",
     )
-    private val note = Regex("""(?:交易|转账|汇款)?(?:附言|备注|摘要|用途)[:：]($NAME)""")
+    private val note = Regex("""(?:交易|转账|汇款)?(?:附言|备注|摘要|用途)[:：]\s*([“"「『]?[^，,。；;\r\n|]{1,60}[”"」』]?)""")
     private val channel = Regex("""(?:交易渠道[:：]?)?(?:(?:手机|网上|电子)银行|网银|(?:本行|他行|跨行)(?:来账)?)""")
     private val status = Regex("""(?:该笔|本笔)?(?:款项|交易|转账|汇款)?(?:已(?:经)?(?:入账|到账|完成|收妥)|成功|入账成功|到账成功)""")
     private val label = Regex("""(?:(?:交易|业务|动账)(?:类型|种类|内容|摘要)[:：]|(?:已经?|成功)?$ONE)""")
     private val divider = Regex("""[，。；;、|｜（）()\[\]【】]+|(?<!\d),|,(?!\d)""")
-    private val statusInNote = Regex("""^(?:已|正|尚|被|暂|非|需|须|请|将|不|无法|禁止|注意)|(?:中|无效|作废|挂起|受限)$""")
+    private val statusInNote = Regex("""^(?:[“"「『]?(?:已|正|尚|被|暂|非|需|须|请|将|不|无法|禁止|注意)|(?:中|无效|作废|挂起|受限)[”"」』]?)$""")
+    private val singleCount = Regex("""(?:本次|该笔|单笔|共)?(?:一笔|1笔)""")
+    private val titleField = Regex("""(?:账户|资金|余额|交易|动账|银行|收支|入账|到账|转账|汇款|收款)(?:变动|提醒|通知|提示|信息|短信)(?:[:：])?""")
 
     // 每次从当前位置消费一个完整字段；出现未识别片段就停止，不能跳过它去找下一个金额。
-    private val fields = listOf(divider, owner, receipt, timestamp, label, channel, status, balance, amount, payer, note)
+    private val fields = listOf(divider, owner, receipt, timestamp, titleField, singleCount, label, channel, status, balance, amount, payer, note)
 
     fun parse(body: String): BankNotificationParser.Fields? {
         if (conflicts(body) || BankNotificationParser.rejectsBody(body)) return null
@@ -176,7 +180,10 @@ internal object BankSmsReceipt {
                     normalized.append("付款人").append(name).append('，')
                     continue
                 }
-                note -> if (statusInNote.containsMatchIn(match.groupValues[1])) return null
+                note -> {
+                    val memo = match.groupValues[1].trim(' ', '“', '”', '「', '」', '『', '』', '（', '）', '(', ')')
+                    if (statusInNote.containsMatchIn(memo) || conflict.containsMatchIn(memo)) return null
+                }
             }
             normalized.append(match.value).append('，')
         }

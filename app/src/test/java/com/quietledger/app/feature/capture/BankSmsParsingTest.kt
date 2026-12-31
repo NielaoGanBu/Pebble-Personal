@@ -17,6 +17,28 @@ class BankSmsParsingTest {
         assertEquals(body, cents, fields?.cents)
     }
 
+    @Test fun purposeCardNamesMaskedPayersTitlesAndPoliteFootersRemainFields() {
+        for (body in listOf(
+            "您工资卡尾号1234收到转账，付款人户名：张*，入账金额12.30元，余额90元",
+            "您备用金账户（尾号1234）收到一笔跨行汇款，付款人：李**，交易金额12.30元，余额90元",
+            "【账户变动通知】您社保卡尾号1234收到转账，付款方姓名“王某”，到账金额12.30元，余额90元。谢谢",
+            "动账提醒：您主卡尾号1234收到转账，本次一笔，付款人户名（陈某），实收12.30元，余额90元，请知悉",
+            "您尾号1234的生活费账户收到跨行汇款，来自赵某，入账金额12.30元，余额90元",
+        )) assertIncoming(body, "1234", 1230L)
+    }
+
+    @Test fun titlesCountsLabelsAndFutureStatesAreDistinguished() {
+        for (body in listOf(
+            "【银行交易提醒】您尾号1234的借记卡收到转账，交易成功，到账金额12.30元，余额90元",
+            "您尾号1234的卡收到一笔转账，已入账，入账金额12.30元，余额90元，感谢您使用手机银行",
+            "收支信息：您尾号1234的卡收到跨行汇款，收妥金额12.30元，余额90元",
+            "您尾号1234的卡收到一笔跨行汇款，金额标签：12.30元，余额90元",
+        )) assertIncoming(body, "1234", 1230L)
+        for (status in listOf("测试数据", "未来周次到账", "下周到账", "下个工作日到账", "尚在清算")) {
+            assertNull(status, BankSms.parse("您尾号1234的卡收到转账12.30元，余额90元，附言：“$status”"))
+        }
+    }
+
     @Test fun aNegativeStatusAnywhereOverridesAPostedLookingReceipt() {
         for (status in listOf("已拒收", "交易作废", "尚在清算", "已拒付", "已失效", "款项被拦截",
             "银行已驳回", "正在结算", "尚在核查", "已挂账", "暂不入账", "入账中", "非本人收款",
