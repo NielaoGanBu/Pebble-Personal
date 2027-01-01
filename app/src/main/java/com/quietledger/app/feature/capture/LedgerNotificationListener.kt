@@ -33,7 +33,15 @@ class LedgerNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val banks = BankNotificationCapture()
 
+    // 只在本服务存活期间计数。回调在主线程串行执行，不留时间、通知标识或正文。
+    @Volatile private var alipayPosted = 0
+    @Volatile private var alipayRecognized = 0
+
     override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (args?.singleOrNull() == "pebble-alipay-status") {
+            writer.println("connected=${CaptureHealthNotifier.listenerConnected} posted=$alipayPosted recognized=$alipayRecognized")
+            return
+        }
         if (!com.quietledger.app.feature.capture.accessibility.SyncTrace.dump(args, writer)) {
             super.dump(fd, writer, args)
         }
@@ -77,6 +85,7 @@ class LedgerNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val packageName = sbn?.packageName
         if (packageName == null || !PackageWhitelist.isAllowed(packageName)) return
+        if (packageName == PackageWhitelist.ALIPAY) alipayPosted++
         val bank = BankApp.forPackage(packageName)
         if (bank != null) {
             scope.launch {
@@ -139,6 +148,9 @@ class LedgerNotificationListener : NotificationListenerService() {
         } else NotificationRouter.routeAll(payload)
         // 支付裁决只在主线程算这一次，落库分支直接消费结果（不重复跑正则/关键词闸门）。
         val payments = PaymentCaptureCoordinator.decide(payload)
+        if (packageName == PackageWhitelist.ALIPAY && payments.any { it is CaptureDecision.DirectRecord }) {
+            alipayRecognized++
+        }
         if (events.isEmpty() && payments.isEmpty()) return
         // 优先使用已缓存在桥接里的规则 JSON，避免高频回调每次重复读 assets。
         val rulesJson = LedgerCaptureBridge.rulesJson.ifBlank { runCatching { rulesJson() }.getOrDefault("") }

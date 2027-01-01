@@ -17,6 +17,14 @@ internal object PaymentText {
     private val METHOD = Regex("(?:支付方式|付款方式|扣款方式|支付渠道|付款渠道)\\s*[:：]?\\s*([^\\s，,。;；、]+)")
     /** 成功态短语：只认「钱已经出去了」的完整成功态（含支付宝「交易提醒：你有一笔X元的支出」），裸「支付」「消费」一律不算。 */
     private val PAY_SUCCESS = listOf("支付成功", "付款成功", "已支付", "消费成功", "扣款成功", "的支出")
+    // 免密扣款回执没有「成功」字样。只认支付宝的完整单笔模板，不把「自动扣款」当作通用成功词。
+    private val ALIPAY_AUTO_DEBIT = Regex(
+        """[你您]在([^\s，,。;；、¥￥]{2,48}?)有一笔([0-9][0-9,.]{0,24})元的免密[/／]自动扣款支付[，,]点此查看详情[。.]?"""
+    )
+    // 「在某店将有一笔…」会把预告词吞进商户名。
+    private val INVALID_DEBIT_MERCHANT = Regex(
+        """将|预计|预约|预定|预告|可能|明[天日]|后[天日]|下[周月]|待确认|待支付|待扣|未支付|失败|取消|关闭|拟|[没未会]$|有一笔|\d元"""
+    )
     /** 账单/凭证/汇总推送：金额是统计值而非本笔实付，任何方向都不产裁决。 */
     private val STATEMENT = listOf("账单", "凭证", "汇总", "本月", "消费报告", "点击查看")
     private val REFUND = listOf("退款", "退货", "过期退还", "已退回")
@@ -80,12 +88,24 @@ internal object PaymentText {
         return if (own.isNotEmpty()) own else listOf(payload.text.trim()).filter(String::isNotEmpty)
     }
 
-    /** 两个 App 共用流水线，唯一差异是钱包归属判据 [acceptsWallet]。 */
+    /** 先检查时间、内部转账和钱包归属，再按完整单行判定交易。 */
     fun decide(channel: PayChannel, payload: NotificationPayload, line: String, acceptsWallet: (String) -> Boolean): CaptureDecision? {
         if (payload.postTime <= 0L || isInternalTransfer(line) || !acceptsWallet(line)) return null
-        val kind = kindOf(line) ?: return null // 账单/营销/叙述性文案：既不入账、也不产降级标记
+        val kind = kindOf(line) ?: return alipayAutoDebit(channel, payload, line)
         val text = if (payload.title.isBlank()) line else "${payload.title} $line"
         val amountCents = amountCents(text) ?: return CaptureDecision.NeedsAccessibilityFallback(payload.packageName, payload.postTime, channel)
         return CaptureDecision.DirectRecord(PaymentIntent(channel, kind, amountCents, merchant(text), payMethod(text), payload.postTime, payload.packageName))
+    }
+
+    private fun alipayAutoDebit(channel: PayChannel, payload: NotificationPayload, line: String): CaptureDecision? {
+        if (channel != PayChannel.ALIPAY || payload.title.trim() != "交易提醒") return null
+        val match = ALIPAY_AUTO_DEBIT.matchEntire(line) ?: return null
+        val merchant = match.groupValues[1].safeNotificationMerchant()
+        if (merchant.isEmpty() || merchant in DIRTY_MERCHANTS || INVALID_DEBIT_MERCHANT.containsMatchIn(merchant) ||
+            isMarketing(line) || isStatement(line)) return null
+        val amount = Money.fromYuan(match.groupValues[2])?.takeIf { it > 0L } ?: return null
+        // 免密是授权方式，不能据此断定用余额付款。保留未知渠道，供后续银行回执核对。
+        return CaptureDecision.DirectRecord(PaymentIntent(channel, PaymentKind.PAYMENT, amount, merchant,
+            capturedAt = payload.postTime, packageName = payload.packageName))
     }
 }
