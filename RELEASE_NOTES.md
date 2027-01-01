@@ -1,25 +1,15 @@
-# Pebble Personal v1.2.1-personal.5 · 银行短信与后台运行保护
+# Pebble Personal v1.2.1 · 双层账本图标
 
 **正式稳定版** · 2027-01-01 · Android 8.0 及以上 · 版本代码 25
 
-**升级不会自动纠正旧账。** 如曾漏记来账或出现错误退款，请对照银行流水，逐笔核对原支出净额、退款关联和余额。确认后再补记或调整，避免重复入账。
+## 本次变化
 
-## 银行短信与冲正
+- 桌面图标换成蓝底双层账本。白色封面右下露出浅蓝后页，水滴采用深浅两种蓝色。在支持主题图标的 Android 13 及以上启动器中，单色图标保留单层账本和镂空水滴。
+- 版本名由 `1.2.1-personal.5` 简化为 `1.2.1`。应用包名与签名保持不变，记账逻辑、数据格式和权限均未改变。
 
-- 改进跨行汇款、转账、他行来账、贷记入账、货款及部分支出短信的识别。结合卡尾、方向、时间、付款人和金额判断，区分同笔金额复述与余额，过滤未完成交易与汇总提醒。
-- 例如「消费 20 元，本笔已全额冲正」只说明本次消费的状态。缺少独立退款到账或原单凭据时，不再用这 20 元自动冲销过去同商户、同金额的支出，也不产生无意义的退款核对。
-- 独立冲正和明确到账的退款仍可关联原单。原单引用无法直接核验、部分冲正有独立退回金额时，交由本人核对。金额有歧义或部分冲正缺少退回金额时可能跳过。
-- 银行短信记账默认关闭。请先启用对应银行卡，核对银行与卡尾，再到「我的 → 采集与权限」按需开启。只接收授权后的新短信，不读取历史收件箱。
+## 从上一版升级
 
-## 可选的 Shizuku 协助
-
-- 一键授权只处理本次勾选并确认的项目。无障碍仍需本人在系统中开启。没有 Shizuku 也可手动设置。
-- 后台运行保护默认不申请。Android 12 及以上满足单用户等条件时，可用 Shizuku 协助 Pebble 申请电池优化豁免。此操作不会自动打开短信记账。豁免可能增加耗电，**不保证永久常驻或短信必达，也不能绕过强行停止**。
-- 本页刚添加并核实的豁免可在页面连续可见时撤销。原有豁免或离开页面后请到系统设置恢复优化。撤销 Shizuku 许可不会一并撤销已授予的权限或豁免。
-
-## CSV 和手记
-
-保留中文模板，新增回导本应用导出的英文八列 CSV。金额按元、时间按北京时间解析。仅支持已确认的普通收支，余额同步默认关闭。转账、可识别的退款和待核对记录等会跳过。手记会按收支方向和账户校准状态提示余额变化。
+本版和上一版的版本代码均为 25。安装器可能显示「重新安装」。请核对签名后覆盖安装，**不要卸载原应用**。如果没有弹出更新说明，可在「我的 → 关于 → 更新说明」查看。
 
 ## 升级前请留意
 
@@ -29,12 +19,10 @@
 
 ## 验收范围
 
-在 Android 15（API 35）隔离模拟器上，通过 Android 电话服务注入合成短信，核对系统收件箱、广播、账本和余额。开发期间的调试包分两轮通过了 24 条短信流程复测和 11 条冲正回归。覆盖前台、后台、熄屏、普通进程回收后冷启动、重发与退款核对。
-
-未覆盖真机基带、运营商投递、长时间待机、各厂商后台策略或正式签名包升级。两轮使用不同的调试包，详见[测试记录与边界](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.5/docs/构建与测试.md#短信端到端验收)。
+在 Android 15（API 35）隔离模拟器上核对了浅色和深色应用列表、冷启动画面及小尺寸图标。单色图层使用测试配色验证，未覆盖真机和各厂商启动器的自动取色。详见[图标核验方法](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/docs/构建与测试.md#核对自适应启动图标)。
 
 ## 安装与核验
 
-从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5)下载 **Pebble-Personal-1.2.1-personal.5.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1-personal.5/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.5/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
+从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1)下载 **Pebble-Personal-1.2.1.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
 
-[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.5/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1-personal.5/隐私与权限.md) · [上一版 personal.4 · 账本核对与恢复](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.4) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)
+[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/隐私与权限.md) · [上一版 personal.5 · 银行短信与后台运行保护](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)
