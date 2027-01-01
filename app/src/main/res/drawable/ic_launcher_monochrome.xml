@@ -1,50 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Pebble 启动图标单色层（Android 13+ 主题图标 / themed icon）：
-  与前景层保持一致的「折页账本 + 水滴曲线」单色描边轮廓，居中于 66dp 安全区内。
--->
+<!-- Android 13+ 主题图标由系统着色。保留单层账本与镂空水滴，省略后页和高光。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
+    <!-- 依次为：书脊、封面、水滴镂空（evenOdd） -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,36.5 C34,32.8 36.8,30.5 40.5,30.5 L62.5,30.5 L62.5,46.5" />
-
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,36.5 L34,69.5 C34,71.2 35.1,72.5 36.8,73.1 L53.5,78.5 L53.5,42.5 L36.8,37.8 C35.1,37.3 34,36.9 34,36.5 Z" />
-
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M62.5,30.5 C62.5,41.5 74.5,46.5 74.5,59 C74.5,68.2 67.2,74.5 58.2,74.5 C56.4,74.5 54.8,74.2 53.5,73.7" />
-
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M62.5,46.5 C60.5,50.8 56.8,53.8 53.5,58" />
-
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="2.8"
-        android:strokeLineCap="round"
-        android:pathData="M68.5,59.5 C68.5,64.8 64.5,68.5 59.5,68.8" />
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M34,36 Q34,30 40,30 L40.5,30 L40.5,78 L40,78 Q34,78 34,72 Z M44.5,30 L66,30 Q74,30 74,38 L74,70 Q74,78 66,78 L44.5,78 Z M59.25,37.5 C60.15,37.5 60.85,37.95 61.4,38.7 C65.3,44 69.25,50.3 69.25,56.5 C69.25,62.02 64.77,66.5 59.25,66.5 C53.73,66.5 49.25,62.02 49.25,56.5 C49.25,50.3 53.2,44 57.1,38.7 C57.65,37.95 58.35,37.5 59.25,37.5 Z" />
 </vector>
