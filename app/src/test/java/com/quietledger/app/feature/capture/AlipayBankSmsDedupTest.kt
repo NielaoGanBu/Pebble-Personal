@@ -33,7 +33,7 @@ class AlipayBankSmsDedupTest {
         text = alipayText,
         postTime = at,
     )
-    private val bankSms = "尾号1234通过支付宝快捷支付32.00元，商户：麦当劳，余额100.00元"
+    private val receipt = "尾号1234通过支付宝快捷支付32.00元，商户：麦当劳，余额68.00元"
 
     private fun withLedger(block: suspend (AppDatabase) -> Unit) = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
@@ -71,27 +71,25 @@ class AlipayBankSmsDedupTest {
         return wallet.id to card
     }
 
-    private suspend fun nativeAlipay(db: AppDatabase, time: Long = at): Long {
-        val outcome = PaymentCaptureCoordinator.handle(alipay.copy(postTime = time))
-        return outcome.recordedTxIds.singleOrNull()
-            ?: db.transactionDao().findBetween(time - 1L, time + 1L).single().id
+    private suspend fun nativeAlipay(time: Long = at): PaymentCaptureCoordinator.Outcome {
+        val payload = alipay.copy(postTime = time)
+        val identity = NotificationIdentityCache.digestOf(payload.packageName, "notification-$time", time, payload.combinedText)
+        return PaymentCaptureCoordinator.record(PaymentCaptureCoordinator.decide(payload), identity)
     }
 
-    private suspend fun bankSms(db: AppDatabase, time: Long, body: String = bankSms) {
+    private suspend fun bankSms(db: AppDatabase, time: Long, body: String = receipt) {
         BankSms.handle(db, "95588", body, time)
     }
 
-    @Test
-    fun passwordlessAlipayThenBankSmsKeepsOneBankBackedExpense() = withLedger { db ->
-        val (wallet, card) = accounts(db)
-        val id = nativeAlipay(db)
-        bankSms(db, at + 75_000L)
-
+    private suspend fun assertSingleDebit(db: AppDatabase, id: Long, wallet: Long, card: Long) {
         val row = db.transactionDao().findById(id)!!
         assertEquals(card, row.accountId)
         assertEquals(TxType.EXPENSE, row.type)
-        assertEquals(32_00L, row.amountCents)
+        assertEquals(3_200L, row.amountCents)
+        assertEquals(3_200L, row.effectiveAmountCents)
         assertEquals("麦当劳", row.merchantRaw)
+        assertEquals("dining", row.categoryId)
+        assertEquals(ReviewStatus.AUTO_CONFIRMED, row.reviewStatus)
         assertTrue(row.mergedRolesMask and CaptureRole.PAYMENT_NOTIFY.bit != 0)
         assertTrue(row.mergedRolesMask and CaptureRole.BANK_NOTIFY.bit != 0)
         assertEquals(1, db.transactionDao().count())
@@ -101,20 +99,65 @@ class AlipayBankSmsDedupTest {
     }
 
     @Test
+    fun passwordlessAlipayThenBankSmsKeepsOneBankBackedExpense() = withLedger { db ->
+        val (wallet, card) = accounts(db)
+        val id = nativeAlipay().recordedTxIds.single()
+        assertEquals(6_800L, db.accountDao().findById(wallet)!!.balanceCents)
+        assertEquals(10_000L, db.accountDao().findById(card)!!.balanceCents)
+        bankSms(db, at + 75_000L)
+        assertSingleDebit(db, id, wallet, card)
+        bankSms(db, at + 75_000L)
+        nativeAlipay()
+        assertSingleDebit(db, id, wallet, card)
+    }
+
+    @Test
     fun bankSmsThenPasswordlessAlipayReusesTheBankExpense() = withLedger { db ->
         val (wallet, card) = accounts(db)
         bankSms(db, at)
-        val id = nativeAlipay(db, at + 75_000L)
+        val original = db.transactionDao().findBetween(at, at).single()
+        assertEquals(original.id, nativeAlipay(at + 75_000L).recordedTxIds.single())
+        assertSingleDebit(db, original.id, wallet, card)
+        nativeAlipay(at + 75_000L)
+        bankSms(db, at)
+        assertSingleDebit(db, original.id, wallet, card)
+    }
 
-        val rows = db.transactionDao().findBetween(at - 1L, at + 75_001L)
-        assertEquals(1, rows.size)
-        assertEquals(id, rows.single().id)
-        assertEquals(card, rows.single().accountId)
-        assertEquals("麦当劳", rows.single().merchantRaw)
-        assertTrue(rows.single().mergedRolesMask and CaptureRole.PAYMENT_NOTIFY.bit != 0)
-        assertTrue(rows.single().mergedRolesMask and CaptureRole.BANK_NOTIFY.bit != 0)
+    @Test
+    fun immediateAlipayFillsMissingShopOnChannelSpecificSms() = withLedger { db ->
+        val (wallet, card) = accounts(db)
+        bankSms(db, at, "尾号1234通过支付宝快捷支付32.00元，余额68.00元")
+        val original = db.transactionDao().findBetween(at, at).single()
+        assertTrue(original.merchantRaw.isBlank())
+        assertEquals(original.id, nativeAlipay(at + 1_000L).recordedTxIds.single())
+        assertSingleDebit(db, original.id, wallet, card)
+        assertEquals(original.orderId, db.transactionDao().findById(original.id)!!.orderId)
+    }
+
+    @Test
+    fun twoPasswordlessPaymentsHoldTheSmsWithoutMovingEitherDebit() = withLedger { db ->
+        val (wallet, card) = accounts(db)
+        val first = nativeAlipay().recordedTxIds.single()
+        val second = nativeAlipay(at + 10_000L).recordedTxIds.single()
+        val dao = db.transactionDao()
+        val originals = dao.findBetween(at, at + 10_000L)
+        assertEquals(2, originals.size)
+        repeat(2) { bankSms(db, at + 75_000L) }
+        val review = dao.reviews().single()
+        assertTrue(BankNotificationLedger.isSms(review.dedupHash))
+        assertEquals(card, review.accountId)
+        assertEquals(0L, review.originTxId)
+        assertEquals(setOf(first, second), BankNotificationLedger.matches(db, review).map { it.id }.toSet())
+        assertEquals(originals, dao.findBetween(at, at + 75_000L))
+        assertEquals(3_600L, db.accountDao().findById(wallet)!!.balanceCents)
+        assertEquals(10_000L, db.accountDao().findById(card)!!.balanceCents)
+
+        assertTrue(BankNotificationLedger.resolve(db, review.dedupHash, second))
+        assertEquals(wallet, dao.findById(first)!!.accountId)
+        assertEquals(card, dao.findById(second)!!.accountId)
+        assertEquals(2, dao.count())
         assertTrue(db.transactionDao().reviews().isEmpty())
-        assertEquals(10_000L, db.accountDao().findById(wallet)!!.balanceCents)
+        assertEquals(6_800L, db.accountDao().findById(wallet)!!.balanceCents)
         assertEquals(6_800L, db.accountDao().findById(card)!!.balanceCents)
     }
 
@@ -122,11 +165,12 @@ class AlipayBankSmsDedupTest {
     fun sameAmountTwoBankSmsCandidatesHoldAlipayNotificationForReview() = withLedger { db ->
         val (wallet, card) = accounts(db)
         bankSms(db, at)
-        bankSms(db, at + 10_000L, bankSms.replace("余额100.00", "余额99.99"))
-        assertEquals("pre-alipay", 2, db.transactionDao().count())
-        val outcome = PaymentCaptureCoordinator.handle(alipay.copy(postTime = at + 75_000L))
+        bankSms(db, at + 10_000L, receipt.replace("余额68.00", "余额36.00"))
+        val originals = db.transactionDao().findBetween(at, at + 10_000L)
+        assertEquals(2, originals.size)
+        val outcome = nativeAlipay(at + 75_000L)
 
-        assertTrue("recorded=${outcome.recordedTxIds.size}, fallbacks=${outcome.fallbacks.size}", outcome.isEmpty)
+        assertTrue(outcome.isEmpty)
         assertEquals(2, db.transactionDao().count())
         assertEquals(10_000L, db.accountDao().findById(wallet)!!.balanceCents)
         assertEquals(3_600L, db.accountDao().findById(card)!!.balanceCents)
@@ -136,7 +180,7 @@ class AlipayBankSmsDedupTest {
         assertEquals("麦当劳", review.merchantRaw)
         assertEquals(BankWalletMatcher.REVIEW_HINT, review.fundingHint)
         assertEquals(0L, review.originTxId)
-        assertTrue(db.transactionDao().findBetween(at - 1L, at + 10_001L)
-            .all { it.reviewStatus == ReviewStatus.AUTO_CONFIRMED })
+        assertEquals(originals, db.transactionDao().findBetween(at, at + 75_000L))
+        assertEquals(originals.toSet(), WalletNotificationGuard.matches(db, review).toSet())
     }
 }
