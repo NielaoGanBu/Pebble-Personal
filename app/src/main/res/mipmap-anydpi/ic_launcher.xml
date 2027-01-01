@@ -3,7 +3,7 @@
   Pebble 自适应启动图标（纯 XML，无位图；minSdk = 26，无需 -v26 限定符与位图回退）。
 
   background：品牌蓝 #FF0066D6（res/values/colors.xml 的 ic_launcher_background），无渐变。
-  foreground：白色实心账本 + 水滴镂空，见 res/drawable/ic_launcher_foreground.xml。
+  foreground：双层账本与双色水滴，见 res/drawable/ic_launcher_foreground.xml。
   monochrome：Android 13+ 主题图标单色层，见 res/drawable/ic_launcher_monochrome.xml；
               API 26~32 的系统会忽略这个标签。
 -->
