@@ -1,15 +1,15 @@
-# Pebble Personal v1.2.1 · 双层账本图标
+# Pebble Personal v1.2.2 · 支付宝免密扣款提醒
 
-**正式稳定版** · 2027-01-01 · Android 8.0 及以上 · 版本代码 25
+**正式稳定版** · 2027-01-02 · Android 8.0 及以上 · 版本代码 26
 
 ## 本次变化
 
-- 桌面图标换成蓝底双层账本。白色封面右下露出浅蓝后页，水滴采用深浅两种蓝色。在支持主题图标的 Android 13 及以上启动器中，单色图标保留单层账本和镂空水滴。
-- 版本名由 `1.2.1-personal.5` 简化为 `1.2.1`。应用包名与签名保持不变，记账逻辑、数据格式和权限均未改变。
+- 修复部分支付宝免密或自动扣款交易提醒漏记。请开启通知使用权和支付宝余额账户，并允许支付宝显示交易提醒正文。系统钱包转发的账单不会触发这项识别。
+- 同一笔消费的支付宝提醒和银行短信能唯一匹配时，无论哪条先到，都只保留一笔银行卡支出。支付宝提醒可补全商户信息。有多笔同额候选时，请在收件箱核对。
 
 ## 从上一版升级
 
-本版和上一版的版本代码均为 25。安装器可能显示「重新安装」。请核对签名后覆盖安装，**不要卸载原应用**。如果没有弹出更新说明，可在「我的 → 关于 → 更新说明」查看。
+从 v1.2.1 升级时，版本代码从 25 升至 26，包名、签名、权限和账本格式保持不变。请核对签名后覆盖安装，**不要卸载原应用**。升级不会自动补记过去的扣款，补录前请先查看已有银行卡流水和收件箱。
 
 ## 升级前请留意
 
@@ -19,10 +19,10 @@
 
 ## 验收范围
 
-在 Android 15（API 35）隔离模拟器上核对了浅色和深色应用列表、冷启动画面及小尺寸图标。单色图层使用测试配色验证，未覆盖真机和各厂商启动器的自动取色。详见[图标核验方法](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/docs/构建与测试.md#核对自适应启动图标)。
+已用模拟通知和银行短信验证两种到达顺序、重复投递、商户补全和多笔同额候选。用上一版写入的测试数据库和主题设置验证了流水、账户、余额、主题和待核对记录的保留。未实测手机系统安装器覆盖升级或特定机型的通知投递。
 
 ## 安装与核验
 
-从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1)下载 **Pebble-Personal-1.2.1.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
+从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.2)下载 **Pebble-Personal-1.2.2.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.2/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.2/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
 
-[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.1/隐私与权限.md) · [上一版 personal.5 · 银行短信与后台运行保护](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)
+[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.2/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.2/隐私与权限.md) · [上一版 v1.2.1 · 双层账本图标](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)

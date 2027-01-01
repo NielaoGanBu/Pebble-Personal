@@ -6,7 +6,7 @@
 
 Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
-[**下载正式版 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1/Pebble-Personal-1.2.1.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[**下载正式版 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.2/Pebble-Personal-1.2.2.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.2) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
 
 </div>
 
@@ -24,11 +24,13 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 </tr>
 </table>
 
-> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前稳定版为 **v1.2.1**。
+> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前稳定版为 **v1.2.2**。
 
 ## 正式版更新
 
-**v1.2.1** 换用了蓝底双层账本和双色水滴图标。Android 13 及以上的主题图标保留单层账本和镂空水滴。版本名去掉了 `-personal.5` 后缀，包名、签名和版本代码 25 保持不变。从上一版覆盖安装时，请保留原应用和数据。
+**v1.2.2** 修复了部分支付宝免密或自动扣款交易提醒漏记的问题。收到支付宝原生提醒和银行短信后，若能唯一匹配同一笔消费，无论哪条先到，都只保留一笔银行卡支出。支付宝可补全商户信息。若有多笔可能匹配的交易，请在收件箱核对。
+
+升级后只处理新收到的提醒。补录旧账前，请先查找已有银行卡流水，避免重复记账。
 
 ### 延续自上一版的功能
 
@@ -37,7 +39,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 - **消费冲正**　例如「消费 20 元，本笔已全额冲正」只说明本次消费状态。缺少独立退款到账或原单凭据时，不会拿这 20 元冲销过去的同额支出。明确的退款仍可核对，旧账不会自动修正。
 - **导入和手记**　支持回导本应用 CSV 中已确认的普通收支，余额同步默认关闭。手记提示会区分收入、支出及账户是否已校准。
 
-查看[本版更新与升级说明](RELEASE_NOTES.md)、[上一版的短信和后台保护改进](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1-personal.5)或[全部版本](https://github.com/NielaoGanBu/Pebble-Personal/releases)。
+查看[本版更新与升级说明](RELEASE_NOTES.md)、[上一版的图标更新](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1)或[全部版本](https://github.com/NielaoGanBu/Pebble-Personal/releases)。
 
 ## 从一笔 38.50 元的消费说起
 
@@ -73,7 +75,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 第一次使用
 
-1. 从 [正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.1) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
+1. 从 [正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.2) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
 2. 先试着手记一笔。需要自动记录时，在「首页 → 管理账户」启用对应钱包。银行卡请填写正确的银行和尾号。
 3. 打开「我的 → 采集与权限」，只开启需要的入口。转移旧数据前，分别备份普通账本和存款基金。先核对新账本，再决定是否移除旧应用。
 
@@ -111,7 +113,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 版本验证
 
-下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.1/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。[图标核验方法](docs/构建与测试.md#核对自适应启动图标)涵盖浅色和深色桌面、主题图标与冷启动。此前的[短信验收](docs/构建与测试.md#短信端到端验收)使用隔离模拟器，未测试真机基带、运营商投递或各厂商长期后台表现。
+下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.2/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。[图标核验方法](docs/构建与测试.md#核对自适应启动图标)涵盖浅色和深色桌面、主题图标与冷启动。此前的[短信验收](docs/构建与测试.md#短信端到端验收)使用隔离模拟器，未测试真机基带、运营商投递或各厂商长期后台表现。
 
 请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 
