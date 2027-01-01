@@ -14,6 +14,10 @@ private fun fixed(text: String) = Change("修复", text)
 
 // 发布时在顶部追加一版。只写用户能感知的变化，避免个人交易示例和开发记录。
 internal val releaseNotes = listOf(
+    ReleaseNote("1.2.2", "2027-01-02",
+        fixed("修复支付宝部分免密或自动扣款交易提醒漏记。"),
+        improved("这类提醒和银行短信能唯一匹配时只记一笔。有多笔候选时请在收件箱核对。"),
+    ),
     ReleaseNote("1.2.1", "2027-01-01",
         improved("桌面图标换成蓝底双层账本和双色水滴，主题图标保留单层账本和镂空水滴。"),
         improved("版本名简化为 1.2.1，账本数据和权限设置保持不变。"),
