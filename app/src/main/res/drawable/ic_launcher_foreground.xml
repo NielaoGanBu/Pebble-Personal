@@ -1,54 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Pebble 启动图标前景：实心账本，封面镂空水滴露出品牌蓝背景。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 内页浅蓝折角点缀 -->
+    <!-- 依次为：书脊、封面、水滴镂空（evenOdd） -->
     <path
-        android:fillColor="#FFA9CBF5"
-        android:pathData="M42,35.5 L60.5,35.5 L60.5,51.5 L54.5,55.5 L54.5,41.5 Z" />
-
-    <!-- 折页账本主体外框（系统蓝） -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF0066D6"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,36.5 C34,32.8 36.8,30.5 40.5,30.5 L62.5,30.5 L62.5,46.5" />
-
-    <!-- 账本前封面透视折页 -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF0066D6"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,36.5 L34,69.5 C34,71.2 35.1,72.5 36.8,73.1 L53.5,78.5 L53.5,42.5 L36.8,37.8 C35.1,37.3 34,36.9 34,36.5 Z" />
-
-    <!-- 右侧水滴/墨滴融合曲线 -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF0066D6"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M62.5,30.5 C62.5,41.5 74.5,46.5 74.5,59 C74.5,68.2 67.2,74.5 58.2,74.5 C56.4,74.5 54.8,74.2 53.5,73.7" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF0066D6"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M62.5,46.5 C60.5,50.8 56.8,53.8 53.5,58" />
-
-    <!-- 水滴右下角高光短弧 -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF0066D6"
-        android:strokeWidth="2.8"
-        android:strokeLineCap="round"
-        android:pathData="M68.5,59.5 C68.5,64.8 64.5,68.5 59.5,68.8" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M40,30 L40.5,30 L40.5,78 L40,78 C36.69,78 34,75.31 34,72 L34,36 C34,32.69 36.69,30 40,30 Z M44.5,30 L66,30 C70.42,30 74,33.58 74,38 L74,70 C74,74.42 70.42,78 66,78 L44.5,78 Z M59.25,37.5 C60.15,37.5 60.85,37.95 61.4,38.7 C65.3,44 69.25,50.3 69.25,56.5 C69.25,62.02 64.77,66.5 59.25,66.5 C53.73,66.5 49.25,62.02 49.25,56.5 C49.25,50.3 53.2,44 57.1,38.7 C57.65,37.95 58.35,37.5 59.25,37.5 Z" />
 </vector>
