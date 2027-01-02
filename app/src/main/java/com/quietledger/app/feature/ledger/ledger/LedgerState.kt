@@ -155,6 +155,19 @@ data class MonthlySavingsBarModel(
     val isCurrent: Boolean,
 )
 
+/** Monthly cashflow uses the same statistics rules as the selected-month summary.
+ * Transfers stay out of both series, while linked refunds follow the existing
+ * same-month and cross-month refund semantics.
+ */
+data class MonthlyCashflowModel(
+    val monthKey: String,
+    val label: String,
+    val incomeCents: Long,
+    val expenseCents: Long,
+    val netCents: Long,
+    val isCurrent: Boolean,
+)
+
 sealed interface DayJumpResolution {
     data class Exact(val groupIndex: Int, val targetDate: LocalDate, val message: String) : DayJumpResolution
     data class Nearest(val groupIndex: Int, val targetDate: LocalDate, val nearestDate: LocalDate, val message: String) : DayJumpResolution
@@ -239,6 +252,7 @@ data class LedgerUiState(
     val totalCategoryBreakdown: List<CategorySpendModel> = emptyList(),
     val dailyTotalTrendPoints: List<Pair<String, Long>> = emptyList(),
     val sixMonthBars: List<MonthlyExpenseBarModel> = emptyList(),
+    val monthlyCashflow: List<MonthlyCashflowModel> = emptyList(),
     val savingsBalanceCents: Long = 0L,
     val savingsProblem: String? = null,
     val savingsRecords: List<SavingsFundRecord> = emptyList(),
@@ -329,6 +343,7 @@ object LedgerPresenter {
         savingsSnapshot: SavingsFundStore.Snapshot = SavingsFundStore.Snapshot(0L, emptyList()),
         expenseChartRange: MonthRange = MonthRangeSpec.defaultSixMonths(month),
         savingsChartRange: MonthRange = MonthRangeSpec.defaultSixMonths(YearMonth.from(Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate())),
+        cashflowTransactions: List<Transaction> = transactions,
     ): LedgerUiState {
         val start = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val end = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -387,6 +402,13 @@ object LedgerPresenter {
                 .toSortedMap()
                 .map { (dateKey, txs) -> dateKey to txs.sumOf { StatsRules.expenseExclRefundCents(it, refundedByOrigin) } },
             sixMonthBars = expenseMonthBars(expenseChartRange, effectiveSixMonthMap, month),
+            monthlyCashflow = monthlyCashflow(
+                range = expenseChartRange,
+                transactions = cashflowTransactions,
+                originOccurredAtById = originOccurredAtById,
+                currentMonth = currentRealMonth,
+                zone = zone,
+            ),
             savingsBalanceCents = savingsSnapshot.balanceCents,
             savingsProblem = savingsSnapshot.problem,
             savingsRecords = savingsSnapshot.records,
@@ -463,6 +485,34 @@ object LedgerPresenter {
                 netExpenseCents = curr,
                 momChangePercent = mom,
                 isCurrent = ym == highlightMonth,
+            )
+        }
+    }
+
+    /** 按账本时区汇总净收支，空月份补零。退款通过原单所属月区分当月和跨月。 */
+    fun monthlyCashflow(
+        range: MonthRange,
+        transactions: List<Transaction>,
+        originOccurredAtById: Map<Long, Long> = emptyMap(),
+        currentMonth: YearMonth,
+        zone: ZoneId = LedgerZone.current,
+    ): List<MonthlyCashflowModel> {
+        val crossYear = range.start.year != range.end.year
+        val originIds = transactions.mapNotNullTo(mutableSetOf()) { it.refundOfTxId }
+        val originTimes = HashMap(originOccurredAtById)
+        transactions.filter { it.id in originIds }.associateTo(originTimes) { it.id to it.occurredAt }
+        val months = transactions.groupBy { YearMonth.from(Instant.ofEpochMilli(it.occurredAt).atZone(zone)) }
+        return range.months().map { ym ->
+            val inMonth = months[ym].orEmpty()
+            val expense = StatsRules.netExpenseCents(inMonth)
+            val income = StatsRules.netIncomeCents(inMonth, zone, originTimes)
+            MonthlyCashflowModel(
+                monthKey = ym.toString(),
+                label = if (crossYear) "${ym.year % 100}/${ym.monthValue}月" else "${ym.monthValue}月",
+                incomeCents = income,
+                expenseCents = expense,
+                netCents = income - expense,
+                isCurrent = ym == currentMonth,
             )
         }
     }
@@ -748,18 +798,11 @@ class LedgerViewModel(
                 val end = maxMonth.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
                 db.transactionDao().observeBetween(start, end - 1).map { list ->
                     val domain = list.map { it.toDomain() }
-                    val monthStart = target.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    val monthEnd = target.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    val inSelectedMonth = domain.filter { it.occurredAt in monthStart until monthEnd }
-                    val byMonth = HashMap<String, Long>()
-                    var cursor = minMonth
-                    while (!cursor.isAfter(maxMonth)) {
-                        val s = cursor.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                        val e = cursor.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                        byMonth[cursor.toString()] = StatsRules.netExpenseCents(domain.filter { it.occurredAt in s until e })
-                        cursor = cursor.plusMonths(1)
-                    }
-                    inSelectedMonth to byMonth
+                    val byMonth = domain.asSequence().filter { it.countsInNetExpense }
+                        .groupingBy { YearMonth.from(Instant.ofEpochMilli(it.occurredAt).atZone(zone)).toString() }
+                        .fold(0L) { sum, tx -> sum + tx.effectiveAmountCents }
+                    // 保留整个区间的流水，月度收支图需要历史月份的收入、退款和转账信息。
+                    domain to byMonth
                 }
             },
         db.ledgerExtrasDao().observeAllAaReceivables(),
@@ -786,16 +829,19 @@ class LedgerViewModel(
         },
     ) { base, (savingsSnap, expRange, savRange) ->
         val (txs, aaStatusById, netByMonth) = base.txBundle
-        val refundOriginIds = txs.mapNotNull { it.refundOfTxId }.distinct()
-        val originOccurredAtById = if (refundOriginIds.isEmpty()) {
-            emptyMap()
-        } else {
-            db.transactionDao().findByIds(refundOriginIds).associate { it.id to it.occurredAt }
+        val start = base.target.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = base.target.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val originIds = txs.mapNotNullTo(mutableSetOf()) { it.refundOfTxId }
+        val originOccurredAtById = txs.filter { it.id in originIds }.associateTo(mutableMapOf()) { it.id to it.occurredAt }
+        (originIds - originOccurredAtById.keys).chunked(800).forEach { ids ->
+            db.transactionDao().findByIds(ids).associateTo(originOccurredAtById) { it.id to it.occurredAt }
         }
         LedgerPresenter.present(
             accounts = base.accounts.map { it.toDomain() },
             categories = base.categories.associate { it.id to it.name },
-            transactions = txs,
+            // 月份列表、分类与总支出仍按原来的选中月切片统计。
+            transactions = StatsRules.within(txs, start, end),
+            cashflowTransactions = txs,
             month = base.target,
             filter = base.filter,
             nowMillis = System.currentTimeMillis(),

@@ -1,5 +1,6 @@
 package com.quietledger.app
 
+import android.app.Application
 import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -11,6 +12,7 @@ import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.feature.ledger.home.HomeViewModel
 import com.quietledger.app.feature.ledger.ledger.LedgerViewModel
 import com.quietledger.app.feature.settings.SettingsViewModel
+import com.quietledger.app.feature.settings.UpdateViewModel
 
 /**
  * 标准应用级依赖容器（零第三方 DI 框架）：
@@ -43,5 +45,9 @@ class AppContainer(private val appContext: Context) {
 
     val settingsViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer { SettingsViewModel(repo = backupRepository, db = database, appContext = appContext) }
+    }
+
+    val updateViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
+        initializer { UpdateViewModel(appContext.applicationContext as Application) }
     }
 }

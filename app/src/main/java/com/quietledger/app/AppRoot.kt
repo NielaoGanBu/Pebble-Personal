@@ -46,6 +46,8 @@ import com.quietledger.app.feature.settings.CapturePermissionsContent
 import com.quietledger.app.feature.settings.CsvImportSheet
 import com.quietledger.app.feature.settings.MerchantMemoryScreen
 import com.quietledger.app.feature.settings.SettingsContent; import com.quietledger.app.feature.settings.SettingsViewModel
+import com.quietledger.app.feature.settings.UpdateHost
+import com.quietledger.app.feature.settings.UpdateViewModel
 import com.quietledger.app.feature.settings.readRulesJson; import com.quietledger.app.feature.settings.rememberSettingsActions
 
 /**
@@ -74,6 +76,8 @@ fun AppRoot(
     val ledgerDetail by ledgerViewModel.detail.collectAsState()
     val settingsViewModel: SettingsViewModel = viewModel(factory = container.settingsViewModelFactory)
     val settingsState by settingsViewModel.state.collectAsState()
+    val updateViewModel: UpdateViewModel = viewModel(factory = container.updateViewModelFactory)
+    val updateState by updateViewModel.state.collectAsState()
     val merchantMemories by settingsViewModel.merchantMemories.collectAsState()
     val categories by settingsViewModel.categories.collectAsState()
     val accounts by settingsViewModel.accounts.collectAsState()
@@ -88,6 +92,7 @@ fun AppRoot(
     LaunchedEffect(context.applicationContext) {
         com.quietledger.app.core.work.AutoBackupRunner.reconcilePermissions(context.applicationContext)
     }
+    LaunchedEffect(updateViewModel) { updateViewModel.checkOnStartup() }
     var ledgerSubTab by rememberSaveable { mutableStateOf(LedgerSubTab.DETAILS) }
     val openCapture: () -> Unit = {
         showMerchantMemory = false
@@ -180,6 +185,7 @@ fun AppRoot(
                 captureWarning = captureWarningText(context)
                 QuietToastController.consumePendingOnResume()
                 settingsViewModel.checkAutoBackupOverdue()
+                updateViewModel.refreshInstallAuthorization()
                 if (AppTab.entries[current] == AppTab.INBOX) {
                     inboxViewModel.refresh()
                 }
@@ -346,7 +352,11 @@ fun AppRoot(
                             onOpenMerchantMemory = openMerchantMemory,
                             merchantMemoryCount = merchantMemories.size,
                             onOpenCsvImport = { showCsvImportSheet = true },
-                            onOpenAutoBackup = { showAutoBackupSheet = true })
+                            onOpenAutoBackup = { showAutoBackupSheet = true },
+                            updateStartupCheckEnabled = updateState.startupCheckEnabled,
+                            onToggleUpdateStartupCheck = updateViewModel::setStartupCheckEnabled,
+                            onCheckForUpdate = updateViewModel::checkFromSettings,
+                        )
                         if (showCsvImportSheet) {
                             CsvImportSheet(
                                 onPreview = settingsViewModel::previewCsvImport,
@@ -392,6 +402,7 @@ fun AppRoot(
             )
         }
         QuietToastHost()
+        if (updateState.showSheet) UpdateHost(updateState, updateViewModel)
     }
     // 切 Tab 时刷新收件箱（首页与账单页已改由 Room Flow 自动推送，无需手动 refresh）。
     LaunchedEffect(current) {

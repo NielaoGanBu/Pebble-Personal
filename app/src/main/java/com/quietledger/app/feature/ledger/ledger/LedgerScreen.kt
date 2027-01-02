@@ -384,6 +384,19 @@ fun LedgerContent(
                     )
                     Spacer(Modifier.height(Dimens.cardGap))
                 }
+                item(key = "ledger_stats_cashflow", contentType = "stats_cashflow") {
+                    MonthlyCashflowCard(
+                        bars = state.monthlyCashflow,
+                        currentMonthKey = state.monthKey,
+                        range = state.expenseChartRange,
+                        isDefaultRange = state.isDefaultExpenseChartRange,
+                        onOpenRangePicker = if (onSelectExpenseRange != null) {
+                            { rangePickerTarget = RangePickerTarget.EXPENSE }
+                        } else null,
+                        onResetRange = onResetExpenseRange,
+                    )
+                    Spacer(Modifier.height(Dimens.cardGap))
+                }
                 item(key = "ledger_stats_category", contentType = "stats_category") {
                     CategoryBreakdownCard(
                         items = if (isTotalMode) state.totalCategoryBreakdown else state.categoryBreakdown,
@@ -1932,6 +1945,7 @@ private fun SavingsFlowArrowGlyph(
 }
 
 /** 本月分类支出占比卡（全部有效分类）：支持右上角切换净支出/总支出与点击展开高频商户。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryBreakdownCard(
     items: List<CategorySpendModel>,
@@ -1945,12 +1959,11 @@ private fun CategoryBreakdownCard(
     var expandedId by remember(mode) { mutableStateOf<String?>(null) }
     QuietLedgerCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     QuietLedgerText(
                         if (isTotalMode) "本月分类总支出" else "本月分类净支出",
                         token = TypeTokens.captionStrong,
@@ -1962,8 +1975,6 @@ private fun CategoryBreakdownCard(
                         token = TypeTokens.caption2.copy(weight = 400),
                         color = colors.labelTertiary,
                         tabular = false,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(
@@ -2013,14 +2024,13 @@ private fun CategoryBreakdownCard(
                     }
                 }
             }
-            Row(
+            FlowRow(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.fill)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 QuietLedgerText(
                     if (isTotalMode) "本月总支出合计" else "本月净支出合计",
@@ -2060,11 +2070,13 @@ private fun CategoryBreakdownCard(
                             .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                            Spacer(Modifier.width(8.dp))
-                            QuietLedgerText(item.categoryName, token = TypeTokens.subheadline, color = colors.label,
-                                tabular = false, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                                Spacer(Modifier.width(8.dp))
+                                QuietLedgerText(item.categoryName, token = TypeTokens.subheadline, color = colors.label,
+                                    tabular = false, modifier = Modifier.padding(end = 6.dp))
+                            }
                             QuietLedgerText(
                                 "¥${Money.format(item.amountCents)} · ${"%.1f".format(item.percent)}%",
                                 token = TypeTokens.footnote.copy(weight = 600),
@@ -2096,6 +2108,7 @@ private fun CategoryBreakdownCard(
 }
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChartRangeHeader(
     title: String,
@@ -2105,22 +2118,18 @@ private fun ChartRangeHeader(
     onResetRange: (() -> Unit)?,
 ) {
     val colors = QuietLedgerTheme.colors
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
         QuietLedgerText(
             title,
             token = TypeTokens.captionStrong,
             color = colors.labelSecondary,
             tabular = false,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp),
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if (!isDefaultRange && onResetRange != null) {
                 val resetInteraction = remember { MutableInteractionSource() }
                 Box(
@@ -2189,6 +2198,176 @@ private fun ChartRangeHeader(
                 }
             }
         }
+    }
+}
+
+
+/** 月度收入/支出趋势卡。每个月保留一组收入与支出柱，空月份显示为零，点击后查看本月汇总。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MonthlyCashflowCard(
+    bars: List<MonthlyCashflowModel>,
+    currentMonthKey: String,
+    range: MonthRange,
+    isDefaultRange: Boolean,
+    onOpenRangePicker: (() -> Unit)?,
+    onResetRange: (() -> Unit)?,
+) {
+    val colors = QuietLedgerTheme.colors
+    val incomeColor = colors.green
+    val expenseColor = colors.blue
+    var selectedKey by remember(bars, currentMonthKey) {
+        mutableStateOf(
+            bars.lastOrNull { it.monthKey == currentMonthKey }?.monthKey
+                ?: bars.lastOrNull()?.monthKey.orEmpty(),
+        )
+    }
+    val selectedBar = bars.firstOrNull { it.monthKey == selectedKey } ?: bars.lastOrNull()
+    val maxValue = (bars.maxOfOrNull { maxOf(it.incomeCents, it.expenseCents) } ?: 0L).coerceAtLeast(1L)
+    val totalIncome = bars.sumOf { it.incomeCents }
+    val totalExpense = bars.sumOf { it.expenseCents }
+    val barWidth = when (bars.size) {
+        1 -> 42.dp
+        2 -> 36.dp
+        3 -> 30.dp
+        else -> 22.dp
+    }
+    val title = if (isDefaultRange) "近 6 个月收支趋势" else "月度收支趋势"
+
+    QuietLedgerCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ChartRangeHeader(
+                title = title,
+                range = range,
+                isDefaultRange = isDefaultRange,
+                onOpenRangePicker = onOpenRangePicker,
+                onResetRange = onResetRange,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CashflowLegendDot(color = incomeColor, label = "净收入")
+                CashflowLegendDot(color = expenseColor, label = "净支出")
+                QuietLedgerText(
+                    "转账不计入",
+                    token = TypeTokens.caption2,
+                    color = colors.labelTertiary,
+                    tabular = false,
+                )
+            }
+            if (bars.isEmpty()) {
+                QuietLedgerText("暂无区间数据", token = TypeTokens.footnote, color = colors.labelTertiary)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().height(144.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    bars.forEach { bar ->
+                        val isSelected = bar.monthKey == selectedBar?.monthKey
+                        fun fraction(cents: Long) = if (cents <= 0L) 0f else (cents.toFloat() / maxValue).coerceIn(0.035f, 1f)
+                        val incomeFraction = fraction(bar.incomeCents)
+                        val expenseFraction = fraction(bar.expenseCents)
+                        val incomeHeight by animateFloatAsState(
+                            targetValue = incomeFraction,
+                            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                            label = "income_bar_${bar.monthKey}",
+                        )
+                        val expenseHeight by animateFloatAsState(
+                            targetValue = expenseFraction,
+                            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                            label = "expense_bar_${bar.monthKey}",
+                        )
+                        val interaction = remember { MutableInteractionSource() }
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = Dimens.touchTargetMin)
+                                .semantics {
+                                    contentDescription = "${bar.monthKey} 净收入 ${Money.format(bar.incomeCents)}，净支出 ${Money.format(bar.expenseCents)}"
+                                }
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { selectedKey = bar.monthKey },
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Bottom,
+                        ) {
+                            Row(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(barWidth / 2)
+                                        .fillMaxHeight(incomeHeight)
+                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                        .background(if (isSelected) incomeColor else incomeColor.copy(alpha = 0.28f)),
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Box(
+                                    Modifier
+                                        .width(barWidth / 2)
+                                        .fillMaxHeight(expenseHeight)
+                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                        .background(if (isSelected) expenseColor else expenseColor.copy(alpha = 0.28f)),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            QuietLedgerText(
+                                bar.monthKey.takeLast(2).trimStart('0'),
+                                token = TypeTokens.caption2.copy(weight = if (isSelected) 700 else 500),
+                                color = if (isSelected) colors.label else colors.labelSecondary,
+                                tabular = false,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                selectedBar?.let { bar ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.fill)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val netSign = if (bar.netCents >= 0L) "+" else "−"
+                        QuietLedgerText(
+                            "${bar.monthKey}  净结余 $netSign¥${Money.format(abs(bar.netCents))}",
+                            token = TypeTokens.footnote.copy(weight = 650),
+                            color = if (bar.netCents >= 0L) incomeColor else colors.red,
+                            modifier = Modifier.tabularNumbers(),
+                        )
+                        QuietLedgerText(
+                            "净收入 ¥${Money.format(bar.incomeCents)} · 净支出 ¥${Money.format(bar.expenseCents)}",
+                            token = TypeTokens.footnote,
+                            color = colors.label,
+                            modifier = Modifier.tabularNumbers(),
+                        )
+                        if (bars.size > 1) {
+                            QuietLedgerText(
+                                "区间合计  净收入 ¥${Money.format(totalIncome)} · 净支出 ¥${Money.format(totalExpense)}",
+                                token = TypeTokens.caption2,
+                                color = colors.labelSecondary,
+                                modifier = Modifier.tabularNumbers(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CashflowLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        QuietLedgerText(label, token = TypeTokens.caption2, color = QuietLedgerTheme.colors.labelSecondary, tabular = false)
     }
 }
 

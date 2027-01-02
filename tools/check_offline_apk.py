@@ -38,7 +38,13 @@ def check(apk: Path, aapt2: Path) -> list[str]:
     permissions = re.findall(r"(?m)^uses-permission(?:-sdk-\d+)?: name='([^']+)'", info)
     if len(permissions) != len(re.findall(r"(?m)^\s*E: uses-permission\b", manifest)):
         problems.append("incomplete permission listing")
-    allowed = {
+    updater_permissions = {
+        "android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+    }
+    for permission in sorted(updater_permissions - set(permissions)):
+        problems.append("missing updater permission " + permission)
+    allowed = updater_permissions | {
         "android.permission.FOREGROUND_SERVICE", "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_SMS", "android.permission.USE_BIOMETRIC",
         "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.WAKE_LOCK",
@@ -56,6 +62,26 @@ def check(apk: Path, aapt2: Path) -> list[str]:
     if "moe.shizuku.manager.permission.API_V23" not in permissions:
         problems.append("missing Shizuku client permission")
     providers = re.findall(r"(?m)^[ \t]*E: provider\b[^\n]*\n((?:[ \t]*A: [^\n]*\n)+)", manifest)
+    # Follow the manifest resource ID even when aapt2 shortens Release XML filenames.
+    provider_blocks = re.findall(
+        r"(?m)^([ \t]*)E: provider\b[^\n]*\n((?:\1[ \t]+[^\n]*\n)+)", manifest)
+    updater = [block for _, block in provider_blocks if '="androidx.core.content.FileProvider"' in block]
+    paths = re.search(r"resource (0x[0-9a-fA-F]+) xml/file_paths\s+\(\) \(file\) (\S+) type=XML",
+                      dump("resources", str(apk)))
+    if len(updater) != 1 or not paths or any(not re.search(
+            r":" + key + r"(?:\(0x[0-9a-fA-F]+\))?=" + re.escape(value) + r"(?:\s|$)", updater[0])
+            for key, value in {
+                "authorities": '"' + package[1] + '.fileprovider"',
+                "exported": "false", "grantUriPermissions": "true",
+                "name": '"android.support.FILE_PROVIDER_PATHS"', "resource": "@" + paths[1],
+            }.items()):
+        problems.append("missing or incorrectly protected update FileProvider")
+    else:
+        config = dump("xmltree", str(apk), "--file", paths[2])
+        if (re.findall(r"(?m)^\s*E: (\S+)", config) != ["paths", "cache-path"]
+                or not re.search(r'(?m)^\s*A: path="updates/?"', config)
+                or 'A: name="update_cache"' not in config):
+            problems.append("update FileProvider must only expose cache/updates")
     shizuku = [p for p in providers if '="rikka.shizuku.ShizukuProvider"' in p]
     expected = {
         "authorities": '"' + package[1] + '.shizuku"',

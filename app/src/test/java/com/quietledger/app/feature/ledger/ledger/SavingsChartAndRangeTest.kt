@@ -3,12 +3,18 @@ package com.quietledger.app.feature.ledger.ledger
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
+import com.quietledger.app.core.model.ReviewStatus
+import com.quietledger.app.core.model.Transaction
+import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.ledger.home.SavingsFundRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -142,6 +148,75 @@ class SavingsChartAndRangeTest {
     }
 
     @Test
+    fun monthlyCashflowUsesLocalizedMonthsAndKeepsEmptyMonths() {
+        val range = MonthRange(YearMonth.of(2026, 1), YearMonth.of(2026, 3))
+        val bars = LedgerPresenter.monthlyCashflow(
+            range = range,
+            transactions = emptyList(),
+            currentMonth = YearMonth.of(2026, 3),
+            zone = shanghai,
+        )
+
+        assertEquals(listOf("1月", "2月", "3月"), bars.map { it.label })
+        assertEquals(listOf(0L, 0L, 0L), bars.map { it.incomeCents })
+        assertEquals(listOf(0L, 0L, 0L), bars.map { it.expenseCents })
+        assertTrue(bars.last().isCurrent)
+    }
+
+    @Test
+    fun monthlyCashflowFollowsRefundAndTransferStatisticsSemantics() {
+        fun at(year: Int, month: Int, day: Int): Long =
+            java.time.LocalDate.of(year, month, day).atStartOfDay(shanghai).toInstant().toEpochMilli()
+        fun tx(
+            id: Long,
+            type: TxType,
+            amount: Long,
+            effective: Long = amount,
+            at: Long,
+            refundOf: Long? = null,
+            excluded: Boolean = false,
+            target: Long? = null,
+        ) = Transaction(
+            id = id,
+            type = type,
+            amountCents = amount,
+            effectiveAmountCents = effective,
+            accountId = 1L,
+            targetAccountId = target,
+            categoryId = "daily",
+            reviewStatus = ReviewStatus.USER_CONFIRMED,
+            refundOfTxId = refundOf,
+            excludeFromStats = excluded,
+            occurredAt = at,
+            createdAt = at,
+        )
+
+        val origin = tx(1L, TxType.EXPENSE, 10_000L, effective = 7_000L, at = at(2026, 1, 8))
+        val sameMonthRefund = tx(2L, TxType.INCOME, 3_000L, effective = 0L, at = at(2026, 1, 20), refundOf = origin.id)
+        val ordinaryIncome = tx(3L, TxType.INCOME, 2_000L, at = at(2026, 1, 25))
+        val crossMonthRefund = tx(4L, TxType.INCOME, 2_000L, effective = 0L, at = at(2026, 2, 2), refundOf = origin.id)
+        val febExpense = tx(5L, TxType.EXPENSE, 4_000L, at = at(2026, 2, 4))
+        val internalTransfer = tx(6L, TxType.TRANSFER, 90_000L, effective = 0L, at = at(2026, 2, 10), target = 2L)
+        val excludedIncome = tx(7L, TxType.INCOME, 80_000L, at = at(2026, 2, 12), excluded = true)
+
+        val bars = LedgerPresenter.monthlyCashflow(
+            range = MonthRange(YearMonth.of(2026, 1), YearMonth.of(2026, 2)),
+            transactions = listOf(origin, sameMonthRefund, ordinaryIncome, crossMonthRefund, febExpense, internalTransfer, excludedIncome),
+            currentMonth = YearMonth.of(2026, 2),
+            zone = shanghai,
+        )
+
+        assertEquals(2, bars.size)
+        assertEquals(2_000L, bars[0].incomeCents)
+        assertEquals(7_000L, bars[0].expenseCents)
+        assertEquals(-5_000L, bars[0].netCents)
+        assertEquals(2_000L, bars[1].incomeCents)
+        assertEquals(4_000L, bars[1].expenseCents)
+        assertEquals(-2_000L, bars[1].netCents)
+        assertTrue(bars[1].isCurrent)
+    }
+
+    @Test
     fun ledgerContentRendersSavingsTabWithoutCrash() {
         val state = sampleChartState()
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -188,8 +263,38 @@ class SavingsChartAndRangeTest {
             }
         }
         val texts = semanticsTexts(activity).joinToString(" | ")
+        assertTrue("未渲染月度收支趋势：$texts", texts.contains("月度收支趋势") || texts.contains("近 6 个月收支趋势"))
         assertTrue("未渲染月度存款统计：$texts", texts.contains("月度存款统计"))
         assertTrue("未渲染区间胶囊：$texts", texts.contains("2026.09–2026.12"))
+    }
+
+    @Test
+    @Config(qualifiers = "land")
+    fun statsChartsSurviveLandscapeAndLargeFontLayout() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
+                QuietLedgerTheme {
+                    LedgerContent(
+                        state = sampleChartState(),
+                        onPrevMonth = {},
+                        onNextMonth = {},
+                        onSelectFilter = {},
+                        onOpenTx = {},
+                        onOpenSettings = {},
+                        selectedSubTab = LedgerSubTab.STATS,
+                        onSelectSubTab = {},
+                        onSelectExpenseRange = {},
+                        onResetExpenseRange = {},
+                        onSelectSavingsRange = {},
+                        onResetSavingsRange = {},
+                    )
+                }
+            }
+        }
+        val texts = semanticsTexts(activity, width = 2400, height = 1080).joinToString(" | ")
+        assertTrue("大字体横屏未渲染月度收支趋势：$texts", texts.contains("月度收支趋势"))
+        assertTrue("大字体横屏未渲染分类统计：$texts", texts.contains("本月分类净支出"))
     }
 
     private fun sampleChartState(): LedgerUiState {
@@ -209,6 +314,12 @@ class SavingsChartAndRangeTest {
                 MonthlyExpenseBarModel("2026-11", "11月", 90_000L, -25f, false),
                 MonthlyExpenseBarModel("2026-12", "12月", 100_000L, 11.1f, true),
             ),
+            monthlyCashflow = listOf(
+                MonthlyCashflowModel("2026-09", "9月", 100_000L, 80_000L, 20_000L, false),
+                MonthlyCashflowModel("2026-10", "10月", 120_000L, 120_000L, 0L, false),
+                MonthlyCashflowModel("2026-11", "11月", 70_000L, 90_000L, -20_000L, false),
+                MonthlyCashflowModel("2026-12", "12月", 150_000L, 100_000L, 50_000L, true),
+            ),
             expenseChartRange = sampleRange,
             isDefaultExpenseChartRange = false,
             savingsBars = listOf(
@@ -227,13 +338,13 @@ class SavingsChartAndRangeTest {
         )
     }
 
-    private fun semanticsTexts(activity: ComponentActivity): List<String> {
+    private fun semanticsTexts(activity: ComponentActivity, width: Int = 1080, height: Int = 2400): List<String> {
         shadowOf(Looper.getMainLooper()).idle()
         activity.window.decorView.measure(
-            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
         )
-        activity.window.decorView.layout(0, 0, 1080, 2400)
+        activity.window.decorView.layout(0, 0, width, height)
         shadowOf(Looper.getMainLooper()).idle()
         val compose = composeView(activity.window.decorView) ?: return emptyList()
         val owner = callByName(compose, "getSemanticsOwner") ?: return emptyList()

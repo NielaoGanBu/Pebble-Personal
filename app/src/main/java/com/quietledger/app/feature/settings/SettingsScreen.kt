@@ -49,7 +49,7 @@ object SettingsSpec {
     val DIVIDER_INSET = ROW_PADDING_X + ICON + ROW_GAP
 }
 /** 设置页可触发动作；UI 只把用户意图翻译为 SAF 请求。 */
-enum class SettingsAction { BACKUP, RESTORE, AUTO_BACKUP, EXPORT_CSV, IMPORT_CSV, ABOUT, OPEN_CAPTURE, OPEN_MERCHANT_MEMORY, RELEASE_NOTES }
+enum class SettingsAction { BACKUP, RESTORE, AUTO_BACKUP, EXPORT_CSV, IMPORT_CSV, ABOUT, OPEN_CAPTURE, OPEN_MERCHANT_MEMORY, RELEASE_NOTES, CHECK_UPDATE }
 /** 一行设置项：图标 + 标题 + 可选说明 + 可选当前值 + chevron。 */
 data class SettingsRow(
     val title: String, val glyph: GlyphKind, val tint: LedgerTint, val action: SettingsAction,
@@ -304,7 +304,7 @@ class SettingsViewModel(
         }
     }
 }
-/** 「我的」页：记账 / 备份与导出 / 恢复 / 关于 四组列表，全程零存储权限。 */
+/** 「我的」页包含记账、备份与导出、恢复、应用更新和关于等设置，全程零存储权限。 */
 @Composable
 fun SettingsContent(
     state: SettingsUiState, onAction: (SettingsAction) -> Unit, onDismissToast: () -> Unit,
@@ -318,6 +318,11 @@ fun SettingsContent(
     onOpenCsvImport: (() -> Unit)? = null,
     /** 打开「自动备份」配置弹窗：null 时隐藏入口（保持既有用例兼容）。 */
     onOpenAutoBackup: (() -> Unit)? = null,
+    /** 手动检查 GitHub 正式版更新。null 时隐藏更新分组。 */
+    onCheckForUpdate: (() -> Unit)? = null,
+    /** 启动时检查更新开关。 */
+    updateStartupCheckEnabled: Boolean = false,
+    onToggleUpdateStartupCheck: ((Boolean) -> Unit)? = null,
 ) {
     val colors = QuietLedgerTheme.colors
     var showPrivacySheet by remember { mutableStateOf(false) }
@@ -381,6 +386,41 @@ fun SettingsContent(
                     handleAction(SettingsAction.RESTORE)
                 }
             }
+            if (onCheckForUpdate != null && onToggleUpdateStartupCheck != null) {
+                SettingsGroup("应用更新", footer = "检查和下载时访问 GitHub，不上传账本数据。下载和安装均需确认。") {
+                    SettingsRowView(
+                        SettingsRow(
+                            "检查更新",
+                            GlyphKind.GIFT,
+                            LedgerTint.BLUE,
+                            SettingsAction.CHECK_UPDATE,
+                            subtitle = "从 GitHub Releases 获取正式版",
+                        ),
+                        onCheckForUpdate,
+                    )
+                    SettingsDivider()
+                    SettingsLine(
+                        title = "启动时检查更新",
+                        subtitle = "默认关闭，开启后每 24 小时最多检查一次",
+                        glyph = GlyphKind.GIFT,
+                        tint = LedgerTint.TEAL,
+                        modifier = Modifier.toggleable(
+                            value = updateStartupCheckEnabled,
+                            role = Role.Switch,
+                            onValueChange = onToggleUpdateStartupCheck,
+                        ),
+                    ) {
+                        Switch(
+                            checked = updateStartupCheckEnabled,
+                            onCheckedChange = null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.white,
+                                checkedTrackColor = QuietLedgerTheme.accentFill,
+                            ),
+                        )
+                    }
+                }
+            }
             SettingsGroup("关于") {
                 SettingsRowView(SettingsRow("更新说明", GlyphKind.GIFT, LedgerTint.BLUE, SettingsAction.RELEASE_NOTES)) {
                     handleAction(SettingsAction.RELEASE_NOTES)
@@ -438,7 +478,7 @@ private fun PrivacyAboutSheet(onDismiss: () -> Unit) {
             QuietLedgerText(
                 "账本与操作诊断记录保存在本机。操作诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份使用口令加密，CSV 为明文。请妥善保管文件和口令。\n\n" +
                     "授权后仅从支持的通知和银行新短信提取交易信息。短信按服务号过滤，不读取历史收件箱。微信、支付宝和招行不再读取页面。可关闭短信记账，在系统设置撤销通知使用权。开机恢复和断线重连均可关闭，不能恢复已撤销的权限。\n\n" +
-                    "Pebble 没有联网或查看网络状态的权限。支付应用仍可能需要联网。选择云盘作为备份或导出位置时，文件可由对应的存储服务同步。",
+                    "仅检查更新和下载时查看网络状态、访问 GitHub。服务端可见 IP 地址和请求的资源，不上传账本、短信、通知或备份。启动检查默认关闭。安装更新需你授权并在系统中确认，可随时撤销安装未知应用权限。选择云盘作为备份或导出位置时，文件可由对应的存储服务同步。",
                 token = TypeTokens.footnote,
                 color = colors.labelSecondary,
                 tabular = false,
@@ -773,7 +813,7 @@ fun rememberSettingsActions(viewModel: SettingsViewModel, rulesJson: String): (S
             SettingsAction.BACKUP -> files.backup()
             SettingsAction.RESTORE -> files.restore()
             SettingsAction.EXPORT_CSV -> if (!files.busy) confirmCsv = true
-            SettingsAction.RELEASE_NOTES -> Unit
+            SettingsAction.RELEASE_NOTES, SettingsAction.CHECK_UPDATE -> Unit
             SettingsAction.ABOUT -> viewModel.dismissToast()
             // 「采集与权限」/「商户分类记忆」/「自动备份」/「增量导入账单」由外部导航或弹层回调接管。
             SettingsAction.OPEN_CAPTURE, SettingsAction.OPEN_MERCHANT_MEMORY, SettingsAction.AUTO_BACKUP, SettingsAction.IMPORT_CSV -> Unit
