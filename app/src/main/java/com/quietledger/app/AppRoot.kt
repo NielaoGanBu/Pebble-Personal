@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -103,6 +104,7 @@ fun AppRoot(
     }
     var captureWarning by remember { mutableStateOf(captureWarningText(context)) }
     val currentTab = AppTab.entries[current]
+    val pager = rememberPagerState(initialPage = current) { AppTab.entries.size }
     val selectTab: (AppTab) -> Unit = { tab ->
         ledgerSubTab = nextLedgerSubTabForTabSelection(tab, ledgerSubTab)
         current = tab.ordinal
@@ -190,13 +192,14 @@ fun AppRoot(
         Scaffold(Modifier.fillMaxSize(), containerColor = colors.bgGrouped,
             bottomBar = {
                 if (!showingSubpage && !showLedgerSearch) {
-                    QuietLedgerTabBar(currentTab, inboxState.pendingCount, selectTab)
+                    QuietLedgerTabBar(currentTab, inboxState.pendingCount, pager, selectTab)
                 }
             },
         ) { inner ->
             TabPage(inner, if (showingSubpage) null else currentTab,
                 swipeEnabled = !showLedgerSearch && !showCsvImportSheet && !showAutoBackupSheet,
                 onSelect = selectTab,
+                pager = pager,
             ) { page ->
                 if (showCapturePermissions) {
                     CapturePermissionsContent(onBack = closeCapture)
@@ -469,6 +472,7 @@ internal fun TabPage(
     tab: AppTab?,
     swipeEnabled: Boolean = true,
     onSelect: (AppTab) -> Unit = {},
+    pager: PagerState = rememberPagerState(initialPage = tab?.ordinal ?: 0) { AppTab.entries.size },
     content: @Composable (AppTab?) -> Unit,
 ) {
     val states = rememberSaveableStateHolder()
@@ -477,13 +481,17 @@ internal fun TabPage(
             content(null)
             return@Box
         }
-        val pager = rememberPagerState(initialPage = tab.ordinal) { AppTab.entries.size }
         val select by rememberUpdatedState(onSelect)
         // 底栏、返回键和小组件直接定位。仅在翻页停稳后提交手势，避免中途刷新经过的页面。
         LaunchedEffect(tab, pager) {
-            if (pager.currentPage != tab.ordinal || pager.isScrollInProgress) pager.scrollToPage(tab.ordinal)
-            snapshotFlow { pager.settledPage }.collect { page ->
-                if (page != tab.ordinal) select(AppTab.entries[page])
+            if (pager.currentPage != tab.ordinal || pager.currentPageOffsetFraction != 0f || pager.isScrollInProgress) {
+                pager.scrollToPage(tab.ordinal)
+            }
+            // 松手转入惯性时 settledPage 可能已经变化，此时页面还没有对齐。
+            snapshotFlow {
+                if (pager.isScrollInProgress || pager.currentPageOffsetFraction != 0f) null else pager.settledPage
+            }.collect { page ->
+                if (page != null && page != tab.ordinal) select(AppTab.entries[page])
             }
         }
         HorizontalPager(
