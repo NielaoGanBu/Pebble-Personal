@@ -1,4 +1,4 @@
-package com.quietledger.app.feature.capture.accessibility
+package com.quietledger.app.feature.capture.review
 
 import android.content.Context
 import android.util.Log

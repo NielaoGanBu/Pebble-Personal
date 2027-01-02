@@ -29,7 +29,7 @@ import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.accessibility.AlipayBillWriter
 import com.quietledger.app.feature.capture.accessibility.CampusLedgerWriter
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.core.engine.cmb.CmbBillRow
 import com.quietledger.app.feature.ledger.ledger.LedgerViewModel
 import com.quietledger.app.feature.ledger.ledger.BudgetMode
@@ -513,7 +513,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(t, 15_000L, "转账-示例云杉(4601)#CMB_IN", 0),
             ),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(db, rows, rulesJson, t + 5_000L)
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(db, rows, rulesJson, t + 5_000L)
         assertEquals(1, out.inserted)
         assertEquals(1, out.merged)
 
@@ -668,7 +668,7 @@ class CmbAlipayCampusChainTest {
             needsManualReview = false,
             dedupHash = DedupHash.txHashWithSeq(t, 100L, "朝朝宝赎回#CMB_IN", 0),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(db, listOf(row), rulesJson, t + 1_000L)
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(db, listOf(row), rulesJson, t + 1_000L)
         assertEquals(0, out.inserted)
 
         // 无需重启即刻 IGNORED + INCOME（保留 +¥1.00，不动余额，不计支出/收入）
@@ -718,7 +718,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(t, 15_000L, "转账-姓名 4601#CMB_IN", 0),
             ),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(db, rows, rulesJson, t + 2_000L)
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(db, rows, rulesJson, t + 2_000L)
         assertEquals(1, out.inserted)
         assertEquals(1, out.merged)
 
@@ -768,7 +768,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(t + 60_000L, 6_270L, "银联转账(云闪付)#CMB_IN", 0),
             ),
         )
-        com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(db, cmbRows, rulesJson, t + 90_000L)
+        com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(db, cmbRows, rulesJson, t + 90_000L)
 
         // 3. 支付宝无配对「余额充值 +1.00」-> 降级为 INCOME 且余额 +1.00
         val aliRow = AlipayBillPageParser.Row(
@@ -841,7 +841,7 @@ class CmbAlipayCampusChainTest {
             needsManualReview = false,
             dedupHash = DedupHash.txHashWithSeq(t + 10_000L, 100L, "东北大学", 0),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
             db, listOf(queryRow), rulesJson, t + 15_000L,
         )
         assertEquals(0, out.inserted)
@@ -892,7 +892,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(t, 15_000L, "转账-姓名(9999)", 0),
             ),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
             db, rows, rulesJson, t + 5_000L,
         )
         assertEquals(1, out.inserted)
@@ -950,7 +950,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(queryTime, 2064L, "示例市春日区山野食堂砂锅饭…", 0),
             ),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
             db, rows, rulesJson, queryTime + 60_000L,
         )
         assertEquals(0, out.inserted)
@@ -1003,7 +1003,7 @@ class CmbAlipayCampusChainTest {
                 dedupHash = DedupHash.txHashWithSeq(queryTime, 2064L, "示例市春日区山野食堂砂锅饭…", 0),
             ),
         )
-        val out = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+        val out = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
             db, rows, rulesJson, queryTime + 60_000L,
         )
         assertEquals(0, out.inserted)
@@ -1457,7 +1457,7 @@ class CmbAlipayCampusChainTest {
         db.accountDao().updateBalance(main.id, 9000L, time)
         val home = com.quietledger.app.feature.ledger.home.HomeViewModel(db, zone)
         val other = home.addManualBankCardInTx("储蓄", "招商银行", "9999").accountId!!
-        val writer = com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+        val writer = com.quietledger.app.feature.capture.review.CmbBillWriter
         fun row(id: Int, suffix: String?, name: String = "商店$id") =
             com.quietledger.app.core.engine.cmb.CmbBillRow(
                 merchantRaw = name, amountCents = 100L + id, isCredit = false,
@@ -1488,7 +1488,7 @@ class CmbAlipayCampusChainTest {
 
             val baseT = ts(2026, 12, 1, 10, 0, 0)
             // 无银行卡时，缺尾号的招行 银行流水 必须安全跳过，不崩不写脏账
-            val skippedWhenEmpty = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+            val skippedWhenEmpty = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
                 freshDb,
                 listOf(
                     com.quietledger.app.core.engine.cmb.CmbBillRow(
@@ -1604,7 +1604,7 @@ class CmbAlipayCampusChainTest {
 
             // 6. 银行流水 漏识尾号时动态回退到用户唯一启用的招商银行卡
             val tQuery = baseT + 600_000L
-            val queryOut = com.quietledger.app.feature.capture.accessibility.CmbBillWriter.writeBankRows(
+            val queryOut = com.quietledger.app.feature.capture.review.CmbBillWriter.writeBankRows(
                 freshDb,
                 listOf(
                     com.quietledger.app.core.engine.cmb.CmbBillRow(

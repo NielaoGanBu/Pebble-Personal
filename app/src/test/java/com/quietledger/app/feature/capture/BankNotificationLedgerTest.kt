@@ -27,7 +27,7 @@ import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.BankNotificationLedger.Outcome
 import com.quietledger.app.feature.capture.accessibility.AlipayBillWriter
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -230,6 +230,7 @@ class BankNotificationLedgerTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val controller = Robolectric.buildService(LedgerNotificationListener::class.java)
         val listener = controller.get()
+        listener.connectForTest()
         LedgerCaptureBridge.install(db)
         try {
             fun send(pkg: String, id: Int, builder: Notification.Builder) {

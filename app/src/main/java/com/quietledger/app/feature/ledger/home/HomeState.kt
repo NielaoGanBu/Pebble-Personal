@@ -14,12 +14,7 @@ import com.quietledger.app.core.model.Account; import com.quietledger.app.core.m
 import com.quietledger.app.core.model.AccountType; import com.quietledger.app.core.model.BudgetConfig
 import com.quietledger.app.core.model.LedgerZone; import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.Transaction; import com.quietledger.app.core.model.TxType
-import com.quietledger.app.core.database.BankCardLookup
-import com.quietledger.app.feature.capture.accessibility.WalletSyncCoordinator
-import com.quietledger.app.feature.capture.accessibility.WalletSyncTarget
 import com.quietledger.app.feature.ledger.common.LiabilityWallet
-import com.quietledger.app.feature.ledger.common.QuietToastController
-import com.quietledger.app.feature.ledger.common.ToastTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -47,8 +42,6 @@ data class WalletCardModel(
     val isEnabled: Boolean = true,
     /** 首页「银行卡汇总」聚合卡：当本地启用多张银行卡时，首页合为一张入口卡，点入弹窗看各卡尾号与筛选。 */
     val isBankSummary: Boolean = false,
-    /** 非空时在卡片右上角显示「同步」入口并对应触发该端自动巡检。 */
-    val syncTarget: WalletSyncTarget? = null,
     /** 是否为「存款基金」虚拟信封卡：仅该卡点击弹出双输入框，且不计入总净资产。 */
     val isSavingsFund: Boolean = false,
 )
@@ -58,12 +51,6 @@ data class TodayRowModel(
     val type: TxType, val categoryId: String, val isIgnored: Boolean,
     val fullyRefunded: Boolean = false, val partialRefundText: String? = null,
 )
-data class WeChatBalanceMismatchPrompt(
-    val accountId: Long,
-    val observedBalanceCents: Long,
-    val recordedBalanceCents: Long?,
-)
-
 data class HomeUiState(
     val loading: Boolean = true, val dateLabel: String = "", val pendingCount: Int = 0,
     val quota: BudgetCalculator.Outcome = BudgetCalculator.Outcome.NotConfigured,
@@ -73,10 +60,8 @@ data class HomeUiState(
     val liability: WalletCardModel? = null,
     /** 「管理账户」弹层数据源：含未启用的花呗，`isEnabled` 表达开关状态。 */
     val accounts: List<WalletCardModel> = emptyList(),
-    /** 消费一次后清空的钱包同步提示。 */
+    /** 消费一次后清空的钱包操作提示。 */
     val syncHint: String? = null,
-    /** 微信钱包余额与账本现有余额不一致时的核对提醒弹窗数据；null 表示无差异或未抓到。 */
-    val wechatBalanceMismatchPrompt: WeChatBalanceMismatchPrompt? = null,
     /** 「记一笔」弹层的分类选项（id → 展示名），顺序与 `categories.sort_order` 一致。 */
     val categoryOptions: List<Pair<String, String>> = emptyList(),
     /** 已启用的银行卡明细列表（仅 0~1 张时为空或单项；多张时供首页汇总卡弹层按尾号展示/跳转）。 */
@@ -138,19 +123,13 @@ object HomePresenter {
         val byId = accounts.associateBy { it.id }
         val enabledAssets = accounts.filter { it.isEnabled && it.kind == AccountKind.ASSET }.sortedBy { it.id }
         val rawBankCardModels = enabledAssets.filter { it.type == AccountType.BANK_CARD }.map {
-            WalletCardModel(it.id, it.name, it.balanceCents, it.type.name, subtitleOf(it), isCampus = false,
-                syncTarget = if (BankCardLookup.isCmbBankCard(it)) WalletSyncTarget.BANK_CARD else null)
+            WalletCardModel(it.id, it.name, it.balanceCents, it.type.name, subtitleOf(it), isCampus = false)
         }
         val bankCardModels = BankCardOrderStore.sortCards(rawBankCardModels, bankCardOrder)
         val otherWalletModels = enabledAssets.filter { it.type != AccountType.BANK_CARD }.map {
-            val target = when (it.type) {
-                AccountType.WECHAT_BALANCE -> WalletSyncTarget.WECHAT
-                AccountType.ALIPAY_BALANCE -> WalletSyncTarget.ALIPAY
-                else -> null
-            }
             val name = if (it.type == AccountType.CAMPUS_CARD && it.name == "智慧东大校园卡") "校园卡" else it.name
             WalletCardModel(it.id, name, it.balanceCents, it.type.name, subtitleOf(it),
-                it.type == AccountType.CAMPUS_CARD, syncTarget = target)
+                it.type == AccountType.CAMPUS_CARD)
         }
         val savingsSubtitle = if (savingsRecords.isNotEmpty()) {
             "纯手动管理 · 共 ${savingsRecords.size} 笔记录"
@@ -164,7 +143,6 @@ object HomePresenter {
             typeName = "SAVINGS_FUND",
             subtitle = if (savingsProblem == null) savingsSubtitle else "记录异常 · 点击恢复",
             isCampus = false,
-            syncTarget = null,
             isSavingsFund = true,
         )
         val walletModels = buildList {
@@ -186,7 +164,6 @@ object HomePresenter {
                         ),
                         isCampus = false,
                         isBankSummary = true,
-                        syncTarget = bankCardModels.firstNotNullOfOrNull { it.syncTarget },
                     ),
                 )
             } else {
@@ -310,7 +287,6 @@ class HomeViewModel(
     fun refreshDate() { dateRefresh.value++ }
 
     private val syncHintFlow = MutableStateFlow<String?>(null)
-    private val wechatBalanceMismatchFlow = MutableStateFlow<WeChatBalanceMismatchPrompt?>(null)
     private val savingsSnapshotFlow: StateFlow<SavingsFundStore.Snapshot> =
         if (appContext != null) {
             flow {
@@ -369,27 +345,12 @@ class HomeViewModel(
         ui.copy(pendingCount = count)
     }.combine(syncHintFlow) { ui, hint ->
         ui.copy(syncHint = hint)
-    }.combine(wechatBalanceMismatchFlow) { ui, mismatch ->
-        ui.copy(wechatBalanceMismatchPrompt = mismatch)
     }.flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = HomeUiState(),
         )
-
-    fun dismissWeChatBalanceMismatch() {
-        wechatBalanceMismatchFlow.value = null
-    }
-
-    private suspend fun checkWeChatBalanceMismatch(observedBalanceCents: Long?) {
-        if (observedBalanceCents == null) return
-        val wechatAccount = withContext(Dispatchers.IO) {
-            db.accountDao().findByAccountKey("WECHAT_BALANCE")
-                ?: db.accountDao().getEnabled().firstOrNull { it.type == AccountType.WECHAT_BALANCE }
-        }
-        wechatBalanceMismatchFlow.value = evaluateWeChatBalanceMismatch(wechatAccount, observedBalanceCents)
-    }
 
     fun clearSyncHint() { syncHintFlow.value = null }
 
@@ -398,97 +359,6 @@ class HomeViewModel(
         val distinct = orderedIds.distinct()
         bankCardOrderFlow.value = distinct
         appContext?.let { BankCardOrderStore.saveOrder(it, distinct) }
-    }
-
-    private val syncBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    fun syncWallet(context: android.content.Context, target: WalletSyncTarget, deepSync: Boolean = false) {
-        if (!syncBusy.compareAndSet(false, true)) {
-            syncHintFlow.value = SYNC_RUNNING
-            return
-        }
-        viewModelScope.launch {
-            try {
-                if (deepSync) {
-                    QuietToastController.show(if (target == WalletSyncTarget.ALIPAY) "正在深度核对支付宝账单…" else "正在深度补账，将完整翻页检查漏单…")
-                } else {
-                    syncHintFlow.value = when (target) {
-                        WalletSyncTarget.BANK_CARD -> "正在查询招行交易，请按招行提示完成验证"
-                        WalletSyncTarget.WECHAT -> "正在自动同步微信账单…"
-                        else -> "正在同步${target.label}…"
-                    }
-                }
-                val appCtx = context.applicationContext
-                val result = withContext(Dispatchers.IO) {
-                    WalletSyncCoordinator.syncSingle(appCtx, db, target, deepSync = deepSync)
-                }
-                if (result.target == WalletSyncTarget.WECHAT) {
-                    checkWeChatBalanceMismatch(result.observedBalanceCents)
-                }
-                if (result.abortedByUserLeave) {
-                    QuietToastController.showOrQueueForResume(
-                        isForeground = QuietLedgerApp.isForeground,
-                        message = result.summary,
-                        tone = ToastTone.WARNING,
-                    )
-                } else {
-                    if (result.started) {
-                        WalletSyncCoordinator.bringAppToForeground(appCtx)
-                    }
-                    syncHintFlow.value = result.summary
-                    QuietToastController.show(result.summary)
-                }
-            } finally {
-                syncBusy.set(false)
-            }
-        }
-    }
-
-    fun syncAll(context: android.content.Context) {
-        if (!syncBusy.compareAndSet(false, true)) {
-            syncHintFlow.value = SYNC_RUNNING
-            return
-        }
-        viewModelScope.launch {
-            try {
-                val appCtx = context.applicationContext
-                val results = withContext(Dispatchers.IO) {
-                    val targets = WalletSyncCoordinator.enabledTargets(db.accountDao().getEnabled())
-                    if (targets.isEmpty()) return@withContext emptyList<WalletSyncCoordinator.StepResult>()
-                    WalletSyncCoordinator.syncAllSequential(
-                        targets = targets,
-                        onStepStart = { target, idx, total ->
-                            syncHintFlow.value = "正在顺序同步 ($idx/$total)：${target.label}…"
-                        },
-                    ) { target ->
-                        WalletSyncCoordinator.syncSingle(appCtx, db, target, timeoutMs = WalletSyncCoordinator.batchTimeout(target))
-                    }
-                }
-                if (results.isEmpty()) {
-                    syncHintFlow.value = WalletSyncCoordinator.NO_TARGETS
-                    QuietToastController.show(WalletSyncCoordinator.NO_TARGETS)
-                    return@launch
-                }
-                results.firstOrNull { it.target == WalletSyncTarget.WECHAT }?.let { wechatRes ->
-                    checkWeChatBalanceMismatch(wechatRes.observedBalanceCents)
-                }
-                val summary = WalletSyncCoordinator.summarizeAll(results)
-                val userLeft = results.any { it.abortedByUserLeave }
-                if (userLeft) {
-                    QuietToastController.showOrQueueForResume(
-                        isForeground = QuietLedgerApp.isForeground,
-                        message = summary,
-                        tone = ToastTone.WARNING,
-                    )
-                } else {
-                    WalletSyncCoordinator.bringAppToForeground(appCtx)
-                    syncHintFlow.value = summary
-                    QuietToastController.show(summary)
-                }
-            } finally {
-                syncBusy.set(false)
-            }
-        }
     }
 
     /**
@@ -750,7 +620,6 @@ class HomeViewModel(
         /** 只看近 40 天：今日与当月支出足够，避免整库读入内存。 */
         private const val LOOKBACK_MS = 40L * 24L * 60L * 60L * 1000L
         private const val LOOKAHEAD_MS = 24L * 60L * 60L * 1000L
-        const val SYNC_RUNNING = "同步已在进行中"
         fun toAccount(e: AccountEntity): Account = Account(
             id = e.id, name = e.name, type = e.type, kind = e.kind, accountKey = e.accountKey,
             bankName = e.bankName, cardLast4 = e.cardLast4, balanceCents = e.balanceCents,
@@ -777,19 +646,5 @@ class HomeViewModel(
             monthKey = e.monthKey, monthlyLimitCents = e.monthlyLimitCents,
             fixedReserveCents = e.fixedReserveCents, updatedAt = e.updatedAt,
         )
-
-        /** 对比微信实抓余额与账本现有余额：不一致（含账本尚未初始化）时产出弹窗数据，相等则返回 null。 */
-        fun evaluateWeChatBalanceMismatch(
-            wechatAccount: AccountEntity?,
-            observedBalanceCents: Long?,
-        ): WeChatBalanceMismatchPrompt? {
-            if (wechatAccount == null || observedBalanceCents == null) return null
-            if (wechatAccount.balanceCents == observedBalanceCents) return null
-            return WeChatBalanceMismatchPrompt(
-                accountId = wechatAccount.id,
-                observedBalanceCents = observedBalanceCents,
-                recordedBalanceCents = wechatAccount.balanceCents,
-            )
-        }
     }
 }

@@ -11,10 +11,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 本次操作仅持有枚举快照。无障碍、采集开关和其他应用没有对应操作。 */
+/** 本次操作仅持有枚举快照。采集开关和其他应用没有对应操作。 */
 internal enum class GrantItem(val title: String, val purpose: String, val code: Int) {
     SMS("接收短信", "允许接收新短信，用于银行动账识别。若原记账开关已开，授权后会恢复接收。", 1),
-    POST("发送通知", "允许 Pebble 发送核对、掉线和备份失败提醒，不能读取其他应用的通知。", 2),
+    POST("发送通知", "允许 Pebble 发送状态通知、核对、掉线和备份失败提醒，不能读取其他应用的通知。", 2),
     LISTENER("通知使用权", "特殊访问。开启后系统可能向 Pebble 提供包括私人消息在内的通知内容，用于识别支付和退款。", 3);
 
     fun supported(sdk: Int) = when (this) {

@@ -37,6 +37,8 @@ import com.quietledger.app.feature.settings.AppLockScreen
 import com.quietledger.app.feature.settings.ReleaseNotesReminder
 import com.quietledger.app.feature.settings.ReleaseNotesSheet
 import com.quietledger.app.feature.settings.ScreenPrivacyStore
+import com.quietledger.app.feature.settings.RecentTaskVisibility
+import com.quietledger.app.feature.capture.ListenerRecovery
 import java.util.UUID
 
 /**
@@ -176,6 +178,8 @@ class MainActivity : ComponentActivity() {
     override fun onPostResume() {
         super.onPostResume()
         resumed = true
+        if (RecentTaskVisibility.hidden(this)) RecentTaskVisibility.apply(this, true)
+        ListenerRecovery.get(this).refresh()
         // 系统确认页正常结束时，结果在 onResume 前分发。被其他入口顶掉时放弃旧请求。
         credential?.unregister()
         credential = null

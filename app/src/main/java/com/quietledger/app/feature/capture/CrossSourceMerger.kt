@@ -29,7 +29,7 @@ import com.quietledger.app.core.model.TxType
  * 2. 命中后把缺失的商户名 / 订单号合并回先到行，并置 `CONTEXT_LINKED`，**绝不插第二条流水、绝不重复扣余额**；
  * 3. 若商户名从空补全为非空且原行未被用户人工确认，则重跑四级分类器写回分类。
  *
- * 刻意只筛互补层级：同源连刷与防抖由各采集入口自身负责（如 `WeChatAccessibilityCoordinator.existing`
+ * 刻意只筛互补层级：同源连刷与防抖由各采集入口自身负责（如通知指纹缓存
  * 与 `AlipayPageAccessibilityService` 文本签名），不干扰同源独立成账语义。
  */
 object CrossSourceMerger {

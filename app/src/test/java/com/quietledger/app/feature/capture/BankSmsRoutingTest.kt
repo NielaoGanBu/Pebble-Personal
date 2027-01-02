@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.QuietLedgerApp
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity

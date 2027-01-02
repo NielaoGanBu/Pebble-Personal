@@ -89,9 +89,7 @@ class ShizukuGrantTest {
         assertTrue(GrantItem.POST in snap.granted)
         assertTrue(GrantItem.LISTENER in snap.granted)
         assertFalse(snap.notificationsEnabled)
-        fun state() = CapturePermissions.pageSnapshot(app).entries.single {
-            it.item == CapturePermissions.Item.NOTIFICATION
-        }.state
+        fun state() = CapturePermissions.state(app)
         CaptureHealthNotifier.setListenerConnected(false)
         assertEquals(CapturePermissions.State.ENABLED_BUT_NOT_RUNNING, state())
         try {

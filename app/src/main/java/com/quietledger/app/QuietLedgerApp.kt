@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
  * 统一在这里初始化并注入 [LedgerCaptureBridge]，避免被任何单个 Service 的生命周期连坐。
  *
  * 历史根因：此前 `LedgerCaptureBridge.install(db)` 只放在 `LedgerNotificationListener.onCreate`，
- * 一旦 HyperOS 把通知监听解绑或杀死，微信/支付宝/云闪付三条无障碍服务拿到 `databaseOrNull() == null`
+ * 如果通知监听解绑，短信等入口拿到 `databaseOrNull() == null`
  * 会静默丢账；同时 UI 四个 ViewModel 各自 `AppDatabase.build`，同进程并存多个 Room 实例。
  */
 class QuietLedgerApp : Application() {
@@ -39,7 +39,7 @@ class QuietLedgerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        com.quietledger.app.feature.capture.accessibility.SyncTrace.attach(this)
+        com.quietledger.app.feature.capture.review.SyncTrace.attach(this)
         com.quietledger.app.feature.capture.IngestFailures.attach(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -54,7 +54,7 @@ class QuietLedgerApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             com.quietledger.app.core.work.OfflineUpgrade.run(this@QuietLedgerApp)
         }
-        // 统一装配采集桥接与分类规则：确保通知监听掉线时，无障碍旁听与巡检依然有库可写、有规则可分。
+        // 统一装配采集桥接与分类规则：确保通知监听掉线时，短信接收依然有库可写、有规则可分。
         runCatching {
             LedgerCaptureBridge.install(database)
             val rules = assets.open(RULES_ASSET).bufferedReader().use { it.readText() }

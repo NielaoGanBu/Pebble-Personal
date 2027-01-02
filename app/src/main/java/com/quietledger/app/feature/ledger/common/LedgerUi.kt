@@ -746,7 +746,7 @@ fun AutoCaptureActivePill(modifier: Modifier = Modifier) {
     ) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(colors.green))
         QuietLedgerText(
-            "静默自动采集运行中",
+            "已启用自动采集",
             token = TypeTokens.caption2.copy(weight = 650),
             color = colors.green,
             tabular = false,

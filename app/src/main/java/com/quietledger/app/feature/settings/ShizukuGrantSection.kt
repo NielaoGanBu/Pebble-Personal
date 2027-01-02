@@ -168,7 +168,7 @@ private fun GrantConfirmation(choices: List<GrantItem>, onDismiss: () -> Unit, o
                         Text("${item.title}\n${item.purpose}", Modifier.weight(1f).padding(start = 8.dp))
                     }
                 }
-                Text("不会打开短信记账开关。无障碍、受限项目和不支持的访问请到系统设置手动确认。")
+                Text("不会打开短信记账开关。受限项目和不支持的访问请到系统设置手动确认。")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = colors.label) } },

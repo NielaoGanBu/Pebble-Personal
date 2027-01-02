@@ -1,15 +1,17 @@
-# Pebble Personal v1.2.3 · 底栏高亮跟随页面滑动
+# Pebble Personal v1.4.0 · 通知监听与后台选项
 
-**正式稳定版** · 2027-01-02 · Android 8.0 及以上 · 版本代码 27
+**正式版** · 2027-01-02 · Android 8.0 及以上 · 版本代码 28
 
 ## 本次变化
 
-- 在首页、账单、收件箱和「我的」之间左右滑动，底栏高亮会跟着页面移动。慢拖、反向或松手回弹时，图标和文字也会预览最近的页面。
-- 翻页停稳后，底栏不再向目标位置补滑一次。滑回原页不会触发切页。点按底栏仍有弹性动画，也可以直接拖动高亮切页。
+- 修复部分工行「手机银行收入（网转）」新短信漏记。按收入字段取金额，避免将余额或对方账号当成本次收入或本人卡尾。请自行核对升级前的旧账。
+- 在「我的 → 采集与权限」分别查看通知授权和实际连接。可手动请求重连一次。开机恢复和断线自动重连均默认关闭，后者最多尝试三次。
+- 可选常驻状态通知只显示上次检查结果，能返回应用或停止恢复和提示。隐藏最近任务卡片可随时撤销，保留桌面图标和系统提示。原有 Shizuku 电池优化保护仍可按需使用和撤销。
+- **移除微信、支付宝、招商银行的无障碍读屏和自动翻页**。不再旁听微信付款页面，也不自动打开账单或核对详情。首页的同步和深度核对按钮已移除。仍支持通知、银行新短信、手记及 CSV 导入。漏记请先核对收件箱和银行卡流水，再手动补录。
 
 ## 从上一版升级
 
-从 v1.2.2 升级时，版本代码从 26 升至 27，包名、签名、权限和账本格式保持不变。请核对签名后覆盖安装，**不要卸载原应用**。
+从 v1.2.3 的版本代码 27 升至 28，包名仍为 `com.quietledger.app.personal`，保留 Room v11 账本和历史核对记录。请核对签名后覆盖安装，**不要卸载原应用**。
 
 ## 升级前请留意
 
@@ -19,10 +21,10 @@
 
 ## 验收范围
 
-使用 Compose 和 Robolectric 模拟触摸，检查拖动、反向、回弹和停稳过程中的底栏位置与切页次数。未在真机上测量帧率或验证系统安装器覆盖升级。
+工行样本截图尾部截断，测试仅在脱敏补全对方账号后复现，未验证原手机。另有本地测试覆盖通知监听回调、权限撤销、开关、重启广播、重复投递、旧账保留和核对。未在用户设备上验证厂商自启动策略、真实重启、运营商投递或安装器升级。强行停止后需自行打开应用。恢复不会回放漏掉的通知，也不能保证长期常驻。
 
 ## 安装与核验
 
-从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.3)下载 **Pebble-Personal-1.2.3.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.2.3/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.3/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
+从[正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.4.0)下载 **Pebble-Personal-1.4.0.apk**，核对 [SHA256SUMS.txt](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.4.0/SHA256SUMS.txt) 和[签名证书指纹](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.4.0/docs/构建与测试.md#核对成品-apk)。包名为 `com.quietledger.app.personal`。覆盖安装需签名一致，遇到冲突请保留原应用和数据。
 
-[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.3/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.2.3/隐私与权限.md) · [上一版 v1.2.2 · 支付宝免密扣款提醒](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.2) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)
+[使用教程](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.4.0/使用教程.md) · [隐私与权限](https://github.com/NielaoGanBu/Pebble-Personal/blob/v1.4.0/隐私与权限.md) · [上一版 v1.2.3 · 底栏跟随滑动](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.2.3) · [历史版本](https://github.com/NielaoGanBu/Pebble-Personal/releases) · [非商用许可](https://polyformproject.org/licenses/noncommercial/1.0.0)

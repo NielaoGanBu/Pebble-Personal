@@ -70,9 +70,20 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         problems.append("Shizuku user service should not be an Android component")
     if "com.sunyt.testdemo" in manifest or "CampusAccessibilityService" in manifest:
         problems.append("retired campus service or target package")
-    for binding in ("BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE"):
-        if sum("android.permission." + binding in line for line in manifest.splitlines()) != 1:
-            problems.append("expected exactly one " + binding)
+    if sum("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" in line for line in manifest.splitlines()) != 1:
+        problems.append("expected exactly one notification listener")
+    if any(item in manifest for item in ("BIND_ACCESSIBILITY_SERVICE", "android.accessibilityservice",
+            "SelectToSpeakService", "alipays", "android.permission.WRITE_SECURE_SETTINGS")):
+        problems.append("retired screen reader, wallet launcher or privileged settings access")
+    if "android.permission.RECEIVE_BOOT_COMPLETED" not in permissions or "android.intent.action.BOOT_COMPLETED" not in manifest:
+        problems.append("missing boot recovery permission or action")
+    receivers = re.findall(r"(?m)^[ \t]*E: receiver\b[^\n]*\n((?:[ \t]*A: [^\n]*\n)+)", manifest)
+    for name in ("ListenerBootReceiver", "StopCaptureStatusReceiver"):
+        matches = [r for r in receivers if ".feature.capture." + name + '"' in r]
+        flags = ["exported", "enabled"] if name == "ListenerBootReceiver" else ["exported"]
+        if len(matches) != 1 or any(not re.search(r":" + flag + r"(?:\(0x[0-9a-fA-F]+\))?=false", matches[0])
+                                    for flag in flags):
+            problems.append("missing or incorrectly protected receiver " + name)
 
     with zipfile.ZipFile(apk) as archive:
         entries = archive.namelist()
@@ -87,6 +98,8 @@ def check(apk: Path, aapt2: Path) -> list[str]:
         grant_service = b"Lcom/quietledger/app/feature/settings/PermissionGrantService;"
         found_service = False
         retired = (
+            b"/feature/capture/accessibility/", b"/SelectToSpeakService;", b"/WalletSyncCoordinator;",
+            b"/WeChatPageParser;", b"/AlipayBillPageParser;", b"/NeedsAccessibilityFallback;",
             b"Lai/onnxruntime/", b"/core/engine/ocr/", b"/feature/capture/ecard/",
             b"/CampusBillParser", b"/CampusLedgerWriter", b"/LegacyCampusTransfers", b"/RpaStateMachine",
             b"/CampusEcardCaptchaOcr", b"/CampusAccessibilityService", b"/CampusEcardSyncWorker",

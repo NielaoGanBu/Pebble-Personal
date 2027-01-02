@@ -30,7 +30,7 @@ import com.quietledger.app.core.engine.classify.MerchantNormalizer
 import com.quietledger.app.core.engine.notify.PackageWhitelist
 import com.quietledger.app.feature.capture.CaptureSignal
 import com.quietledger.app.feature.capture.UnifiedLedgerWriter
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.ledger.home.HomePresenter
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
 import com.quietledger.app.feature.ledger.ledger.LedgerPresenter

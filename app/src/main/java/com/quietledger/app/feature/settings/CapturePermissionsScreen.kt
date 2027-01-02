@@ -7,8 +7,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.selection.toggleable
 import com.quietledger.app.feature.capture.BankSms
-import android.content.Context
-import android.content.Intent
+import com.quietledger.app.feature.capture.ListenerRecovery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 /**
  * 「采集与权限」页。
  *
- * 区分无障碍总开关、授权、实际连接和应用采集开关。回到前台时重新读取。
+ * 区分系统授权、实际连接和应用采集开关。回到前台时重新读取。
  */
 @Composable
 fun CapturePermissionsContent(
@@ -68,16 +67,18 @@ fun CapturePermissionsContent(
 ) {
     val context = LocalContext.current
     val colors = QuietLedgerTheme.colors
-    var snapshot by remember { mutableStateOf(CapturePermissions.pageSnapshot(context)) }
+    var snapshot by remember { mutableStateOf(CapturePermissions.state(context)) }
     var grants by remember(context) { mutableStateOf(GrantSnapshot.read(context)) }
     var background by remember(context) { mutableStateOf(BackgroundSnapshot.read(context)) }
-    var withinGrace by remember { mutableStateOf(CapturePermissions.isWithinColdStartGrace()) }
+    val recovery = remember(context) { ListenerRecovery.get(context) }
+    var options by remember(context) { mutableStateOf(RecoveryOptions.read(context)) }
+    var repairMessage by remember(snapshot) { mutableStateOf<String?>(null) }
     var sms by remember(context) { mutableStateOf(BankSms.status(context)) }
     fun refresh() {
-        snapshot = CapturePermissions.pageSnapshot(context)
+        snapshot = CapturePermissions.state(context)
         grants = GrantSnapshot.read(context)
         background = BackgroundSnapshot.read(context)
-        withinGrace = CapturePermissions.isWithinColdStartGrace()
+        options = RecoveryOptions.read(context)
         sms = BankSms.status(context)
     }
 
@@ -95,7 +96,7 @@ fun CapturePermissionsContent(
     LaunchedEffect(lifecycleOwner, context) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                kotlinx.coroutines.delay(if (withinGrace) 1_000L else 3_000L)
+                kotlinx.coroutines.delay(2_000L)
                 refresh()
             }
         }
@@ -120,16 +121,6 @@ fun CapturePermissionsContent(
             }
         }
 
-        MasterBanner(snapshot.masterEnabled)
-
-        if (snapshot.masterEnabled && !withinGrace &&
-            snapshot.entries.any { it.item == CapturePermissions.Item.PAYMENT &&
-                it.state == CapturePermissions.State.ENABLED_BUT_NOT_RUNNING }
-        ) {
-            Spacer(Modifier.height(Dimens.cardGap))
-            NotRunningBanner()
-        }
-
         CategoryRulesSource.lastFailureMessage?.let { reason ->
             Spacer(Modifier.height(Dimens.cardGap))
             StatusBanner(
@@ -140,33 +131,39 @@ fun CapturePermissionsContent(
             )
         }
 
-        QuietLedgerText("通知与账单读取（${snapshot.effectiveCount}/${snapshot.entries.size} 已生效）",
-            token = TypeTokens.captionStrong, color = colors.labelSecondary, tabular = false,
-            modifier = Modifier.padding(top = Dimens.sectionGapTop, bottom = Dimens.sectionGapBottom,
-                start = 4.dp, end = 4.dp))
-
         QuietLedgerCard(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth()) {
-                snapshot.entries.forEachIndexed { index, entry ->
-                    PermissionRow(entry, withinGrace = withinGrace, showSeparator = index > 0) {
-                        openSettings(context, entry.item)
-                    }
+                PermissionRow(snapshot) { openGrantSettings(context, GrantItem.LISTENER) }
+                QuietLedgerText(
+                    "授权后系统可提供含私人消息的通知。仅处理支持的支付、电商和银行通知。点上方管理或撤销授权。",
+                    token = TypeTokens.footnote, color = colors.labelSecondary, tabular = false,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                )
+                if (snapshot == CapturePermissions.State.ENABLED_BUT_NOT_RUNNING) {
+                    QuietLedgerText(repairMessage ?: "系统尚未连接。可尝试重连一次，仍未连接请检查系统通知使用权。",
+                        token = TypeTokens.footnote, color = colors.orange,
+                        modifier = Modifier.padding(horizontal = 16.dp))
+                    androidx.compose.material3.TextButton(onClick = {
+                        repairMessage = if (recovery.repair()) "已请求重连，等待系统回调。若仍未连接，请检查通知使用权。"
+                            else "未能请求重连，请检查通知使用权。"
+                        refresh()
+                    }) { QuietLedgerText("手动重连", token = TypeTokens.captionStrong, color = colors.blue) }
                 }
             }
         }
 
-        QuietLedgerText(
-            "点任意一行会跳到系统设置里对应的开关页，返回后状态自动重新检测。\n" +
-                "无障碍和受限项目请在系统设置里亲自确认。授权后还需等待服务连接。",
-            token = TypeTokens.labelSmall, color = colors.labelTertiary, tabular = false,
-            modifier = Modifier.padding(top = Dimens.cardGap, start = 4.dp, end = 4.dp),
-        )
+        QuietLedgerText("微信、支付宝和招行不再读取页面或自动翻页。漏记可手记或导入 CSV，旧账仍可核对。",
+            token = TypeTokens.labelSmall, color = colors.labelSecondary, tabular = false,
+            modifier = Modifier.padding(top = Dimens.cardGap, start = 4.dp, end = 4.dp))
 
         Spacer(Modifier.height(Dimens.cardGap))
         BankSmsSetting(sms) { enable ->
             BankSms.setEnabled(context, enable)
             refresh()
         }
+
+        Spacer(Modifier.height(Dimens.cardGap))
+        RecoverySection(options, recovery, onRefresh = ::refresh)
 
         Spacer(Modifier.height(Dimens.cardGap))
         ShizukuGrantSection(grants, onRefresh = ::refresh)
@@ -184,7 +181,7 @@ fun CapturePermissionsContent(
     }
 }
 
-/** 统一状态横幅：复用于总开关、未绑定提醒与规则加载异常横幅。 */
+/** 分类规则加载异常横幅。 */
 @Composable
 private fun StatusBanner(
     icon: GlyphKind,
@@ -209,55 +206,18 @@ private fun StatusBanner(
     }
 }
 
-/** 总开关横幅：开着是绿色说明，关着是橙色警告——后者是本页最需要被看懂的一句话。 */
 @Composable
-private fun MasterBanner(masterEnabled: Boolean) {
+private fun PermissionRow(state: CapturePermissions.State, onClick: () -> Unit) {
     val colors = QuietLedgerTheme.colors
-    StatusBanner(
-        icon = if (masterEnabled) GlyphKind.CHECK else GlyphKind.SCAN,
-        tint = if (masterEnabled) colors.green else colors.orange,
-        title = if (masterEnabled) "无障碍总开关已开启" else "无障碍总开关是关的",
-        body = if (masterEnabled) {
-            "各项服务按自己的开关状态工作。"
-        } else {
-            "账单读取与自动翻页需要无障碍总开关。通知监听和银行短信记账可独立使用。"
-        },
-    )
-}
-
-/** 授权在、总开关开着，但超过宽限期仍未连上：提示用户先关一次再重新打开，避免「本来就是开的」死循环。 */
-@Composable
-private fun NotRunningBanner() {
-    StatusBanner(
-        icon = GlyphKind.SCAN,
-        tint = QuietLedgerTheme.colors.orange,
-        title = "部分无障碍服务当前未连上系统",
-        body = "系统设置里的开关虽然开着，但系统当前没有把服务绑上。请点击下方对应项进入无障碍设置，先把开关关掉、等两秒后再重新打开。",
-    )
-}
-
-/** 一行权限：图标 + 标题/副标题 + 四态标签 + chevron；整行 54dp 可点。 */
-@Composable
-private fun PermissionRow(
-    entry: CapturePermissions.Entry,
-    withinGrace: Boolean,
-    showSeparator: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = QuietLedgerTheme.colors
-    val (label, tint) = when (entry.state) {
-        CapturePermissions.State.ENABLED -> "运行中" to colors.green
-        CapturePermissions.State.BLOCKED_BY_MASTER -> "总开关关了" to colors.orange
-        CapturePermissions.State.ENABLED_BUT_NOT_RUNNING ->
-            if (withinGrace) "已授权 · 连接中" to colors.blue else "已授权 · 未连接" to colors.orange
-        CapturePermissions.State.DISABLED -> "未开启" to colors.labelTertiary
+    val label = state.label
+    val tint = when (state) {
+        CapturePermissions.State.ENABLED -> colors.green
+        CapturePermissions.State.DISABLED -> colors.labelSecondary
+        else -> colors.orange
     }
     Column(Modifier.fillMaxWidth()) {
-        if (showSeparator) {
-            Box(Modifier.fillMaxWidth().height(Dimens.tabBarTopLine).background(colors.separatorSoft))
-        }
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-            .semantics { contentDescription = "${entry.title} $label" }
+            .semantics { contentDescription = "通知使用权 $label" }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -267,9 +227,9 @@ private fun PermissionRow(
                 LedgerGlyph(GlyphKind.TAG, colors.blue, Modifier.size(15.dp))
             }
             Column(Modifier.weight(1f)) {
-                QuietLedgerText(entry.title, token = SettingsSpec.TITLE, color = colors.label,
+                QuietLedgerText("通知使用权", token = SettingsSpec.TITLE, color = colors.label,
                     tabular = false, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                QuietLedgerText(entry.subtitle, token = SettingsSpec.SUBTITLE, color = colors.labelTertiary,
+                QuietLedgerText("点击管理授权", token = SettingsSpec.SUBTITLE, color = colors.labelTertiary,
                     tabular = false, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 1.dp))
             }
@@ -283,15 +243,6 @@ private fun PermissionRow(
             LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(15.dp))
         }
     }
-}
-
-/**
- * 跳系统设置。**跳错页等于没给入口**：通知使用权与无障碍是两套不同的页面。
- * 个别 ROM 没有目标页时回退到「应用详情」，绝不让点击变成静默无反应。
- */
-private fun openSettings(context: Context, item: CapturePermissions.Item) {
-    if (item == CapturePermissions.Item.NOTIFICATION) openGrantSettings(context, GrantItem.LISTENER)
-    else launchSettings(context, listOf(Intent(CapturePermissions.settingsAction(item))))
 }
 
 @Composable

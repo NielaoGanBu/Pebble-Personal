@@ -29,3 +29,10 @@ class LedgerNotificationListenerTest {
         assertFalse(CaptureHealthNotifier.listenerConnected)
     }
 }
+
+internal fun LedgerNotificationListener.connectForTest() {
+    val manager = getSystemService(android.app.NotificationManager::class.java)
+    org.robolectric.Shadows.shadowOf(manager).setNotificationListenerAccessGranted(
+        android.content.ComponentName(this, LedgerNotificationListener::class.java), true)
+    onListenerConnected()
+}

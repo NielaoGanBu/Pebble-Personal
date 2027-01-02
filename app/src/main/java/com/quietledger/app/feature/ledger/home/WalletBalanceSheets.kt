@@ -226,8 +226,8 @@ fun WalletBalanceEditContent(
             currentCents != null && parsed != null -> {
                 val diff = parsed - currentCents
                 when {
-                    diff < 0L -> "比账面少 ¥${Money.format(-diff)}（可能有漏记支出，建议先同步）" to colors.orange
-                    diff > 0L -> "比账面多 ¥${Money.format(diff)}（可能有未同步收入或退款）" to colors.green
+                    diff < 0L -> "比账面少 ¥${Money.format(-diff)}（可能有漏记支出，建议先核对流水）" to colors.orange
+                    diff > 0L -> "比账面多 ¥${Money.format(diff)}（可能有未记录收入或退款）" to colors.green
                     else -> "与当前账面一致" to colors.labelTertiary
                 }
             }

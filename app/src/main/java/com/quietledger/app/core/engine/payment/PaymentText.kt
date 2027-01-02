@@ -93,7 +93,7 @@ internal object PaymentText {
         if (payload.postTime <= 0L || isInternalTransfer(line) || !acceptsWallet(line)) return null
         val kind = kindOf(line) ?: return alipayAutoDebit(channel, payload, line)
         val text = if (payload.title.isBlank()) line else "${payload.title} $line"
-        val amountCents = amountCents(text) ?: return CaptureDecision.NeedsAccessibilityFallback(payload.packageName, payload.postTime, channel)
+        val amountCents = amountCents(text) ?: return CaptureDecision.MissingAmount(payload.packageName, payload.postTime, channel)
         return CaptureDecision.DirectRecord(PaymentIntent(channel, kind, amountCents, merchant(text), payMethod(text), payload.postTime, payload.packageName))
     }
 

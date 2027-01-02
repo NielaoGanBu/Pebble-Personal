@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * 统一采集信号（绞杀者模式中间层）：
- * 所有通知监听与无障碍抓取渠道先把原始解析结果映射为 [CaptureSignal]，
+ * 所有通知和短信渠道先把原始解析结果映射为 [CaptureSignal]，
  * 再统一交由 [UnifiedLedgerWriter] 执行「查重 → 跨源融合 → 分类 → 落库 → 余额/留痕」。
  */
 data class CaptureSignal(
@@ -65,7 +65,7 @@ data class CaptureSignal(
 
 /**
  * 全项目唯一统一入账管线：
- * 1. 使用协程 [Mutex] 串行化所有渠道写入，防止通知监听与无障碍抓取同秒上报导致竞态双记；
+ * 1. 使用协程 [Mutex] 串行化所有渠道写入，防止通知和短信同秒上报导致竞态双记；
  * 2. 在 Room `withTransaction` 内统一完成「查重 → 跨源融合 → 四级分类 → 落库 → 余额更新 → 脱敏留痕」。
  */
 object UnifiedLedgerWriter {

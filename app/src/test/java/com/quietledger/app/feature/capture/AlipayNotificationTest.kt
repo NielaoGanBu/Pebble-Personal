@@ -125,6 +125,39 @@ class AlipayNotificationTest {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun wechatReplayAfterServiceRecreationAndRevokedAlipayDoNotDoubleCharge() = withLedger { db ->
+        val accounts = db.accountDao()
+        val wallet = accounts.findByAccountKey("WECHAT_BALANCE")!!
+        accounts.setEnabled(wallet.id, true)
+        accounts.updateBalance(wallet.id, 10_000L, at - 1)
+        val message = Notification.Builder(app, "transaction-reminders").setContentTitle("微信支付")
+            .setContentText("支付成功 ¥12.00 商户名称：瑞幸咖啡 支付方式：零钱").setWhen(at).build()
+        val pkg = PackageWhitelist.WECHAT
+        val sbn = StatusBarNotification(pkg, pkg, 901, null, 1, 1, 1, message, android.os.Process.myUserHandle(), at)
+        repeat(2) {
+            val controller = Robolectric.buildService(LedgerNotificationListener::class.java).create()
+            val service = controller.get()
+            try {
+                service.connectForTest()
+                service.onNotificationPosted(sbn)
+                val tx = withTimeout(5_000L) {
+                    db.transactionDao().observeBetween(at, at + 1).first { it.isNotEmpty() }.single()
+                }
+                assertEquals(wallet.id, tx.accountId)
+                val manager = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+                manager.setNotificationListenerAccessGranted(android.content.ComponentName(app, LedgerNotificationListener::class.java), false)
+                service.onNotificationPosted(notice(987))
+                assertTrue(status(service).endsWith("posted=0 recognized=0"))
+            } finally {
+                controller.destroy()
+            }
+        }
+        assertEquals(1, db.transactionDao().count())
+        assertEquals(8_800L, accounts.findById(wallet.id)!!.balanceCents)
+        assertTrue(db.transactionDao().reviews().isEmpty())
+    }
+
     @Test fun matchingBankReceiptAndNativeAlertChargeOnlyTheCardInEitherOrder() = withLedger { db ->
         val accounts = db.accountDao()
         val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!.id
@@ -157,7 +190,7 @@ class AlipayNotificationTest {
         val controller = Robolectric.buildService(LedgerNotificationListener::class.java).create()
         try {
             val service = controller.get()
-            service.onListenerConnected()
+            service.connectForTest()
             val accounts = db.accountDao()
             val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!
             assertFalse(wallet.isEnabled)
@@ -175,6 +208,9 @@ class AlipayNotificationTest {
             service.onNotificationPosted(notice(6, title = "验证码：123456"))
             assertEquals("connected=true posted=1 recognized=0", status(service))
             service.onNotificationPosted(original)
+            service.onListenerDisconnected()
+            service.onNotificationPosted(original)
+            service.onListenerConnected()
             service.onNotificationPosted(original)
             assertEquals("connected=true posted=3 recognized=1", status(service))
             val tx = withTimeout(5000L) { dao.observeBetween(at, at + 1).first { it.isNotEmpty() }.single() }

@@ -38,13 +38,13 @@ data class PaymentIntent(
     companion object { const val SOCIAL_TRANSFER = "social_transfer"; const val UNCATEGORIZED = "uncategorized" }
 }
 
-/** [DirectRecord] 直录；[NeedsAccessibilityFallback] 是缺金额时的第 2 层入参（**绝不入库**）。 */
+/** [DirectRecord] 直录；[MissingAmount] 只标记金额缺失，绝不入库。 */
 sealed interface CaptureDecision {
     data class DirectRecord(val intent: PaymentIntent) : CaptureDecision
-    data class NeedsAccessibilityFallback(
+    data class MissingAmount(
         val packageName: String, val capturedAt: Long, val channel: PayChannel? = null, val reason: String = REASON_MISSING_AMOUNT
     ) : CaptureDecision {
-        companion object { const val REASON_MISSING_AMOUNT: String = "通知折叠或不含金额，需降级到页面直录" }
+        companion object { const val REASON_MISSING_AMOUNT: String = "通知折叠或不含金额，跳过自动记账" }
     }
     object Ignore : CaptureDecision
 }

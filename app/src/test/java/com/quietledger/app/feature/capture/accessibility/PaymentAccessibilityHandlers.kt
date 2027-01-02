@@ -1,5 +1,9 @@
 package com.quietledger.app.feature.capture.accessibility
 
+import com.quietledger.app.feature.capture.review.SyncTrace
+
+import com.quietledger.app.feature.capture.review.CmbBillWriter
+
 import android.util.Log
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.engine.cmb.CmbBillPageParser

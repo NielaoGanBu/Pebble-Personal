@@ -2,8 +2,8 @@ package com.quietledger.app.feature.ledger.ledger
 
 import androidx.room.withTransaction
 import com.quietledger.app.core.database.AppDatabase
-import com.quietledger.app.feature.capture.accessibility.SyncTrace
-import com.quietledger.app.feature.capture.accessibility.AlipayBillReview
+import com.quietledger.app.feature.capture.review.SyncTrace
+import com.quietledger.app.feature.capture.review.AlipayBillReview
 import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.ledger.TxRemoval
 import com.quietledger.app.core.model.AccountKind
