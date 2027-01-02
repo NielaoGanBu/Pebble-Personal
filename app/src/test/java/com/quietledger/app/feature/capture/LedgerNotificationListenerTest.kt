@@ -17,11 +17,11 @@ class LedgerNotificationListenerTest {
         val service = controller.get()
         try {
             assertFalse(CaptureHealthNotifier.listenerConnected)
-            service.onListenerConnected()
+            service.connectForTest()
             assertTrue(CaptureHealthNotifier.listenerConnected)
             service.onListenerDisconnected()
             assertFalse(CaptureHealthNotifier.listenerConnected)
-            service.onListenerConnected()
+            service.connectForTest()
             assertTrue(CaptureHealthNotifier.listenerConnected)
         } finally {
             controller.destroy()

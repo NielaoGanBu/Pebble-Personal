@@ -51,6 +51,8 @@ class CapturePermissionsTest {
             manager.setNotificationListenerAccessGranted(component, false)
             assertFalse(CapturePermissions.hasAnyEffective(app))
             assertNull(CapturePermissions.warningText(app, false))
+            manager.setNotificationListenerAccessGranted(component, true)
+            assertEquals(CapturePermissions.State.ENABLED_BUT_NOT_RUNNING, CapturePermissions.state(app))
         } finally {
             CaptureHealthNotifier.setListenerConnected(false)
         }

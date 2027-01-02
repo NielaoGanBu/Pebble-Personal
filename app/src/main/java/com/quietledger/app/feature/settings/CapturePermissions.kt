@@ -41,7 +41,10 @@ object CapturePermissions {
             Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
                 .orEmpty().split(':').any { ComponentName.unflattenFromString(it.trim()) == target }
         }
-    }.getOrNull()
+    }.getOrNull().also { granted ->
+        // 系统撤权后，旧的连接回调不能在重新授权时复用。查询失败仅显示未知。
+        if (granted == false) CaptureHealthNotifier.setListenerConnected(false)
+    }
 
     internal fun listenerGranted(context: Context) = access(context) == true
 

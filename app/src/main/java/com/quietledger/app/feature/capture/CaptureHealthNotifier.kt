@@ -46,7 +46,7 @@ object CaptureHealthNotifier {
     internal val connection = connected.asStateFlow()
     val listenerConnected: Boolean get() = connected.value
 
-    /** 由 [LedgerNotificationListener] 的生命周期回调维护，其它地方不要写。 */
+    /** 仅监听器连接回调可置为 true。断开、销毁或核实撤权时清除。 */
     internal fun setListenerConnected(connected: Boolean) { this.connected.value = connected }
 
     /**

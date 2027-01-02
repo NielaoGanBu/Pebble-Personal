@@ -20,6 +20,7 @@ import com.quietledger.app.core.model.EnrichmentState
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.privacy.SensitiveText
+import com.quietledger.app.feature.capture.review.AlipayBillReview
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -319,8 +320,8 @@ object UnifiedLedgerWriter {
 
         private suspend fun applyMoves(db: AppDatabase, signal: CaptureSignal) {
             val cents = signal.amountCents
-            // 支付宝核对和新版 CSV 导入的花呗账户都用正数表示待还。
-            val debt = (signal.source == CaptureSource.ALIPAY_A11Y || DedupHash.isCsvV2(signal.dedupHash)) &&
+            // 与 TxRemovalLedger.rollback 按同一去重键判断，支付宝通知和历史账单核对都用正数表示待还。
+            val debt = (AlipayBillReview.owns(signal.dedupHash) || DedupHash.isCsvV2(signal.dedupHash)) &&
                 db.accountDao().findById(signal.accountId)?.kind == AccountKind.LIABILITY
             val debit = if (debt) cents else -cents
             val moves = if (signal.type == TxType.TRANSFER) {

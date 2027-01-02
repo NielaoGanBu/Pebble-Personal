@@ -10,6 +10,7 @@ import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.engine.classify.CategoryRulesSource
 import com.quietledger.app.core.engine.notify.BankApp
+import com.quietledger.app.core.engine.notify.NotifyEvent
 import com.quietledger.app.core.engine.notify.NotificationPayload
 import com.quietledger.app.core.engine.notify.NotificationPayloadReader
 import com.quietledger.app.core.engine.notify.PackageWhitelist
@@ -20,6 +21,8 @@ import com.quietledger.app.core.model.AccountType
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.feature.capture.review.AlipayBillReview
+import com.quietledger.app.feature.ledger.ledger.TxRemovalLedger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -156,6 +159,37 @@ class AlipayNotificationTest {
         assertEquals(1, db.transactionDao().count())
         assertEquals(8_800L, accounts.findById(wallet.id)!!.balanceCents)
         assertTrue(db.transactionDao().reviews().isEmpty())
+    }
+
+    @Test fun nativeAlertResolvedAsHuabeiIncreasesDebtOnceAndDeletionRestoresIt() = withLedger { db ->
+        val accounts = db.accountDao()
+        val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!.id
+        val debt = accounts.findByAccountKey("ALIPAY_HUABEI")!!.id
+        accounts.setEnabled(wallet, true)
+        accounts.setEnabled(debt, true)
+        accounts.updateBalance(wallet, 10_000L, at - 1)
+        accounts.updateBalance(debt, 3_000L, at - 1)
+        val bank = accounts.upsertAccount(AccountEntity(name = "招商银行4601",
+            type = AccountType.BANK_CARD, kind = AccountKind.ASSET, accountKey = "CMB_4601",
+            bankName = "招商银行", cardLast4 = "4601", balanceCents = 10_000L))
+        CmbCaptureCoordinator.record(db, NotifyEvent.CmbDebit(
+            cardLast4 = "4601", amountCents = 3_200L, merchantRaw = "",
+            occurredAt = at, packageName = "cmb.pb", isRepayment = false,
+        ), LedgerCaptureBridge.rulesJson)
+        val alert = payload.copy(postTime = at + 3_000L)
+        assertTrue(PaymentCaptureCoordinator.handle(alert).isEmpty)
+        val dao = db.transactionDao()
+        val key = dao.reviews().single().dedupHash
+        assertTrue(key.startsWith("ali-notice:"))
+        assertTrue(AlipayBillReview.resolve(db, key, accountId = debt))
+        assertFalse(AlipayBillReview.resolve(db, key, accountId = debt))
+        PaymentCaptureCoordinator.handle(alert)
+        assertEquals(2, dao.count())
+        assertEquals(6_200L, accounts.findById(debt)!!.balanceCents)
+        TxRemovalLedger.remove(db, dao.findByAlipayBill(key)!!.id)
+        assertEquals(3_000L, accounts.findById(debt)!!.balanceCents)
+        assertEquals(10_000L, accounts.findById(wallet)!!.balanceCents)
+        assertEquals(6_800L, accounts.findById(bank)!!.balanceCents)
     }
 
     @Test fun matchingBankReceiptAndNativeAlertChargeOnlyTheCardInEitherOrder() = withLedger { db ->
