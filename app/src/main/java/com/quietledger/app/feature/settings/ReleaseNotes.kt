@@ -14,6 +14,10 @@ private fun fixed(text: String) = Change("修复", text)
 
 // 发布时在顶部追加一版。只写用户能感知的变化，避免个人交易示例和开发记录。
 internal val releaseNotes = listOf(
+    ReleaseNote("1.2.3", "2027-01-02",
+        fixed("左右滑动主页面时，底栏高亮随页面移动，停稳后不再滞后滑动。"),
+        improved("拖到一半反向滑动或滑回原页时，底栏图标和文字也会跟着切换。"),
+    ),
     ReleaseNote("1.2.2", "2027-01-02",
         fixed("修复支付宝部分免密或自动扣款交易提醒漏记。"),
         improved("这类提醒和银行短信能唯一匹配时只记一笔。有多笔候选时请在收件箱核对。"),
