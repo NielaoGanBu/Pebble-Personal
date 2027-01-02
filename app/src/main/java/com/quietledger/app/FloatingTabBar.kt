@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -72,7 +73,12 @@ val TAB_TOUCH_TARGET = Dimens.touchTargetMin
 private val slideSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 550f, visibilityThreshold = 0.001f)
 
 @Composable
-internal fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (AppTab) -> Unit) {
+internal fun QuietLedgerTabBar(
+    current: AppTab,
+    pendingCount: Int,
+    pager: PagerState? = null,
+    onSelect: (AppTab) -> Unit,
+) {
     val colors = QuietLedgerTheme.colors
     val dark = QuietLedgerTheme.isDark
     val surface = if (dark) colors.bgSecondary else Color.White
@@ -83,9 +89,38 @@ internal fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (Ap
     val latestTab by rememberUpdatedState(current)
     val slider = remember { Animatable(current.ordinal.toFloat()) }
     var drag by remember(current) { mutableStateOf<Float?>(null) }
-    val preview by remember(current) { derivedStateOf { drag?.roundToInt() ?: current.ordinal } }
-
-    LaunchedEffect(current) { slider.animateTo(current.ordinal.toFloat(), slideSpring) }
+    // 手势和惯性期间直接读页面坐标。停稳到业务回调之间也沿用这个坐标，避免回跳。
+    val pagePosition = {
+        if (pager == null) latestTab.ordinal.toFloat() else pager.currentPage + pager.currentPageOffsetFraction
+    }
+    val position = {
+        drag ?: when {
+            pager?.isScrollInProgress == true -> pagePosition()
+            slider.isRunning && slider.targetValue == latestTab.ordinal.toFloat() -> slider.value
+            else -> pagePosition()
+        }
+    }
+    val preview by remember(current, pager) {
+        derivedStateOf {
+            (drag ?: pagePosition()).roundToInt().coerceIn(0, AppTab.entries.lastIndex)
+        }
+    }
+    // 只有直接操作底栏才启动弹簧。接手翻页时取消未完成的动画，回拖也不会恢复旧轨迹。
+    LaunchedEffect(pager) {
+        if (pager != null) {
+            snapshotFlow { pager.isScrollInProgress }.collect { scrolling ->
+                if (scrolling) slider.stop()
+            }
+        }
+    }
+    fun slideTo(target: AppTab) {
+        val start = position()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            slider.snapTo(start)
+            drag = null
+            slider.animateTo(target.ordinal.toFloat(), slideSpring)
+        }
+    }
 
     Box(
         Modifier.fillMaxWidth()
@@ -103,18 +138,14 @@ internal fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (Ap
                 .tabDrag(
                     current = current,
                     rtl = rtl,
-                    sliderPosition = { slider.value },
+                    sliderPosition = position,
                     onMove = { drag = it },
                     onFinish = { commit ->
                         val end = drag
                         if (end != null && current == latestTab) {
                             val target = if (commit) AppTab.entries[end.roundToInt()] else current
                             // 从手指最后的位置继续运动。拖回原位和取消手势均不触发重选。
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                slider.snapTo(end)
-                                drag = null
-                                if (target == current) slider.animateTo(current.ordinal.toFloat(), slideSpring)
-                            }
+                            slideTo(target)
                             if (target != current) select(target)
                         }
                     },
@@ -122,8 +153,8 @@ internal fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (Ap
                 .drawBehind {
                     val last = AppTab.entries.lastIndex.toFloat()
                     val slot = size.width / AppTab.entries.size
-                    val position = (drag ?: slider.value).coerceIn(0f, last)
-                    val left = (if (rtl) last - position else position) * slot
+                    val logical = position().coerceIn(0f, last)
+                    val left = (if (rtl) last - logical else logical) * slot
                     drawRoundRect(
                         color = highlight,
                         topLeft = Offset(left, 0f),
@@ -138,9 +169,13 @@ internal fun QuietLedgerTabBar(current: AppTab, pendingCount: Int, onSelect: (Ap
                     tab = tab,
                     selected = tab == current,
                     highlighted = tab.ordinal == preview,
+                    trackingPage = pager?.isScrollInProgress == true,
                     badgeCount = if (tab == AppTab.INBOX) pendingCount else 0,
                     surface = surface,
-                    onClick = { select(tab) },
+                    onClick = {
+                        slideTo(tab)
+                        select(tab)
+                    },
                 )
             }
         }
@@ -209,16 +244,18 @@ private fun RowScope.TabItem(
     tab: AppTab,
     selected: Boolean,
     highlighted: Boolean,
+    trackingPage: Boolean,
     badgeCount: Int,
     surface: Color,
     onClick: () -> Unit,
 ) {
     val colors = QuietLedgerTheme.colors
-    val tint by animateColorAsState(
-        targetValue = if (highlighted) colors.blue else colors.labelSecondary,
+    val target = if (highlighted) colors.blue else colors.labelSecondary
+    val tint = if (trackingPage) target else animateColorAsState(
+        targetValue = target,
         animationSpec = tween(110),
         label = "tabTint",
-    )
+    ).value
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Column(
