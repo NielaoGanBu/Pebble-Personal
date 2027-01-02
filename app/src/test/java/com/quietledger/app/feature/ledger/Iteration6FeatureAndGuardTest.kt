@@ -38,7 +38,6 @@ import com.quietledger.app.core.model.Transaction
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import com.quietledger.app.feature.capture.SingleSourceLedger
-import com.quietledger.app.feature.capture.accessibility.WalletSyncCoordinator
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import com.quietledger.app.feature.ledger.home.HomePresenter
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
@@ -312,13 +311,6 @@ class Iteration6FeatureAndGuardTest {
 
         // 4. 财付通-零钱通 判内部转账
         assertEquals(TxType.TRANSFER, TransferRules.classifyType("财付通-零钱通", false))
-    }
-
-    @Test
-    fun walletSyncTimeoutsPreserveSingleAndBatchLimits() {
-        assertEquals(22_000L, WalletSyncCoordinator.SINGLE_STEP_TIMEOUT_MS)
-        assertEquals(32_000L, WalletSyncCoordinator.ONE_TAP_STEP_TIMEOUT_MS)
-        assertEquals(120_000L, WalletSyncCoordinator.CMB_QUERY_TIMEOUT_MS)
     }
 
     @Test

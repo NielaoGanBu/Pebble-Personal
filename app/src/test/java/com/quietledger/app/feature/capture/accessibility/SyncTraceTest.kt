@@ -1,5 +1,9 @@
 package com.quietledger.app.feature.capture.accessibility
 
+import com.quietledger.app.feature.capture.review.SyncJournal
+
+import com.quietledger.app.feature.capture.review.SyncTrace
+
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*

@@ -7,7 +7,6 @@ import com.quietledger.app.core.engine.notify.NotifyEvent
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.SignalSource
-import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 
 /**
  * 京东金融退款通知 → 按支付渠道找账户，再按「京东」商户线索冲销原支出。
@@ -20,7 +19,7 @@ object JdFinanceRefundCoordinator {
     suspend fun record(db: AppDatabase, event: NotifyEvent.JdFinanceRefund): AccountRefundLedger.Result {
         val account = when {
             JdFinanceParser.isWeChatChannel(event.channel) ->
-                db.accountDao().findByAccountKey(WeChatAccessibilityCoordinator.WECHAT_ACCOUNT_KEY)?.takeIf { it.isEnabled }
+                db.accountDao().findByAccountKey("WECHAT_BALANCE")?.takeIf { it.isEnabled }
             event.cardLast4 != null && BankCardLookup.isCmbName(event.channel) ->
                 BankCardLookup.resolveCmb(db.accountDao().getAll(), event.cardLast4)
             event.cardLast4 != null ->

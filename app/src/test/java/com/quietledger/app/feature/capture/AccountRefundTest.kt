@@ -28,7 +28,7 @@ import com.quietledger.app.core.model.Transaction
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.engine.cmb.CmbBillRow
 import com.quietledger.app.core.model.DedupHash
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import com.quietledger.app.feature.ledger.common.RefundFolding
 import com.quietledger.app.feature.ledger.ledger.LedgerFilter
@@ -657,6 +657,7 @@ class AccountRefundTest {
         val previous = LedgerCaptureBridge.databaseOrNull()
         LedgerCaptureBridge.install(db)
         val service = org.robolectric.Robolectric.buildService(LedgerNotificationListener::class.java).create()
+        service.get().connectForTest()
         try {
             val pkg = PackageWhitelist.CMB
             fun post(at: Long, vararg lines: String) {

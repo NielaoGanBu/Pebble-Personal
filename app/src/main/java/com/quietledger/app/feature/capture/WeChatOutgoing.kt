@@ -13,10 +13,10 @@ import com.quietledger.app.core.model.DedupHash
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TimeWindows
 import com.quietledger.app.core.model.TxType
-import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 
-/** 同一笔微信转账或红包的收银台、通知和成功页只配对一次。 */
+/** 通知去重时也识别旧版微信转账和红包的关联凭据。 */
 internal object WeChatOutgoing {
+    private const val LEGACY_CHECKOUT_MS = 15_000L
     private const val PREFIX = "wxp-"
     private const val WINDOW = TimeWindows.MERGE_WINDOW_MS
 
@@ -104,18 +104,17 @@ internal object WeChatOutgoing {
         return Evidence(links, notifications)
     }
 
-    /** 通知后到时仅配尚未使用过的成功页。另一轮支付已在进行时，先留给那轮付款确认。 */
+    /** 覆盖升级前后的迟到通知可以与旧版交易记录配对，已用过的记录不再参与。 */
     suspend fun matchLateNotice(db: AppDatabase, intent: PaymentIntent, account: Long): TransactionEntity? {
         if (intent.channel != PayChannel.WECHAT || intent.type != TxType.EXPENSE) return null
         val at = intent.capturedAt
-        if (WeChatAccessibilityCoordinator.awaitingPayment(at, intent.amountCents)) return null
         val dao = db.transactionDao()
         val pages = dao.findByAmountWithin(intent.amountCents, at - WINDOW, at + WINDOW).filter {
             it.accountId == account && it.type == TxType.EXPENSE && it.reviewStatus != ReviewStatus.IGNORED &&
                 kind(it.dedupHash) != null && (!isSocial(intent.kind) || kind(it.dedupHash) == intent.kind) &&
                 (compatible(it.merchantRaw, intent.merchantRaw) ||
                     (intent.kind == PaymentKind.RED_PACKET_OUT && inferredPacketName(it.merchantRaw) &&
-                        at - it.occurredAt in 0..WeChatAccessibilityCoordinator.CHECKOUT_TTL_MS))
+                        at - it.occurredAt in 0..LEGACY_CHECKOUT_MS))
         }
         if (pages.isEmpty()) return null
         val claimed = dao.bankReviewsAt(account, intent.amountCents, false, at - 2 * WINDOW, at + 2 * WINDOW)

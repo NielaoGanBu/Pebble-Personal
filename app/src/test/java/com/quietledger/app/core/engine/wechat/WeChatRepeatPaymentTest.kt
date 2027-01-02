@@ -1,9 +1,6 @@
 package com.quietledger.app.core.engine.wechat
 
 import android.content.Context
-import android.graphics.Rect
-import android.view.accessibility.AccessibilityNodeInfo
-import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.core.database.AppDatabase
@@ -13,7 +10,6 @@ import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.LedgerZone
 import com.quietledger.app.feature.capture.LedgerCaptureBridge
 import com.quietledger.app.feature.capture.WalletNotificationGuard
-import com.quietledger.app.feature.capture.accessibility.AccessibilityNodes
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator as WeChat
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityHandler
 import kotlinx.coroutines.async
@@ -23,9 +19,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDateTime
 
@@ -249,44 +243,6 @@ class WeChatRepeatPaymentTest {
         }
     }
 
-    @Test fun duplicateLabelsAndMirroredNodesAreOneButSeparateRowsAreTwo() = runBlocking {
-        val controller = Robolectric.buildService(SelectToSpeakService::class.java).create()
-        try {
-            val root = AccessibilityNodeInfo().apply {
-                packageName = "com.tencent.mm"
-                text = "支出￥2.00"
-            }
-            fun addNode(y: Int) {
-                val node = AccessibilityNodeInfo().apply {
-                    text = row.substringBefore(",按钮")
-                    contentDescription = row
-                    setBoundsInScreen(Rect(0, y, 900, y + 120))
-                }
-                shadowOf(root).addChild(node)
-            }
-            val handler = WeChatAccessibilityHandler()
-            suspend fun sync(time: Long) {
-                val labels = AccessibilityNodes.collectLabelsWithWindowFallback(
-                    controller.get(), root, 10, 100, "com.tencent.mm")
-                handler.handleScreen(db, labels, time, at, false)
-            }
-            addNode(310)
-            addNode(310)
-            addNode(312) // 父子节点位置有少许差异，仍是同一行
-            shadowOf(root).addChild(AccessibilityNodeInfo().apply { text = row })
-            sync(at + 70000)
-            checkPayments(1)
-            addNode(490)
-            sync(at + 80000)
-            checkPayments(2)
-            handler.onWindowStateChanged()
-            sync(at + 90000)
-            checkPayments(2)
-        } finally {
-            controller.destroy()
-        }
-    }
-
     @Test fun racingToastAndChatCanOnlyConsumeTheSamePacketOnce() = runBlocking {
         repeat(3) { i ->
             val base = 2500L * i
@@ -434,68 +390,4 @@ class WeChatRepeatPaymentTest {
         }
     }
 
-    @Test fun adjacentBillRowsWithOnePixelOverlapRemainSeparate() = runBlocking {
-        val service = Robolectric.buildService(SelectToSpeakService::class.java).create()
-        try {
-            val root = AccessibilityNodeInfo().apply { packageName = "com.tencent.mm" }
-            listOf(1157, 1349).forEach { y ->
-                shadowOf(root).addChild(AccessibilityNodeInfo().apply {
-                    contentDescription = row
-                    setBoundsInScreen(Rect(0, y, 1200, y + 193))
-                })
-            }
-            val labels = AccessibilityNodes.collectLabelsWithWindowFallback(service.get(), root, 10, 100, "com.tencent.mm")
-            assertEquals(2, WeChatBillRowParser.parseNodeRows(labels, at + 60000).rows.size)
-        } finally { service.destroy() }
-    }
-
-    @Test fun twoIndexedBillButtonsWithEmptyBoundsAreNotTheSameNode() = runBlocking {
-        val service = Robolectric.buildService(SelectToSpeakService::class.java).create()
-        try {
-            val root = AccessibilityNodeInfo().apply { packageName = "com.tencent.mm" }
-            repeat(2) { index ->
-                val item = AccessibilityNodeInfo().apply {
-                    contentDescription = row
-                    text = row.substringBefore(",按钮")
-                    isClickable = true
-                    collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.Builder()
-                        .setRowIndex(index).setColumnIndex(0).setRowSpan(1).setColumnSpan(1).build()
-                }
-                shadowOf(root).addChild(item)
-                shadowOf(item).addChild(AccessibilityNodeInfo().apply { text = row })
-            }
-            val labels = AccessibilityNodes.collectLabelsWithWindowFallback(service.get(), root, 10, 100, "com.tencent.mm")
-            assertEquals(2, WeChatBillRowParser.parseNodeRows(labels, at + 60000).rows.size)
-        } finally { service.destroy() }
-    }
-
-    @Test fun clippedButtonsInSeparateRowsSurviveWhenWeChatKeepsOffscreenItems() = runBlocking {
-        val service = Robolectric.buildService(SelectToSpeakService::class.java).create()
-        try {
-            val root = AccessibilityNodeInfo().apply { packageName = "com.tencent.mm" }
-            fun addLine(top: Int, bottom: Int) {
-                val holder = AccessibilityNodeInfo()
-                shadowOf(root).addChild(holder)
-                val item = AccessibilityNodeInfo().apply {
-                    contentDescription = row
-                    setBoundsInScreen(Rect(0, top, 1200, bottom))
-                }
-                shadowOf(holder).addChild(item)
-                val child = AccessibilityNodeInfo().apply { contentDescription = row }
-                shadowOf(item).addChild(child)
-            }
-            addLine(377, 377)
-            addLine(377, 377)
-            fun read() = AccessibilityNodes.collectLabelsWithWindowFallback(service.get(), root, 10, 100, "com.tencent.mm")
-            val handler = WeChatAccessibilityHandler()
-            handler.handleScreen(db, read(), at + 60000, at, false)
-            checkPayments(2)
-            addLine(377, 550)
-            handler.handleScreen(db, read(), at + 63000, at, true)
-            checkPayments(3)
-            handler.onWindowStateChanged()
-            handler.handleScreen(db, read(), at + 67000, at, false)
-            checkPayments(3)
-        } finally { service.destroy() }
-    }
 }

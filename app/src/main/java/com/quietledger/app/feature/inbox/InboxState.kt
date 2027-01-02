@@ -1,17 +1,17 @@
 package com.quietledger.app.feature.inbox
 import androidx.lifecycle.ViewModel; import androidx.lifecycle.viewModelScope; import androidx.room.withTransaction
 import com.quietledger.app.QuietLedgerApp
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.capture.BankNotificationLedger
 import com.quietledger.app.core.engine.notify.NotifyEvent.BankMovement
-import com.quietledger.app.feature.capture.accessibility.AlipayBillReview
+import com.quietledger.app.feature.capture.review.AlipayBillReview
 import com.quietledger.app.feature.capture.CmbNotificationGuard
 import com.quietledger.app.feature.capture.AccountRefundLedger
 import com.quietledger.app.feature.ledger.ledger.RefundOption
 import com.quietledger.app.feature.capture.WalletNotificationGuard
 import com.quietledger.app.feature.capture.WeChatCmbMatcher
 import com.quietledger.app.core.database.AppDatabase
-import com.quietledger.app.feature.capture.accessibility.SyncTrace
+import com.quietledger.app.feature.capture.review.SyncTrace
 import com.quietledger.app.core.database.entity.*
 import com.quietledger.app.core.engine.classify.MemoryWriter; import com.quietledger.app.core.engine.classify.MerchantNormalizer
 import com.quietledger.app.core.engine.ledger.AaRules

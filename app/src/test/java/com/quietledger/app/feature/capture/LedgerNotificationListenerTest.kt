@@ -17,15 +17,22 @@ class LedgerNotificationListenerTest {
         val service = controller.get()
         try {
             assertFalse(CaptureHealthNotifier.listenerConnected)
-            service.onListenerConnected()
+            service.connectForTest()
             assertTrue(CaptureHealthNotifier.listenerConnected)
             service.onListenerDisconnected()
             assertFalse(CaptureHealthNotifier.listenerConnected)
-            service.onListenerConnected()
+            service.connectForTest()
             assertTrue(CaptureHealthNotifier.listenerConnected)
         } finally {
             controller.destroy()
         }
         assertFalse(CaptureHealthNotifier.listenerConnected)
     }
+}
+
+internal fun LedgerNotificationListener.connectForTest() {
+    val manager = getSystemService(android.app.NotificationManager::class.java)
+    org.robolectric.Shadows.shadowOf(manager).setNotificationListenerAccessGranted(
+        android.content.ComponentName(this, LedgerNotificationListener::class.java), true)
+    onListenerConnected()
 }

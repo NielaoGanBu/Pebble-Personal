@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.quietledger.app.QuietLedgerApp
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.inbox.InboxViewModel
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity
@@ -85,6 +85,38 @@ class BankSmsRoutingTest {
         val cards = vm.state.value.duplicates
         assertEquals(2, cards.size)
         assertTrue(cards.all { it.canIgnore && !it.bankQuery && it.matches.single().first == originalId })
+    }
+
+    @Test fun icbcNetTransferAppliesOnlyTheIncomingAmountToTheOwnersCardOnce() = runBlocking {
+        val owner = accounts.findByAccountKey("card-中国工商银行-1234")!!.id
+        val other = card("工商银行", "5678")
+        val body = "尾号1234卡1月2日15:08手机银行收入(网转)5,000元，余额11,761.03元，" +
+            "对方户名：林某，对方账号：6222****5678。【工商银行】"
+        BankSms.handle(db, "95533", body, at)
+        BankSms.handle(db, "10695588", body, at)
+        ignored(body.replace("尾号1234", "尾号0009"))
+        ignored(body.removePrefix("尾号1234卡"))
+        ignored(body.replace("对方户名", "另收5,000元，对方户名"))
+        ignored(body.replace("对方户名", "交易已撤销，对方户名"))
+        assertEquals(10_000L, balance(owner))
+        assertEquals(10_000L, balance(other))
+
+        for (sender in listOf("95588", "+8695588")) BankSms.handle(db, sender, body, at)
+        val row = dao.findBetween(at, at + 1L).single()
+        assertEquals(TxType.INCOME, row.type)
+        assertEquals(owner, row.accountId)
+        assertEquals(500_000L, row.amountCents)
+        assertTrue(row.balanceApplied)
+        assertEquals(1, db.rawCaptureEventDao().count())
+        assertTrue(dao.reviews().isEmpty())
+        assertEquals(510_000L, balance(owner))
+        assertEquals(10_000L, balance(other))
+
+        repeat(2) { BankSms.handle(db, "95588", body, at + 30_000L) }
+        assertEquals(listOf(row), BankNotificationLedger.matches(db, dao.reviews().single()))
+        assertEquals(1, dao.count())
+        assertEquals(510_000L, balance(owner))
+        assertEquals(10_000L, balance(other))
     }
 
     @Test fun incomingTransfersCreditOnlyTheirOwnCardAndRepeatsDoNotAddMoney() = runBlocking {

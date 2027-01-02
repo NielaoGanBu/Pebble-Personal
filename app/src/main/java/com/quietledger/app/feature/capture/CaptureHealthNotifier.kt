@@ -15,14 +15,16 @@ import android.util.Log
 import androidx.core.content.edit
 import com.quietledger.app.MainActivity
 import com.quietledger.app.R
+import com.quietledger.app.feature.settings.CapturePermissions
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 采集链路健康提醒。
  *
  * 真机实测（测试设备 / 系统服务）：通知监听服务会在系统侧静默掉线——
  * 授权记录还在、`ServiceRecord` 也绑着，但不再出现在 `Live notification listeners` 里，
- * 回调从此不触发，用户完全无感地丢账。App 内部无法重新拉起被系统解绑的监听器，
- * 只能**告知用户去设置里重开一次**，因此这条通知是必要的，而不是装饰。
+ * 重连请求由系统决定是否接受，持续断开时仍需引导用户检查。
  *
  * 设计约束：
  * - 只在「本应能采集但链路断了」且「用户已授权通知监听」时才发，避免未授权就骚扰；
@@ -40,12 +42,12 @@ object CaptureHealthNotifier {
      * 这是判断「链路断了」的唯一可靠信号：`enabled_notification_listeners` 只能证明**授权记录还在**，
      * 而 HyperOS 的故障形态恰恰是「记录还在、服务被解绑」，只看授权会把断线判成健康。
      */
-    @Volatile
-    var listenerConnected: Boolean = false
-        private set
+    private val connected = MutableStateFlow(false)
+    internal val connection = connected.asStateFlow()
+    val listenerConnected: Boolean get() = connected.value
 
-    /** 由 [LedgerNotificationListener] 的生命周期回调维护，其它地方不要写。 */
-    internal fun setListenerConnected(connected: Boolean) { listenerConnected = connected }
+    /** 仅监听器连接回调可置为 true。断开、销毁或核实撤权时清除。 */
+    internal fun setListenerConnected(connected: Boolean) { this.connected.value = connected }
 
     /**
      * 已知限制：HyperOS 如果在**本进程存活期间**静默解绑服务且没回调 `onDestroy`，这个标记会停在 `true`，
@@ -118,7 +120,7 @@ object CaptureHealthNotifier {
 
     /** 通知监听是否已授权（设置里的「通知使用权」）。复用 ComponentName 解析以兼容短类名格式。 */
     fun hasListenerAccess(context: Context): Boolean =
-        com.quietledger.app.feature.settings.CapturePermissions.isListenerEnabled(context)
+        CapturePermissions.listenerGranted(context)
 
     private fun healthText(context: Context, titleRes: Int, bodyRes: Int): Pair<String, String> =
         context.getString(titleRes) to context.getString(bodyRes)
@@ -137,9 +139,7 @@ object CaptureHealthNotifier {
         }
         val manager = manager(context)
         ensureChannel(manager)
-        // 文案说「点这里到设置里重新打开」，那就必须真的把用户送到通知使用权页面。
-        // 只开 App 首页会让用户在设置里自己翻，等于文案骗人（`Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS`
-        // 是系统公开入口，所有 ROM 都能落到对应页；万一某 ROM 没有该页则退回 App 首页，不许坠死）。
+        // 首选系统通知使用权设置。系统缺少该入口时回到应用。
         val target = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val open = PendingIntent.getActivity(

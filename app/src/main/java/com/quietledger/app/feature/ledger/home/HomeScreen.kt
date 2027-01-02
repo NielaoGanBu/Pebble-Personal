@@ -26,12 +26,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,8 +34,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background; import androidx.compose.foundation.border; import androidx.compose.foundation.clickable; import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background; import androidx.compose.foundation.border; import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*; import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,7 +46,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person; import androidx.compose.material.icons.filled.Refresh; import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person; import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api; import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet; import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable; import androidx.compose.runtime.LaunchedEffect; import androidx.compose.runtime.getValue
@@ -87,14 +81,10 @@ fun HomeContent(
     onSelectThemeMode: ((ThemeMode) -> Unit)? = null,
     /** 打开「采集与权限」二级页：首页横幅与「去开启自动采集」都走这里。 */
     onOpenCapturePermissions: (() -> Unit)? = null,
-    /** 采集权限缺失/总开关关闭提示；非空时展示在首页顶部。 */
+    /** 通知监听断开提示；非空时展示在首页顶部。 */
     captureWarning: String? = null,
     /** 点击单张银行卡按账户跳转账单筛选（首页多卡汇总弹层用）。 */
     onOpenLedgerAccount: ((Long) -> Unit)? = null,
-    /** 单钱包卡片右上角「同步」点击回调；默认走首页 VM。 */
-    onSyncWallet: ((com.quietledger.app.feature.capture.accessibility.WalletSyncTarget) -> Unit)? = null,
-    /** 钱包区块「管理账户」左侧的一键顺序「同步」；按已启用的钱包依次同步。 */
-    onSyncAll: (() -> Unit)? = null,
     /** 从首页「存款基金」弹层直接跳转到「账单 · 存款」子窗口。 */
     onOpenSavingsInLedger: (() -> Unit)? = null,
 ) {
@@ -138,7 +128,6 @@ fun HomeContent(
         }
         item(key = "home_wallets") {
             SectionHead(stringResource(R.string.section_wallets)) {
-                SyncAllEntry { (onSyncAll ?: { homeVm.syncAll(context) })() }
                 AccountManageEntry { managing = true }
             }
             WalletGrid(
@@ -148,18 +137,6 @@ fun HomeContent(
                         wallet.isSavingsFund -> if (state.savingsProblem != null) onOpenSavingsInLedger?.invoke() else savingsFundSheet = true
                         (wallet.isBankSummary || wallet.typeName == "BANK_CARD") && state.bankCards.isNotEmpty() -> bankCardsSheet = true
                         else -> editingWallet = wallet
-                    }
-                },
-                onSyncWallet = { wallet ->
-                    val target = wallet.syncTarget
-                    if (target != null) {
-                        (onSyncWallet ?: { t -> homeVm.syncWallet(context, t, deepSync = false) })(target)
-                    }
-                },
-                onSyncWalletDeep = { wallet ->
-                    // WalletGrid 已经限定支持长按的账户，避免在回调里再次过滤掉支付宝。
-                    wallet.syncTarget?.let { target ->
-                        homeVm.syncWallet(context, target, deepSync = true)
                     }
                 },
                 onAddBankCard = { addBankCardSheet = true },
@@ -369,10 +346,6 @@ private fun TextLinkHitArea(
     }
 }
 
-/** 一键顺序同步四端入口：48×48 无水波纹热区 + 内层圆角缩放。 */
-@Composable private fun SyncAllEntry(onSyncAll: () -> Unit) =
-    TextLinkHitArea(text = "全部同步", contentDesc = "全部同步", onClick = onSyncAll)
-
 /** 「管理账户」入口：48×48 无水波纹热区 + 内层圆角缩放。 */
 @Composable private fun AccountManageEntry(onOpen: () -> Unit) =
     TextLinkHitArea(text = "管理账户", contentDesc = "管理账户", onClick = onOpen)
@@ -526,41 +499,18 @@ fun WalletGrid(
     wallets: List<WalletCardModel>,
     onWalletClick: (WalletCardModel) -> Unit,
     modifier: Modifier = Modifier,
-    onSyncWallet: (WalletCardModel) -> Unit,
-    onSyncWalletDeep: ((WalletCardModel) -> Unit)? = null,
     onAddBankCard: (() -> Unit)? = null,
 ) {
     // 存款基金不计入净资产，固定排在其他账户之后。
     val rows = wallets.filter { !it.isSavingsFund } + wallets.filter { it.isSavingsFund }
     val showAddBankCard = onAddBankCard != null && wallets.none { it.typeName == "BANK_CARD" }
-    var syncingId by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(syncingId) {
-        if (syncingId != null) {
-            kotlinx.coroutines.delay(2_200L)
-            syncingId = null
-        }
-    }
     QuietLedgerCard(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             rows.forEachIndexed { index, wallet ->
                 if (index > 0) WalletRowDivider()
-                val allowDeepSync = wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.BANK_CARD ||
-                    wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.WECHAT ||
-                    wallet.syncTarget == com.quietledger.app.feature.capture.accessibility.WalletSyncTarget.ALIPAY
                 WalletCard(
                     wallet = wallet,
-                    isSyncing = syncingId == wallet.accountId,
                     onClick = { onWalletClick(wallet) },
-                    onSync = {
-                        syncingId = wallet.accountId
-                        onSyncWallet(wallet)
-                    },
-                    onLongSync = if (allowDeepSync && onSyncWalletDeep != null) {
-                        {
-                            syncingId = wallet.accountId
-                            onSyncWalletDeep(wallet)
-                        }
-                    } else null,
                 )
             }
             if (showAddBankCard) {
@@ -593,15 +543,12 @@ private fun AddBankCardGridTile(onClick: () -> Unit, modifier: Modifier = Modifi
             tabular = false, modifier = Modifier.weight(1f))
     }
 }
-/** 钱包行：图标与名称在左，余额在右；行尾 48dp 固定为同步按钮，不支持同步的账户显示箭头。 */
+/** 钱包行：图标与名称在左，余额在右；点击整行查看或维护账户。 */
 @Composable
 private fun WalletCard(
     wallet: WalletCardModel,
-    isSyncing: Boolean,
     onClick: () -> Unit,
-    onSync: () -> Unit,
     modifier: Modifier = Modifier,
-    onLongSync: (() -> Unit)? = null,
 ) {
     val colors = QuietLedgerTheme.colors
     val style = LedgerVisuals.ofAccountType(wallet.typeName)
@@ -656,67 +603,9 @@ private fun WalletCard(
             Spacer(Modifier.width(8.dp))
             balance()
         }
-        if (wallet.syncTarget != null) {
-            SyncHitArea(isSyncing, onSync, onLongSync)
-        } else {
-            Box(Modifier.size(Dimens.touchTargetMin), contentAlignment = Alignment.Center) {
-                LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(15.dp))
-            }
+        Box(Modifier.size(Dimens.touchTargetMin), contentAlignment = Alignment.Center) {
+            LedgerGlyph(GlyphKind.CHEVRON, colors.labelTertiary, Modifier.size(15.dp))
         }
-    }
-}
-@Composable private fun SyncPill(isSyncing: Boolean, modifier: Modifier = Modifier) {
-    val colors = QuietLedgerTheme.colors
-    val rotation = if (isSyncing) {
-        val transition = rememberInfiniteTransition(label = "wallet_sync_spin")
-        val angle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-            label = "wallet_sync_angle",
-        )
-        angle
-    } else 0f
-    Box(
-        modifier.size(WalletGridSpec.SYNC_VISUAL_HEIGHT).clip(CircleShape).background(colors.blue.copy(alpha = 0.10f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.Refresh,
-            contentDescription = null,
-            tint = colors.blue,
-            modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = rotation },
-        )
-    }
-}
-/** 行内同步：48×48 独立热区；点击常规同步，长按深度同步。 */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable private fun SyncHitArea(
-    isSyncing: Boolean,
-    onSync: () -> Unit,
-    onLongSync: (() -> Unit)?,
-) {
-    val label = stringResource(R.string.wallet_sync)
-    val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        Modifier.size(Dimens.touchTargetMin)
-            .semantics { contentDescription = label }
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onSync,
-                onLongClick = if (onLongSync != null) {
-                    {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongSync()
-                    }
-                } else null,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        SyncPill(isSyncing, Modifier.pressScale(interaction))
     }
 }
 object OverviewSpec {

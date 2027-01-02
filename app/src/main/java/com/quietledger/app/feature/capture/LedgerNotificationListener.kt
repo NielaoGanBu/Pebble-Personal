@@ -5,6 +5,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.quietledger.app.QuietLedgerApp
+import com.quietledger.app.feature.settings.CapturePermissions
 import com.quietledger.app.core.engine.notify.BankApp
 import com.quietledger.app.core.engine.notify.GroupMergeRules
 import com.quietledger.app.core.engine.notify.NotificationPayload
@@ -26,7 +27,7 @@ import kotlinx.coroutines.launch
  * 非白名单直接 `return`——不读 extras、不取文本、不写日志。
  *
  * 数据库生命周期已收拢至 [QuietLedgerApp]（进程级单例）：本服务不再自建或关闭库，
- * 避免 HyperOS 反复解绑通知监听时把微信/支付宝/云闪付三条无障碍服务一并连坐断库。
+ * 避免 HyperOS 反复解绑通知监听时影响短信接收和账本操作。
  */
 class LedgerNotificationListener : NotificationListenerService() {
 
@@ -42,7 +43,7 @@ class LedgerNotificationListener : NotificationListenerService() {
             writer.println("connected=${CaptureHealthNotifier.listenerConnected} posted=$alipayPosted recognized=$alipayRecognized")
             return
         }
-        if (!com.quietledger.app.feature.capture.accessibility.SyncTrace.dump(args, writer)) {
+        if (!com.quietledger.app.feature.capture.review.SyncTrace.dump(args, writer)) {
             super.dump(fd, writer, args)
         }
     }
@@ -65,19 +66,17 @@ class LedgerNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        CaptureHealthNotifier.setListenerConnected(true)
-        CaptureHealthNotifier.clear(this)
+        ListenerRecovery.get(this).connected()
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        CaptureHealthNotifier.setListenerConnected(false)
-        CaptureHealthNotifier.checkOnColdStart(this)
+        ListenerRecovery.get(this).disconnected()
     }
 
     override fun onDestroy() {
         // 只摘通知监听连接标记并取消本服务协程；绝不卸载或关闭进程共享的 AppDatabase。
-        CaptureHealthNotifier.setListenerConnected(false)
+        ListenerRecovery.get(this).disconnected()
         scope.cancel()
         super.onDestroy()
     }
@@ -85,6 +84,8 @@ class LedgerNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val packageName = sbn?.packageName
         if (packageName == null || !PackageWhitelist.isAllowed(packageName)) return
+        // 旧回调可能排在断连或撤权之后。仍须先检查授权，再接触任何通知正文。
+        if (CapturePermissions.state(this) != CapturePermissions.State.ENABLED) return
         if (packageName == PackageWhitelist.ALIPAY) alipayPosted++
         val bank = BankApp.forPackage(packageName)
         if (bank != null) {
@@ -201,7 +202,7 @@ class LedgerNotificationListener : NotificationListenerService() {
                     is NotifyEvent.EcommerceSignal, is NotifyEvent.BankMovement -> Unit
                 }
             }
-            // 阶段 10：微信/支付宝走单源直录，缺金额的只留降级标记（不入库，阶段 13 落 pending_signals）。
+            // 阶段 10：微信/支付宝走单源直录，缺金额的只留降级标记（不入库）。
             runCatching { PaymentCaptureCoordinator.record(payments, digest) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(TAG, "payment persist failed: ${it.javaClass.simpleName}") }
                 .onSuccess { outcome -> outcome.fallbacks.forEach(::noteFallback) }
@@ -242,8 +243,8 @@ class LedgerNotificationListener : NotificationListenerService() {
     private fun rulesJson(): String = assets.open(RULES_ASSET).bufferedReader().use { it.readText() }
 
     /** 降级标记的脱敏留痕：仅保留流程状态，绝不写通知原文或商户细节（SPEC §2）。 */
-    private fun noteFallback(@Suppress("UNUSED_PARAMETER") decision: CaptureDecision.NeedsAccessibilityFallback) =
-        Log.i(TAG, "payment fallback pending")
+    private fun noteFallback(@Suppress("UNUSED_PARAMETER") decision: CaptureDecision.MissingAmount) =
+        Log.i(TAG, "notification skipped: no amount")
 
     // 同一条通知从单行扩展成多行时，只处理新增明细。单行的新推送仍交给身份令牌和 5 秒核对。
     private fun freshCmbEvents(payload: NotificationPayload, key: String, now: Long): List<NotifyEvent> {

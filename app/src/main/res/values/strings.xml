@@ -16,7 +16,6 @@
     <string name="overview_budget_footnote">月预算 %1$s · 固定存款 %2$s · 剩余 %3$d 天均摊</string>
     <string name="section_wallets">钱包</string>
     <string name="section_wallets_note">余额本地维护</string>
-    <string name="wallet_sync">同步</string>
     <string name="section_today">今日流水</string>
     <string name="section_all">全部</string>
     <string name="empty_today_title">还没有任何记录</string>
@@ -26,14 +25,6 @@
     <string name="tab_ledger">账单</string>
     <string name="tab_inbox">收件箱</string>
     <string name="tab_me">我的</string>
-    <string name="capture_health_title_off">自动采集已停止</string>
-    <string name="capture_health_body_off">系统关闭了 Pebble 的通知读取权限，新的账单不会自动进来。点这里到设置里重新打开。</string>
-    <string name="a11y_payment_label">Pebble · 支付页面识别</string>
-    <string name="a11y_alipay_label">Pebble · 支付宝页面识别</string>
-    <!-- 微信账单页读取入口（兼容入口，类名在 com.google.android.accessibility.selecttospeak 下）。
-         名字要让用户在系统无障碍列表里认得出「这是 Pebble 的账单读取」，而不是一串系统类名。 -->
-    <string name="a11y_wechat_bill_label">Pebble · 微信、支付宝与招行账单同步</string>
-    <string name="a11y_bill_description">从微信、支付宝和招商银行读取交易信息，用于本机记账。手动同步时会自动打开账单、翻页核对，不会发起付款。可随时关闭。</string>
-    <!-- 旧版支付宝标签，当前同步统一由上述账单服务提供。 -->
-    <string name="a11y_alipay_bill_label">Pebble · 支付宝账单读取</string>
+    <string name="capture_health_title_off">通知监听尚未连接</string>
+    <string name="capture_health_body_off">已获得通知使用权，但仍未接到系统连接。点此检查通知使用权，或在采集与权限中手动重连。</string>
 </resources>

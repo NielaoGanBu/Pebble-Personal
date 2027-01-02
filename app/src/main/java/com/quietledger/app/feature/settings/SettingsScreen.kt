@@ -436,8 +436,8 @@ private fun PrivacyAboutSheet(onDismiss: () -> Unit) {
             )
             QuietLedgerText("Pebble · 隐私说明", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
             QuietLedgerText(
-                "账本与同步诊断记录保存在本机。同步诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份使用口令加密，CSV 为明文。请妥善保管文件和口令。\n\n" +
-                    "按需授权后，应用从支付通知、交易页面或新短信提取交易信息。短信按服务号过滤，不读取历史收件箱。同步时可在微信、支付宝和招行自动翻页或打开账单。可在系统设置中关闭通知使用权或无障碍服务。\n\n" +
+                "账本与操作诊断记录保存在本机。操作诊断只记录流程、耗时和统计结果，不写入金额、交易时间、商户或账号。备份使用口令加密，CSV 为明文。请妥善保管文件和口令。\n\n" +
+                    "授权后仅从支持的通知和银行新短信提取交易信息。短信按服务号过滤，不读取历史收件箱。微信、支付宝和招行不再读取页面。可关闭短信记账，在系统设置撤销通知使用权。开机恢复和断线重连均可关闭，不能恢复已撤销的权限。\n\n" +
                     "Pebble 没有联网或查看网络状态的权限。支付应用仍可能需要联网。选择云盘作为备份或导出位置时，文件可由对应的存储服务同步。",
                 token = TypeTokens.footnote,
                 color = colors.labelSecondary,
@@ -811,7 +811,7 @@ private fun IngestFailureHistory() {
             title = { QuietLedgerText("入账失败记录", token = TypeTokens.sheetTitle) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    QuietLedgerText("请重新同步或导入原文件。核对后可移除提示，不会删除账单。", color = colors.labelSecondary)
+                    QuietLedgerText("请核对流水后手动补记或重新导入原文件。核对后可移除提示，不会删除账单。", color = colors.labelSecondary)
                     items.forEach { item ->
                         key(item.id) {
                             Spacer(Modifier.height(16.dp))

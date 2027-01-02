@@ -10,6 +10,7 @@ import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity
 import com.quietledger.app.core.engine.classify.CategoryRulesSource
 import com.quietledger.app.core.engine.notify.BankApp
+import com.quietledger.app.core.engine.notify.NotifyEvent
 import com.quietledger.app.core.engine.notify.NotificationPayload
 import com.quietledger.app.core.engine.notify.NotificationPayloadReader
 import com.quietledger.app.core.engine.notify.PackageWhitelist
@@ -20,6 +21,8 @@ import com.quietledger.app.core.model.AccountType
 import com.quietledger.app.core.model.CaptureSource
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
+import com.quietledger.app.feature.capture.review.AlipayBillReview
+import com.quietledger.app.feature.ledger.ledger.TxRemovalLedger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -125,6 +128,70 @@ class AlipayNotificationTest {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun wechatReplayAfterServiceRecreationAndRevokedAlipayDoNotDoubleCharge() = withLedger { db ->
+        val accounts = db.accountDao()
+        val wallet = accounts.findByAccountKey("WECHAT_BALANCE")!!
+        accounts.setEnabled(wallet.id, true)
+        accounts.updateBalance(wallet.id, 10_000L, at - 1)
+        val message = Notification.Builder(app, "transaction-reminders").setContentTitle("微信支付")
+            .setContentText("支付成功 ¥12.00 商户名称：瑞幸咖啡 支付方式：零钱").setWhen(at).build()
+        val pkg = PackageWhitelist.WECHAT
+        val sbn = StatusBarNotification(pkg, pkg, 901, null, 1, 1, 1, message, android.os.Process.myUserHandle(), at)
+        repeat(2) {
+            val controller = Robolectric.buildService(LedgerNotificationListener::class.java).create()
+            val service = controller.get()
+            try {
+                service.connectForTest()
+                service.onNotificationPosted(sbn)
+                val tx = withTimeout(5_000L) {
+                    db.transactionDao().observeBetween(at, at + 1).first { it.isNotEmpty() }.single()
+                }
+                assertEquals(wallet.id, tx.accountId)
+                val manager = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+                manager.setNotificationListenerAccessGranted(android.content.ComponentName(app, LedgerNotificationListener::class.java), false)
+                service.onNotificationPosted(notice(987))
+                assertTrue(status(service).endsWith("posted=0 recognized=0"))
+            } finally {
+                controller.destroy()
+            }
+        }
+        assertEquals(1, db.transactionDao().count())
+        assertEquals(8_800L, accounts.findById(wallet.id)!!.balanceCents)
+        assertTrue(db.transactionDao().reviews().isEmpty())
+    }
+
+    @Test fun nativeAlertResolvedAsHuabeiIncreasesDebtOnceAndDeletionRestoresIt() = withLedger { db ->
+        val accounts = db.accountDao()
+        val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!.id
+        val debt = accounts.findByAccountKey("ALIPAY_HUABEI")!!.id
+        accounts.setEnabled(wallet, true)
+        accounts.setEnabled(debt, true)
+        accounts.updateBalance(wallet, 10_000L, at - 1)
+        accounts.updateBalance(debt, 3_000L, at - 1)
+        val bank = accounts.upsertAccount(AccountEntity(name = "招商银行4601",
+            type = AccountType.BANK_CARD, kind = AccountKind.ASSET, accountKey = "CMB_4601",
+            bankName = "招商银行", cardLast4 = "4601", balanceCents = 10_000L))
+        CmbCaptureCoordinator.record(db, NotifyEvent.CmbDebit(
+            cardLast4 = "4601", amountCents = 3_200L, merchantRaw = "",
+            occurredAt = at, packageName = "cmb.pb", isRepayment = false,
+        ), LedgerCaptureBridge.rulesJson)
+        val alert = payload.copy(postTime = at + 3_000L)
+        assertTrue(PaymentCaptureCoordinator.handle(alert).isEmpty)
+        val dao = db.transactionDao()
+        val key = dao.reviews().single().dedupHash
+        assertTrue(key.startsWith("ali-notice:"))
+        assertTrue(AlipayBillReview.resolve(db, key, accountId = debt))
+        assertFalse(AlipayBillReview.resolve(db, key, accountId = debt))
+        PaymentCaptureCoordinator.handle(alert)
+        assertEquals(2, dao.count())
+        assertEquals(6_200L, accounts.findById(debt)!!.balanceCents)
+        TxRemovalLedger.remove(db, dao.findByAlipayBill(key)!!.id)
+        assertEquals(3_000L, accounts.findById(debt)!!.balanceCents)
+        assertEquals(10_000L, accounts.findById(wallet)!!.balanceCents)
+        assertEquals(6_800L, accounts.findById(bank)!!.balanceCents)
+    }
+
     @Test fun matchingBankReceiptAndNativeAlertChargeOnlyTheCardInEitherOrder() = withLedger { db ->
         val accounts = db.accountDao()
         val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!.id
@@ -157,7 +224,7 @@ class AlipayNotificationTest {
         val controller = Robolectric.buildService(LedgerNotificationListener::class.java).create()
         try {
             val service = controller.get()
-            service.onListenerConnected()
+            service.connectForTest()
             val accounts = db.accountDao()
             val wallet = accounts.findByAccountKey("ALIPAY_BALANCE")!!
             assertFalse(wallet.isEnabled)
@@ -175,6 +242,9 @@ class AlipayNotificationTest {
             service.onNotificationPosted(notice(6, title = "验证码：123456"))
             assertEquals("connected=true posted=1 recognized=0", status(service))
             service.onNotificationPosted(original)
+            service.onListenerDisconnected()
+            service.onNotificationPosted(original)
+            service.onListenerConnected()
             service.onNotificationPosted(original)
             assertEquals("connected=true posted=3 recognized=1", status(service))
             val tx = withTimeout(5000L) { dao.observeBetween(at, at + 1).first { it.isNotEmpty() }.single() }

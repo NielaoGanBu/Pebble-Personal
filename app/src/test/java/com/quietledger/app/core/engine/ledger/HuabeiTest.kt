@@ -324,7 +324,7 @@ class HuabeiTest {
     @Test
     fun testCardSourceUsesPendingPrefixAndRed() {
         assertTrue("未找到 HomeScreen.kt", homeCode.isNotBlank())
-        val card = homeCode.substringAfter("private fun WalletCard(").substringBefore("private fun SyncPill(")
+        val card = homeCode.substringAfter("private fun WalletCard(").substringBefore("object OverviewSpec")
         assertEquals("卡片仍只允许一处金额渲染", 1, Regex("Money\\.format\\(").findAll(card).count())
         assertTrue("负债卡文案走「待还」前缀", card.contains("LiabilityWallet.amountPrefix(wallet.isLiability)"))
         assertTrue("负债卡数值用 red", card.contains("wallet.isLiability -> colors.red"))

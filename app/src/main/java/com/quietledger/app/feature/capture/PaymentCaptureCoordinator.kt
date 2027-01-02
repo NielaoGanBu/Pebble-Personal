@@ -6,11 +6,11 @@ import com.quietledger.app.core.engine.payment.PaymentRouter
 
 /**
  * 阶段 10 的采集编排：微信/支付宝通知 → 第 1 层裁决 → 单源直录。缺金额只产
- * [CaptureDecision.NeedsAccessibilityFallback]，**绝不入库**，留给阶段 13 的第 2/3 层消费。
+ * [CaptureDecision.MissingAmount]，**绝不入库**，不会打开支付应用。
  */
 object PaymentCaptureCoordinator {
     data class Outcome(
-        val recordedTxIds: List<Long> = emptyList(), val fallbacks: List<CaptureDecision.NeedsAccessibilityFallback> = emptyList()
+        val recordedTxIds: List<Long> = emptyList(), val fallbacks: List<CaptureDecision.MissingAmount> = emptyList()
     ) {
         val isEmpty: Boolean get() = recordedTxIds.isEmpty() && fallbacks.isEmpty()
     }
@@ -32,6 +32,6 @@ object PaymentCaptureCoordinator {
                 null
             }
         },
-        decisions.filterIsInstance<CaptureDecision.NeedsAccessibilityFallback>()
+        decisions.filterIsInstance<CaptureDecision.MissingAmount>()
     )
 }

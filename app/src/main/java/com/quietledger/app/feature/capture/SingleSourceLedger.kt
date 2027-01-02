@@ -13,7 +13,7 @@ import com.quietledger.app.core.engine.payment.CaptureDecision
 import com.quietledger.app.core.engine.payment.PaymentIntent
 import com.quietledger.app.core.engine.payment.PayChannel
 import com.quietledger.app.core.engine.payment.AlipayFunding
-import com.quietledger.app.feature.capture.accessibility.AlipayBillReview
+import com.quietledger.app.feature.capture.review.AlipayBillReview
 import com.quietledger.app.core.model.AaReceivable
 import com.quietledger.app.core.model.AaStatus
 import com.quietledger.app.core.model.ClassifyTier

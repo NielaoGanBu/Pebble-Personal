@@ -7,7 +7,7 @@ import com.quietledger.app.QuietLedgerApp
 import com.quietledger.app.core.backup.CsvBillImporter
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.engine.cmb.CmbBillPageParser
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After

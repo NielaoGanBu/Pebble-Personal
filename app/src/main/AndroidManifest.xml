@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 本地提醒。显式剔除依赖清单可能带入的网络权限。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -10,21 +11,8 @@
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
-    <!--
-      包可见性（targetSdk 36 → Android 11+ 的 `<queries>` 过滤）：
-      `WalletSyncCoordinator` 需要通过 `getLaunchIntentForPackage`
-      及支付宝 `alipays://` 深链拉起对应应用，未在此声明时 `AppsFilter` 会拦截并误报「未安装」。
-      只声明真正需要拉起的包与 `alipays` scheme，不做全量可见性豁免。
-    -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="com.tencent.mm" />
-        <package android:name="com.eg.android.AlipayGphone" />
-        <package android:name="cmb.pb" />
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="alipays" />
-        </intent>
     </queries>
 
     <!-- icon / roundIcon 都指向同一份自适应图标（res/mipmap-anydpi/ic_launcher.xml）。
@@ -63,6 +51,15 @@
             </intent-filter>
         </activity>
 
+        <!-- 仅用户明确启用时接收解锁后的开机广播。不启动界面或常驻服务。 -->
+        <receiver android:name=".feature.capture.ListenerBootReceiver"
+            android:enabled="false" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".feature.capture.StopCaptureStatusReceiver" android:exported="false" />
+
         <receiver android:name=".feature.capture.BankSmsReceiver"
             android:enabled="false" android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
@@ -85,23 +82,6 @@
         <!-- SPEC §6 日志防膨胀：CleanupWorker 每日清理 pending_signals / raw_capture_events。
              WorkManager 2.9.1 由 androidx.startup 的 InitializationProvider 自动初始化（manifest 合并注入），
              此处刻意不手写 <provider>，避免与其重复初始化；调度入口为 CleanupWorker.schedule(context)。 -->
-
-        <!-- 服务 A（微信 / 支付宝 / 招行采集，沿用屏幕朗读命名空间 `SelectToSpeakService`）：
-             负责微信平时交易旁听及主动同步时的微信/支付宝/招行采集；包名收窄到
-             `com.tencent.mm,com.eg.android.AlipayGphone,cmb.pb`。
-             手势用于用户发起的同步流程，支付宝读取列表及交易详情。 -->
-        <service
-            android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService"
-            android:exported="false"
-            android:label="@string/a11y_wechat_bill_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_wechat_bill_config" />
-        </service>
 
         <receiver
             android:name=".feature.widget.HeroWidgetProvider"

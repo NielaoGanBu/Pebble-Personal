@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -28,11 +26,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.quietledger.app.core.model.Money
-import com.quietledger.app.core.ui.theme.QuietLedgerText
 import com.quietledger.app.core.ui.theme.QuietLedgerTheme
 import com.quietledger.app.core.ui.theme.ThemeMode
-import com.quietledger.app.core.ui.theme.TypeTokens
 import com.quietledger.app.feature.ledger.common.QuietToastController
 import com.quietledger.app.feature.ledger.common.QuietToastHost
 import com.quietledger.app.feature.inbox.InboxContent; import com.quietledger.app.feature.inbox.InboxViewModel
@@ -140,6 +135,11 @@ fun AppRoot(
             }
         }
     }
+    LaunchedEffect(context) {
+        com.quietledger.app.feature.capture.CaptureHealthNotifier.connection.collect {
+            captureWarning = captureWarningText(context)
+        }
+    }
     // 冷启动 20 秒宽限期结束后重测一次：避免刚进首页系统还在绑定时误弹，超时仍未连上则自动浮出提示。
     LaunchedEffect(Unit) {
         val waitMs = CapturePermissions.coldStartRemainingMs()
@@ -170,7 +170,7 @@ fun AppRoot(
         }
         onConsumedRoute()
     }
-    // 回到前台时刷新账本与权限体检：保证通知/无障碍入账与设置改动立即反映在当前页。
+    // 回到前台时刷新账本与权限体检：保证通知和短信入账与设置改动立即反映在当前页。
     val lifecycleOwner = LocalLifecycleOwner.current
     // 切页已有独立的刷新逻辑，避免重新注册观察器时重复触发 ON_RESUME。
     DisposableEffect(lifecycleOwner) {
@@ -399,7 +399,7 @@ fun AppRoot(
             inboxViewModel.refresh()
         }
     }
-    // 钱包同步结果使用应用内提示。
+    // 账户操作结果使用应用内提示。
     LaunchedEffect(state.syncHint) {
         state.syncHint?.let {
             QuietToastController.show(it)
@@ -418,50 +418,6 @@ fun AppRoot(
             QuietToastController.show(it)
             settingsViewModel.dismissToast()
         }
-    }
-    state.wechatBalanceMismatchPrompt?.let { prompt ->
-        val observedText = Money.formatYuan(prompt.observedBalanceCents)
-        val recordedText = prompt.recordedBalanceCents?.let(Money::formatYuan) ?: "尚未设置"
-        val diffLine = prompt.recordedBalanceCents?.let { recorded ->
-            val diff = prompt.observedBalanceCents - recorded
-            when {
-                diff > 0L -> "\n差额：微信比账本多 ${Money.formatYuan(diff)}"
-                diff < 0L -> "\n差额：微信比账本少 ${Money.formatYuan(-diff)}"
-                else -> ""
-            }
-        }.orEmpty()
-        AlertDialog(
-            onDismissRequest = viewModel::dismissWeChatBalanceMismatch,
-            containerColor = colors.bgSecondary,
-            title = {
-                QuietLedgerText("微信钱包余额不一致", token = TypeTokens.sheetTitle, color = colors.label, tabular = false)
-            },
-            text = {
-                QuietLedgerText(
-                    "微信实读钱包余额：$observedText\nPebble 账本当前余额：$recordedText$diffLine\n\n可能存在未同步的红包、零钱通收益或手动误差，是否将账本微信余额同步校准为 $observedText？",
-                    token = TypeTokens.footnote,
-                    color = colors.labelSecondary,
-                    tabular = false,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.updateWalletBalance(prompt.accountId, prompt.observedBalanceCents)
-                    viewModel.dismissWeChatBalanceMismatch()
-                }) {
-                    QuietLedgerText(
-                        "校准为 $observedText",
-                        token = TypeTokens.button,
-                        color = colors.blue,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissWeChatBalanceMismatch) {
-                    QuietLedgerText("暂不调整", token = TypeTokens.button, color = colors.labelSecondary)
-                }
-            },
-        )
     }
 }
 

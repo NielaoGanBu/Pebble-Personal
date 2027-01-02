@@ -1,4 +1,4 @@
-package com.quietledger.app.feature.capture.accessibility
+package com.quietledger.app.feature.capture.review
 
 import com.quietledger.app.core.database.AppDatabase
 import com.quietledger.app.core.database.entity.AccountEntity
@@ -23,6 +23,9 @@ import com.quietledger.app.feature.capture.UnifiedLedgerWriter
 
 /** 未知付款方式只提供候选。点击时再次在入账事务内校验，避免旧界面覆盖新流水。 */
 internal object AlipayBillReview {
+    private fun isBalanceRecharge(merchant: String) =
+        listOf("余额充值", "支付宝充值", "餘額充值", "支付寶充值").any(merchant::contains)
+
     private const val NOTICE = "ali-notice:"
     fun owns(key: String) = key.startsWith("ali-bill:") || key.startsWith(NOTICE)
 
@@ -55,7 +58,7 @@ internal object AlipayBillReview {
 
     fun choices(review: SyncReviewEntity, accounts: List<AccountEntity>): List<AccountEntity> {
         val funding = AlipayFunding.detect(review.fundingHint)
-        val recharge = review.isCredit && AlipayBillWriter.isBalanceRecharge(review.merchantRaw)
+        val recharge = review.isCredit && isBalanceRecharge(review.merchantRaw)
         return accounts.filter { account ->
             if (account.accountKey == AccountKeys.EXTERNAL_TRANSFER ||
                 (recharge && account.type != AccountType.BANK_CARD)) return@filter false
@@ -80,7 +83,7 @@ internal object AlipayBillReview {
                 (tx.alipayBillKey == null || tx.alipayBillKey.startsWith("ali-notice:")) &&
                     tx.reviewStatus != ReviewStatus.IGNORED &&
                     when {
-                        review.isCredit && AlipayBillWriter.isBalanceRecharge(review.merchantRaw) ->
+                        review.isCredit && isBalanceRecharge(review.merchantRaw) ->
                             tx.type == TxType.TRANSFER && tx.targetAccountId == review.accountId && tx.accountId in ids
                         review.isCredit -> (tx.type == TxType.INCOME && tx.accountId in ids) ||
                             (tx.type == TxType.TRANSFER && tx.targetAccountId in ids)
@@ -107,7 +110,7 @@ internal object AlipayBillReview {
             } else {
                 val account = choices(review, enabled).singleOrNull { it.id == accountId } ?: return@withIngestLock false
                 val merchant = review.merchantRaw
-                val recharge = review.isCredit && AlipayBillWriter.isBalanceRecharge(merchant)
+                val recharge = review.isCredit && isBalanceRecharge(merchant)
                 val targetKey = when {
                     recharge -> "ALIPAY_BALANCE"
                     review.isCredit -> null
@@ -123,7 +126,8 @@ internal object AlipayBillReview {
                     else -> TxType.EXPENSE
                 }
                 val signal = CaptureSignal(
-                    source = CaptureSource.ALIPAY_A11Y, packageName = PackageWhitelist.ALIPAY,
+                    source = if (key.startsWith(NOTICE)) CaptureSource.ALIPAY_NOTIF else CaptureSource.ALIPAY_A11Y,
+                    packageName = PackageWhitelist.ALIPAY,
                     type = type, amountCents = review.amountCents,
                     effectiveAmountCents = if (target != null) 0 else review.amountCents,
                     accountId = account.id, targetAccountId = target?.id,

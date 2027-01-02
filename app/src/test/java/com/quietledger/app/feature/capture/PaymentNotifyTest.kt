@@ -83,10 +83,10 @@ class PaymentNotifyTest {
     /** 通知折叠/不含金额：只产降级标记，三张表都不得新增。 */
     @Test fun testMissingAmountYieldsFallbackAndNeverInserts() = runBlocking {
         LedgerCaptureBridge.install(db); val p = wechat("支付成功 商户名称：瑞幸咖啡 支付方式：零钱")
-        val fallback = PaymentRouter.route(p) as CaptureDecision.NeedsAccessibilityFallback
+        val fallback = PaymentRouter.route(p) as CaptureDecision.MissingAmount
         assertEquals(PackageWhitelist.WECHAT, fallback.packageName); assertEquals(postTime, fallback.capturedAt)
         assertEquals(PayChannel.WECHAT, fallback.channel)
-        assertEquals(CaptureDecision.NeedsAccessibilityFallback.REASON_MISSING_AMOUNT, fallback.reason)
+        assertEquals(CaptureDecision.MissingAmount.REASON_MISSING_AMOUNT, fallback.reason)
         val outcome = PaymentCaptureCoordinator.handle(p)
         assertTrue(outcome.recordedTxIds.isEmpty()); assertEquals(1, outcome.fallbacks.size)
         assertEquals(0, db.transactionDao().count()); assertEquals(0, db.rawCaptureEventDao().count()); assertEquals(0, db.pendingSignalDao().count())

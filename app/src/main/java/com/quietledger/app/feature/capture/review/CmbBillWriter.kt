@@ -1,4 +1,4 @@
-package com.quietledger.app.feature.capture.accessibility
+package com.quietledger.app.feature.capture.review
 
 import com.quietledger.app.feature.capture.IngestFailures
 import com.quietledger.app.feature.capture.WeChatCmbMatcher

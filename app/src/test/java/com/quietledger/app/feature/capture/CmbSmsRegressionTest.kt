@@ -16,7 +16,7 @@ import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.AccountKind
 import com.quietledger.app.core.model.AccountType
 import com.quietledger.app.core.model.DedupHash
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals

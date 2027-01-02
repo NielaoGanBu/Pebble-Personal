@@ -1,12 +1,8 @@
 package com.quietledger.app.feature.capture
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Context
-import android.graphics.Rect
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.quietledger.app.core.backup.BackupRepository
 import com.quietledger.app.core.backup.RestoreResult
 import com.quietledger.app.core.database.AppDatabase
@@ -28,9 +24,7 @@ import com.quietledger.app.core.engine.payment.PaymentKind
 import com.quietledger.app.core.model.ReviewStatus
 import com.quietledger.app.core.model.TxType
 import com.quietledger.app.core.work.CleanupRunner
-import com.quietledger.app.feature.capture.accessibility.AccessibilityNodes
-import com.quietledger.app.feature.capture.accessibility.CmbBillWriter
-import com.quietledger.app.feature.capture.accessibility.WeChatDetailReader
+import com.quietledger.app.feature.capture.review.CmbBillWriter
 import com.quietledger.app.feature.capture.accessibility.WeChatAccessibilityCoordinator
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -40,9 +34,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDateTime
 
@@ -577,95 +569,6 @@ class WeChatCmbReconciliationTest {
         assertEquals(CmbQueryParser.Channel.ALIPAY, CmbQueryParser.paymentChannel("支付宝-京东支付-$shop"))
         assertEquals(CmbQueryParser.Channel.OTHER, CmbQueryParser.paymentChannel("支付宝-微信支付-$shop"))
         assertEquals(CmbQueryParser.Channel.UNKNOWN, CmbQueryParser.paymentChannel("商场微信支付服务台"))
-    }
-
-    @Suppress("DEPRECATION")
-    private fun screen(
-        labels: List<String>, pkg: String = PackageWhitelist.WECHAT, onClick: ((Int) -> Unit)? = null,
-    ) =
-        AccessibilityNodeInfo.obtain().apply {
-            packageName = pkg
-            isVisibleToUser = true
-            labels.forEachIndexed { index, label ->
-                val node = AccessibilityNodeInfo.obtain().apply {
-                    packageName = pkg
-                    text = label
-                    isClickable = label.contains("按钮")
-                    isVisibleToUser = true
-                    val top = 40 + 64 * index
-                    setBoundsInScreen(Rect(8, top, 208, top + 56))
-                }
-                // Robolectric 的 getChild 返回副本，监听器需在原节点加入树前绑定。
-                if (node.isClickable && onClick != null) shadowOf(node).setOnPerformActionListener { action, _ ->
-                    onClick(action)
-                    true
-                }
-                shadowOf(this).addChild(node)
-            }
-        }
-
-    private fun visitAmbiguousRows(count: Int, leave: Boolean = false, startCancelled: Boolean = false) = runBlocking {
-        val controller = Robolectric.buildService(SelectToSpeakService::class.java).create()
-        try {
-            val service = controller.get()
-            val shadow = shadowOf(service)
-            val labels = listOf("支出￥11.88") + List(count) { "$shop,6月8日12点20分,支出11.88元,按钮" }
-            val actions = mutableListOf<Int>()
-            val page = screen(labels) { action ->
-                actions += action
-                shadow.setRootInActiveWindow(if (leave) screen(receipt(), "other.package") else screen(receipt()))
-            }
-            val sorted = WeChatBillRowParser.parseNodeRows(labels, now).rows
-            val reader = WeChatDetailReader {
-                if (shadow.globalActionsPerformed.size == actions.size) shadow.setRootInActiveWindow(page)
-            }
-            shadow.setRootInActiveWindow(page)
-            val normal = reader.check(db, labels, now, service) { true }
-            assertTrue(normal.onList)
-            assertTrue(actions.isEmpty())
-            bank(detail("财付通-$shop"))
-            WeChatAccessibilityCoordinator.handleBillRows(db, sorted, now)
-            assertEquals(count, dao.reviews().size)
-            val result = reader.check(db, labels, now, service) { !startCancelled }
-            assertFalse(reader.busy)
-            assertTrue(shadow.gesturesDispatched.isEmpty())
-            when {
-                startCancelled || leave -> {
-                    assertFalse(result.onList)
-                    assertEquals(if (leave) 1 else 0, actions.size)
-                    assertTrue(shadow.globalActionsPerformed.isEmpty())
-                    assertEquals(count, dao.reviews().size)
-                }
-                else -> {
-                    assertTrue(result.onList)
-                    assertEquals(List(minOf(count, 4)) { AccessibilityNodeInfo.ACTION_CLICK }, actions)
-                    assertEquals(List(actions.size) { AccessibilityService.GLOBAL_ACTION_BACK }, shadow.globalActionsPerformed)
-                    // 所有模拟详情都使用同一单号，不能认领两次。
-                    assertEquals(count - 1, dao.reviews().size)
-                    assertEquals(10000L, balance(wx))
-                    assertEquals(8812L, balance(card))
-                    val previous = actions.size
-                    reader.check(db, labels, now, service) { true }
-                    assertEquals(previous, actions.size)
-                }
-            }
-        } finally {
-            controller.destroy()
-        }
-    }
-
-    @Test fun simulatedServiceReadsOnlyAmbiguityThenReturnsToTheList() = visitAmbiguousRows(1)
-    @Test fun detailReaderStopsAfterFourAndDoesNotReuseAnOrder() = visitAmbiguousRows(5)
-    @Test fun leavingWechatNeverTriggersBackInAnotherApp() = visitAmbiguousRows(1, leave = true)
-    @Test fun cancelledSyncNeverClicksOrBacksOut() = visitAmbiguousRows(1, startCancelled = true)
-
-    @Test fun offscreenOrChangedListsAreNeverClickedByPosition() {
-        val label = "$shop,6月8日12点20分,支出11.88元,按钮"
-        val root = screen(listOf("支出￥11.88", label, label))
-        val rows = page(shop, shop)
-        assertNull(AccessibilityNodes.wechatRowNode(root, rows, 1, now, 320, 100))
-        assertNull(AccessibilityNodes.wechatRowNode(root, page(), 0, now, 320, 800))
-        assertNotNull(AccessibilityNodes.wechatRowNode(root, rows, 1, now, 320, 800))
     }
 
     @Test fun walletRefundNotificationAndBillAgreeOnTheOriginalCard() = runBlocking {

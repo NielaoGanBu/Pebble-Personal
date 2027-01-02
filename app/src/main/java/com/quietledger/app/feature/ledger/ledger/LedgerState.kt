@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel; import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.quietledger.app.QuietLedgerApp
 import com.quietledger.app.core.database.AppDatabase
-import com.quietledger.app.feature.capture.accessibility.SyncTrace
+import com.quietledger.app.feature.capture.review.SyncTrace
 import com.quietledger.app.core.database.entity.AccountEntity; import com.quietledger.app.core.database.entity.MerchantMemoryEntity; import com.quietledger.app.core.database.entity.TransactionEntity
 import com.quietledger.app.core.engine.classify.MemoryWriter; import com.quietledger.app.core.engine.classify.MerchantNormalizer
 import com.quietledger.app.core.engine.ledger.TxRemoval

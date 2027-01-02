@@ -260,7 +260,7 @@ class HomeSpecTest {
         // 不能对整个 home/ 目录做 contains("本月")——预算设置弹层（BudgetSetupSheet.kt）里
         // 「本月预算」「本月上限」是完全正当的文案，按目录一刀切会把合法页面误判成违规。
         val walletCard = File(homeDir, "HomeScreen.kt").readText()
-            .substringAfter("private fun WalletCard(").substringBefore("private fun SyncPill(")
+            .substringAfter("private fun WalletCard(").substringBefore("object OverviewSpec")
         assertFalse("钱包卡不得出现「本月」文案", walletCard.contains("本月"))
         assertFalse(
             "钱包卡不得出现 monthSpend 口径",
@@ -418,7 +418,7 @@ class HomeSpecTest {
         assertEquals("共 2 张 · 储蓄卡", HomePresenter.bankSummarySubtitle(emptyList(), 2))
     }
 
-    @Test fun historicalWalletRendersWithNoSyncButtonAndOtherButtonsStillWork() {
+    @Test fun walletsRemainClickableWithoutSyncButtons() {
         val bank = accounts.first().copy(bankName = "招商银行", cardLast4 = "1234", accountKey = "CMB_1234")
         val input = listOf(bank) + accounts.drop(1)
         val state = HomePresenter.present(input, emptyMap(), emptyList(), null, now, zone)
@@ -426,7 +426,7 @@ class HomeSpecTest {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent {
             QuietLedgerTheme {
-                WalletGrid(state.wallets, onWalletClick = {}, onSyncWallet = { clicks += it.accountId })
+                WalletGrid(state.wallets, onWalletClick = { clicks += it.accountId })
             }
         }
         shadowOf(Looper.getMainLooper()).idle()
@@ -443,9 +443,9 @@ class HomeSpecTest {
         val buttons = nodes.filter {
             "同步" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
         }
-        assertEquals(3, buttons.size)
-        buttons.forEach { it.config[SemanticsActions.OnClick].action!!.invoke() }
-        assertEquals(listOf(1L, 2L, 3L), clicks.sorted())
+        assertTrue(buttons.isEmpty())
+        nodes.mapNotNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }.forEach { it() }
+        assertEquals(state.wallets.map { it.accountId }.sorted(), clicks.sorted())
     }
 
     @Test
@@ -457,7 +457,6 @@ class HomeSpecTest {
         assertEquals("已连钱包数（不含存款基金）", 4, state.connectedWallets)
         val legacy = state.wallets.single { it.isCampus }
         assertEquals("历史账户 · 手动维护", legacy.subtitle)
-        assertEquals(null, legacy.syncTarget)
         assertEquals("副标题取令牌示例", "储蓄卡 · 尾号 4601", HomePresenter.subtitleOf(
             accounts.first().copy(bankName = "储蓄卡", cardLast4 = "4601")
         ))
