@@ -18,6 +18,8 @@ internal object BankSmsReceipt {
             """$INCOMING)(?!退款|退回|退费)""",
     )
     private val creditAdvice = Regex("""(?:(?:跨行汇款|跨行转账|汇款|转账)[，,；;、]?)?(?:账户)?贷记入账""")
+    private const val NET_TRANSFER = """手机银行收入[（(]网转[）)]"""
+    private val netTransferLabel = Regex(NET_TRANSFER)
     private val creditDetails = Regex("""(?:商户(?:名称)?[:：]($NAME)|资金来源[:：](?:微信支付|支付宝|财付通))""")
     private val memoLabel = Regex("""(?:交易)?(?:备注|摘要|附言|商户|用途)[:：]""")
     private val whitespace = Regex("""[\s\p{Zs}]+""")
@@ -54,10 +56,10 @@ internal object BankSmsReceipt {
     fun isReceipt(body: String): Boolean {
         if ("收" !in body && "来账" !in body) return false
         val compact = body.replace(whitespace, "")
-        val match = receipt.find(compact) ?: return false
+        val match = netTransferLabel.find(compact) ?: receipt.find(compact) ?: return false
         val prefix = compact.substring(0, match.range.first)
         if (memoLabel.containsMatchIn(prefix.substringAfterLast('，').substringAfterLast(';').substringAfterLast('；'))) return false
-        return match.groupValues[1] !in setOf("微信支付", "支付宝", "财付通")
+        return match.groupValues.getOrNull(1) !in setOf("微信支付", "支付宝", "财付通")
     }
 
     private const val TITLE = """(?:银行|账户|账号|银行卡|卡片|余额|交易|资金|动账|收款|转账|汇款|入账|到账|收入|收支|温馨)""" +
@@ -161,11 +163,30 @@ internal object BankSmsReceipt {
         balance, restatedAmount, amount, status, measure, payer, note,
     )
 
+    // 工行网转的收入金额紧跟动作，余额后的对方账号可能也含“****1234”，不能再作为本人卡尾。
+    private val netTransfer = Regex("""$NET_TRANSFER[:：]?$YUAN""")
+    private val payerAccount = Regex(
+        """(?:交易)?对方(?:(?:账号|账户|卡号|银行卡|卡)$TAIL?|$TAIL)?[:：为]?""" +
+            """(?:\d{0,6}[*＊]{1,18}\d{4}|\d{4}|\d{12,24})(?=$|$divider)""",
+    )
+    private val netTransferFields = listOf(
+        divider, owner, timestamp, titleField, netTransfer, balance, payerAccount, payer, note, status,
+    )
+    private val wideDigit = Regex("""[０-９]""")
+    private val groupingComma = Regex("""(?<=\d)，(?=\d)""")
+
     private fun cents(yuan: String): Long? = numeric.find(yuan)?.let { Money.fromYuan(it.value) }?.takeIf { it > 0 }
 
     fun parse(body: String): BankNotificationParser.Fields? {
         if (conflicts(body) || BankNotificationParser.rejectsBody(body)) return null
-        val text = content(body.replace(fieldBreak, "，").replace(whitespace) {
+        val isNetTransfer = netTransferLabel.containsMatchIn(body.replace(whitespace, ""))
+        val patterns = if (isNetTransfer) netTransferFields else fields
+        // 先转换原文中数字之间的全角逗号，再插入分隔符，避免把“5 123元”拼成千分位。
+        val source = if (isNetTransfer) {
+            body.replace(wideDigit) { (it.value.single() - '０').toString() }
+                .replace('．', '.').replace(groupingComma, ",")
+        } else body
+        val text = content(source.replace(fieldBreak, "，").replace(whitespace) {
             if ('\n' in it.value || '\r' in it.value) "，" else ""
         })
         if (unsafe.containsMatchIn(text)) return null
@@ -174,12 +195,13 @@ internal object BankSmsReceipt {
         var hasAmount = false
         var action: Regex? = null
         var hasPayer = false
+        var hasPayerAccount = false
         var counted = false
         var balanceText: String? = null
         val normalized = StringBuilder()
         var pos = 0
         while (pos < text.length) {
-            val (field, match) = fields.firstNotNullOfOrNull { pattern ->
+            val (field, match) = patterns.firstNotNullOfOrNull { pattern ->
                 pattern.matchAt(text, pos)?.let { pattern to it }
             } ?: return null
             pos = match.range.last + 1
@@ -204,6 +226,16 @@ internal object BankSmsReceipt {
                 creditDetails -> {
                     if (action != creditAdvice || hasPayer || specialName.containsMatchIn(match.groupValues[1])) return null
                     hasPayer = true
+                }
+                netTransfer -> {
+                    if (tail == null || action != null) return null
+                    action = field
+                    hasAmount = true
+                }
+                payerAccount -> {
+                    if (action != netTransfer || hasPayerAccount) return null
+                    hasPayerAccount = true
+                    continue
                 }
                 receipt, creditAdvice -> {
                     // “收到跨行汇款（他行来账）”中的括注说明渠道，没有第二笔收款。
@@ -241,8 +273,9 @@ internal object BankSmsReceipt {
                 payer -> {
                     val name = match.groupValues[1]
                     if (hasPayer || specialName.containsMatchIn(name)) return null
+                    if (isNetTransfer && action == null) return null
                     hasPayer = true
-                    normalized.append("付款人").append(name).append('，')
+                    normalized.append(if (isNetTransfer) "对方户名：" else "付款人").append(name).append('，')
                     continue
                 }
                 note -> {
