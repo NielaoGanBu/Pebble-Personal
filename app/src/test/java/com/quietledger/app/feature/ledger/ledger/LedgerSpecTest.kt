@@ -106,7 +106,9 @@ class LedgerSpecTest {
         assertEquals("chip 计数字重 700", 700, LedgerSpec.CHIP_COUNT.weight)
         assertTrue("选中态 bg = label / 未选中 = bgSecondary", screen.contains("val bg = if (chip.selected) colors.label else colors.bgSecondary"))
         assertTrue("选中态 fg = bgGrouped", screen.contains("val fg = if (chip.selected) colors.bgGrouped else colors.labelSecondary"))
-        assertTrue("横向滚动不换行", screen.contains("horizontalScroll(") && !screen.contains("FlowRow"))
+        // 仅筛选栏固定单行。统计卡片可按字体大小换行。
+        val filterRow = screen.substringAfter("fun FilterChips(", "").substringBefore("\n}")
+        assertTrue("筛选栏横向滚动不换行", filterRow.contains(".horizontalScroll(") && !filterRow.contains("FlowRow"))
     }
 
     @Test

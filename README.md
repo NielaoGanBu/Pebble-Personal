@@ -6,7 +6,7 @@
 
 Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
-[**下载正式版 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.4.0/Pebble-Personal-1.4.0.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.4.0) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
+[**下载正式版 APK**](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.5.0/Pebble-Personal-1.5.0.apk) · [版本说明与校验](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.5.0) · [使用教程](使用教程.md) · [隐私与权限](隐私与权限.md)
 
 </div>
 
@@ -24,9 +24,13 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 </tr>
 </table>
 
-> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前稳定版为 **v1.4.0**。
+> 这是基于 [pdx418/Pebble](https://github.com/pdx418/Pebble/tree/0a9b073) 的个人非商用改版。截图中的商户和金额是模拟数据。当前稳定版为 **v1.5.0**。
 
 ## 正式版更新
+
+**v1.5.0** 在「账单 → 统计」增加[月度收支趋势](使用教程.md#查看月度收支)。默认展示近 6 个月，可自选连续 1 至 6 个月。点选月份查看净收入、净支出和净结余，转账不计入收支。
+
+在「我的 → 应用更新」可以[检查 GitHub 正式版](使用教程.md#在应用内检查更新)。启动检查默认关闭。v1.4.0 及更早版本需要先手动下载安装本版。
 
 **v1.4.0** 在「我的 → 采集与权限」分开显示通知授权与连接状态。可手动重连，也可单独开启开机恢复、有限次数的断线重连、状态通知和隐藏最近任务卡片。[四个开关](使用教程.md#通知记账和恢复)默认关闭，均可撤销，不能保证后台常驻。
 
@@ -83,7 +87,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 第一次使用
 
-1. 从 [正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.4.0) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
+1. 从 [正式版发布页](https://github.com/NielaoGanBu/Pebble-Personal/releases/tag/v1.5.0) 安装 APK。包名为 `com.quietledger.app.personal`，可与上游正式版、旧调试版并存，数据彼此独立。
 2. 先试着手记一笔。需要自动记录时，在「首页 → 管理账户」启用对应钱包。银行卡请填写正确的银行和尾号。
 3. 打开「我的 → 采集与权限」，只开启需要的入口。转移旧数据前，分别备份普通账本和存款基金。先核对新账本，再决定是否移除旧应用。
 
@@ -94,7 +98,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 | [后台运行保护](使用教程.md#可选的后台运行保护) | 默认不申请。可选用 Shizuku 协助本应用申请电池优化豁免，也可手动设置。可能增加耗电，不保证常驻 |
 | [Shizuku 一键授权](使用教程.md#可选的-shizuku-一键授权) | 只协助本次勾选并确认的权限。可继续手动授权 |
 
-应用不申请联网权限。账本、导出的 CSV 和备份均可能包含敏感信息。反馈问题请使用[虚构示例](.github/ISSUE_TEMPLATE/bug_report.md)，不要公开真实短信、卡号、备份或验证码。
+手动记账和统计可离线使用。「我的 → 应用更新」通过 GitHub 查询正式版，启动检查默认关闭。下载和安装均需确认，更新请求不包含账本数据。账本、导出的 CSV 和备份均可能包含敏感信息。反馈问题请使用[虚构示例](.github/ISSUE_TEMPLATE/bug_report.md)，不要公开真实短信、卡号、备份或验证码。
 
 ## 隐私保护
 
@@ -120,7 +124,7 @@ Android 8.0+ · Kotlin · Jetpack Compose · 本地账本 · 简体中文
 
 ## 版本验证
 
-下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.4.0/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。[图标核验方法](docs/构建与测试.md#核对自适应启动图标)涵盖浅色和深色桌面、主题图标与冷启动。此前的[短信验收](docs/构建与测试.md#短信端到端验收)使用隔离模拟器，未测试真机基带、运营商投递或各厂商长期后台表现。
+下载后请对照 [SHA-256 摘要](https://github.com/NielaoGanBu/Pebble-Personal/releases/download/v1.5.0/SHA256SUMS.txt) 与[签名证书指纹](docs/构建与测试.md#核对成品-apk)。[图标核验方法](docs/构建与测试.md#核对自适应启动图标)涵盖浅色和深色桌面、主题图标与冷启动。此前的[短信验收](docs/构建与测试.md#短信端到端验收)使用隔离模拟器，未测试真机基带、运营商投递或各厂商长期后台表现。
 
 请通过 [Pull Request](docs/贡献流程.md) 提交更新。
 
